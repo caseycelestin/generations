@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use thiserror::Error;
 
@@ -25,6 +25,9 @@ pub enum TempoError {
 /// The one clock, made at `create` and held by both sides for the whole run.
 #[derive(Debug)]
 pub(crate) struct ClockState {
+    /// Only the control side stores it. A stop is a pause: the position is
+    /// kept for the next start.
+    running: AtomicBool,
     /// Beats per minute as `f64` bits. The latest store wins, heard from the
     /// renderer's next block.
     tempo: AtomicU64,
@@ -37,7 +40,13 @@ pub struct Clock {
 
 impl Clock {
     pub fn start(&self) {
-        todo!()
+        // Release: a tempo set before the start is seen with it.
+        self.state.running.store(true, Ordering::Release);
+    }
+
+    pub fn stop(&self) {
+        // Relaxed: nothing else is published with it.
+        self.state.running.store(false, Ordering::Relaxed);
     }
 
     pub fn set_tempo(&self, bpm: f64) -> Result<(), TempoError> {
