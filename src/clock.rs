@@ -18,6 +18,16 @@ pub struct Clock {
     state: Arc<ClockState>,
 }
 
+impl Clock {
+    pub fn start(&self) {
+        todo!()
+    }
+
+    pub fn set_tempo(&self, bpm: f64) {
+        todo!()
+    }
+}
+
 pub(crate) mod realtime {
     use std::sync::Arc;
 
