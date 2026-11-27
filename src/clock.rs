@@ -1,9 +1,26 @@
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use thiserror::Error;
 
 /// Ticks per quarter note. 960 splits into triplets and quintuplets, and a
 /// tick (about 0.5 ms at 120 BPM) is finer than a press can be heard to land.
 pub const PPQN: u64 = 960;
+
+/// Caps the ticks one block covers, so the renderer's work per block stays
+/// bounded however fast the tempo.
+pub const MAX_BPM: f64 = 999.0;
+
+/// The tempo was not changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum TempoError {
+    /// Zero, negative or NaN.
+    #[error("the tempo is not above zero")]
+    NotPositive,
+    /// Infinity included.
+    #[error("the tempo is above the maximum")]
+    TooFast,
+}
 
 /// The one clock, made at `create` and held by both sides for the whole run.
 #[derive(Debug)]
@@ -23,8 +40,16 @@ impl Clock {
         todo!()
     }
 
-    pub fn set_tempo(&self, bpm: f64) {
-        todo!()
+    pub fn set_tempo(&self, bpm: f64) -> Result<(), TempoError> {
+        if bpm.is_nan() || bpm <= 0.0 {
+            return Err(TempoError::NotPositive);
+        }
+        if bpm > MAX_BPM {
+            return Err(TempoError::TooFast);
+        }
+        // Relaxed: nothing else is published with it.
+        self.state.tempo.store(bpm.to_bits(), Ordering::Relaxed);
+        Ok(())
     }
 }
 
