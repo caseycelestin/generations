@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 /// Ticks per quarter note. 960 splits into triplets and quintuplets, and a
@@ -10,4 +11,20 @@ pub(crate) struct ClockState {
     /// Beats per minute as `f64` bits. The latest store wins, heard from the
     /// renderer's next block.
     tempo: AtomicU64,
+}
+
+#[derive(Debug)]
+pub struct Clock {
+    state: Arc<ClockState>,
+}
+
+pub(crate) mod realtime {
+    use std::sync::Arc;
+
+    use super::ClockState;
+
+    #[derive(Debug)]
+    pub(crate) struct Clock {
+        state: Arc<ClockState>,
+    }
 }
