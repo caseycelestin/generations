@@ -52,6 +52,7 @@
 //! `docs/roadmap.md` for the plan and the decisions behind it.
 
 mod audio;
+mod clock;
 mod control;
 mod format;
 mod inputs;
