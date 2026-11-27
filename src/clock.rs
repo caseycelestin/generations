@@ -71,4 +71,19 @@ pub(crate) mod realtime {
     pub(crate) struct Clock {
         state: Arc<ClockState>,
     }
+
+    impl Clock {
+        /// The ticks the next `frames` cover; `None` while stopped.
+        pub(crate) fn advance(&mut self, frames: usize) -> Option<Span> {
+            todo!()
+        }
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Span {
+        /// The tick at the block's first frame.
+        start: f64,
+        ticks_per_frame: f64,
+        frames: usize,
+    }
 }
