@@ -70,16 +70,9 @@ impl Clock {
         self.state.running.store(false, Ordering::Relaxed);
     }
 
-    pub fn set_tempo(&self, bpm: f64) -> Result<(), TempoError> {
-        if bpm.is_nan() || bpm <= 0.0 {
-            return Err(TempoError::NotPositive);
-        }
-        if bpm > MAX_BPM {
-            return Err(TempoError::TooFast);
-        }
+    pub fn set_tempo(&self, bpm: Bpm) {
         // Relaxed: nothing else is published with it.
-        self.state.tempo.store(bpm.to_bits(), Ordering::Relaxed);
-        Ok(())
+        self.state.tempo.store(bpm.0.to_bits(), Ordering::Relaxed);
     }
 }
 
