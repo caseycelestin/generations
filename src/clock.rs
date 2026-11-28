@@ -76,6 +76,14 @@ pub(crate) mod realtime {
     #[derive(Debug)]
     pub(crate) struct Clock {
         state: Arc<ClockState>,
+        /// The tick where the current tempo began. The position is worked out
+        /// from it each block rather than added to, so rounding never builds
+        /// up between tempo changes.
+        anchor: Tick,
+        /// Frames run since `anchor`; still while stopped.
+        since_anchor: Frames,
+        /// BPM, compared with the state's each block so a change is noticed.
+        anchor_tempo: f64,
     }
 
     impl Clock {
