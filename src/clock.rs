@@ -16,11 +16,12 @@ pub struct Tick(pub f64);
 /// bounded however fast the tempo.
 pub const MAX_BPM: f64 = 999.0;
 
-/// Only `new` makes one, so every tempo is above zero and at most `MAX_BPM`.
+/// In beats per minute. Only `new` makes one, so every tempo is above zero
+/// and at most `MAX_BPM`.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct Bpm(f64);
+pub struct Tempo(f64);
 
-impl Bpm {
+impl Tempo {
     pub fn new(bpm: f64) -> Result<Self, TempoError> {
         if bpm.is_nan() || bpm <= 0.0 {
             return Err(TempoError::NotPositive);
@@ -32,7 +33,7 @@ impl Bpm {
     }
 }
 
-/// The tempo was not changed.
+/// No `Tempo` was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum TempoError {
     /// Zero, negative or NaN.
@@ -70,9 +71,9 @@ impl Clock {
         self.state.running.store(false, Ordering::Relaxed);
     }
 
-    pub fn set_tempo(&self, bpm: Bpm) {
+    pub fn set_tempo(&self, tempo: Tempo) {
         // Relaxed: nothing else is published with it.
-        self.state.tempo.store(bpm.0.to_bits(), Ordering::Relaxed);
+        self.state.tempo.store(tempo.0.to_bits(), Ordering::Relaxed);
     }
 }
 
