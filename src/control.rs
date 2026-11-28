@@ -1,4 +1,5 @@
 use crate::audio::AudioPool;
+use crate::clock::Clock;
 use crate::inputs::Inputs;
 use crate::recording::Recorders;
 
@@ -9,14 +10,16 @@ pub struct Control {
     inputs: Inputs,
     pool: AudioPool,
     recorders: Recorders,
+    clock: Clock,
 }
 
 impl Control {
-    pub(crate) fn new(inputs: Inputs, pool: AudioPool, recorders: Recorders) -> Self {
+    pub(crate) fn new(inputs: Inputs, pool: AudioPool, recorders: Recorders, clock: Clock) -> Self {
         Self {
             inputs,
             pool,
             recorders,
+            clock,
         }
     }
 

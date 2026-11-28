@@ -88,9 +88,21 @@ pub fn create(
     let (recorders_control, recorders_realtime) = recording::create(recorders, ring_length);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (pool_control, pool) = audio::create(audio, voices);
+    let (clock_control, clock_realtime) = clock::create();
     (
-        Control::new(inputs_control, pool_control, recorders_control),
-        Renderer::new(inputs_realtime, pool, recorders_realtime, capture_channels),
+        Control::new(
+            inputs_control,
+            pool_control,
+            recorders_control,
+            clock_control,
+        ),
+        Renderer::new(
+            inputs_realtime,
+            pool,
+            recorders_realtime,
+            clock_realtime,
+            capture_channels,
+        ),
     )
 }
 

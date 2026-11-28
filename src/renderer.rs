@@ -2,6 +2,7 @@
 //! output. An offline bounce runs the same code with no deadline.
 
 use crate::audio::realtime::AudioPool;
+use crate::clock::realtime::Clock;
 use crate::format::{Frame, Frames, OUTPUT_CHANNELS};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
@@ -20,6 +21,7 @@ pub struct Renderer {
     inputs: Inputs,
     pool: AudioPool,
     recorders: Recorders,
+    clock: Clock,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[Frame]>,
 }
@@ -31,6 +33,7 @@ impl Renderer {
         inputs: Inputs,
         pool: AudioPool,
         recorders: Recorders,
+        clock: Clock,
         capture_channels: usize,
     ) -> Self {
         Self {
@@ -38,6 +41,7 @@ impl Renderer {
             inputs,
             pool,
             recorders,
+            clock,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
     }
@@ -97,7 +101,7 @@ mod tests {
     use super::*;
     use crate::audio::{self, Audio, Voice};
     use crate::format::ChannelLayout;
-    use crate::{inputs, recording};
+    use crate::{clock, inputs, recording};
 
     /// A renderer with room for `places` loaded audio of one voice each, and
     /// the control side of its pool.
@@ -105,7 +109,14 @@ mod tests {
         let (pool, pool_realtime) = audio::create(places, 1);
         let (_, recorders_realtime) = recording::create(0, Frames(0));
         let (_, inputs_realtime) = inputs::create(0, 0);
-        let renderer = Renderer::new(inputs_realtime, pool_realtime, recorders_realtime, 0);
+        let (_, clock_realtime) = clock::create();
+        let renderer = Renderer::new(
+            inputs_realtime,
+            pool_realtime,
+            recorders_realtime,
+            clock_realtime,
+            0,
+        );
         (pool, renderer)
     }
 
