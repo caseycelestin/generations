@@ -147,7 +147,7 @@ might be tried again.
   return; opens and closes land on block boundaries, and monitoring is off
   at every open.
 - **Recording streams.** `create` makes `recorders`, each a state and a
-  ring of `ring_frames` that both sides hold for the whole run; the
+  ring of `ring_length` that both sides hold for the whole run; the
   renderer pushes the main out after the clip, and the caller drains it.
   Rejected: a take allocated by the caller and handed back whole, and a
   ring made per recording, whose producer would die or allocate.

@@ -102,7 +102,7 @@ impl Inputs {
     /// use generations::InputChannels;
     ///
     /// // A mono device, with one input.
-    /// let (mut control, mut renderer) = generations::create(1, 1, 0, 8, 0, 0);
+    /// let (mut control, mut renderer) = generations::create(1, 1, 0, 8, 0, generations::Frames(0));
     /// // Mono: the same channel on both sides.
     /// let mut input = control.inputs().open(InputChannels { left: 0, right: 0 })?;
     /// // Heard through the main out until closed.

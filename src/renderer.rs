@@ -96,14 +96,14 @@ fn blocks<'a>(
 mod tests {
     use super::*;
     use crate::audio::{self, Audio, Voice};
-    use crate::format::ChannelLayout;
+    use crate::format::{ChannelLayout, Frames};
     use crate::{inputs, recording};
 
     /// A renderer with room for `places` loaded audio of one voice each, and
     /// the control side of its pool.
     fn renderer(places: usize) -> (audio::AudioPool, Renderer) {
         let (pool, pool_realtime) = audio::create(places, 1);
-        let (_, recorders_realtime) = recording::create(0, 0);
+        let (_, recorders_realtime) = recording::create(0, Frames(0));
         let (_, inputs_realtime) = inputs::create(0, 0);
         let renderer = Renderer::new(inputs_realtime, pool_realtime, recorders_realtime, 0);
         (pool, renderer)
