@@ -66,6 +66,7 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::ClockState;
+    use crate::format::Frames;
 
     #[derive(Debug)]
     pub(crate) struct Clock {
@@ -73,8 +74,8 @@ pub(crate) mod realtime {
     }
 
     impl Clock {
-        /// The ticks the next `frames` cover; `None` while stopped.
-        pub(crate) fn advance(&mut self, frames: usize) -> Option<Span> {
+        /// The ticks the next `length` covers; `None` while stopped.
+        pub(crate) fn advance(&mut self, length: Frames) -> Option<Span> {
             todo!()
         }
     }
@@ -84,6 +85,6 @@ pub(crate) mod realtime {
         /// The tick at the block's first frame.
         start: f64,
         ticks_per_frame: f64,
-        frames: usize,
+        length: Frames,
     }
 }
