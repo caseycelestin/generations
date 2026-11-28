@@ -34,4 +34,9 @@ impl Control {
     pub fn recorders(&mut self) -> &mut Recorders {
         &mut self.recorders
     }
+
+    /// Shared, unlike the others: its verbs only store atomics.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
 }
