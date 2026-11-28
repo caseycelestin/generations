@@ -7,6 +7,11 @@ use thiserror::Error;
 /// tick (about 0.5 ms at 120 BPM) is finer than a press can be heard to land.
 pub const PPQN: u64 = 960;
 
+/// A position in ticks. Fractional, since a block rarely begins on a whole
+/// tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
+pub struct Tick(pub f64);
+
 /// Caps the ticks one block covers, so the renderer's work per block stays
 /// bounded however fast the tempo.
 pub const MAX_BPM: f64 = 999.0;
@@ -65,7 +70,7 @@ impl Clock {
 pub(crate) mod realtime {
     use std::sync::Arc;
 
-    use super::ClockState;
+    use super::{ClockState, Tick};
     use crate::format::Frames;
 
     #[derive(Debug)]
@@ -83,7 +88,7 @@ pub(crate) mod realtime {
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct Span {
         /// The tick at the block's first frame.
-        start: f64,
+        start: Tick,
         ticks_per_frame: f64,
         length: Frames,
     }
