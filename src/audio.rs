@@ -364,7 +364,7 @@ pub(crate) mod realtime {
     use super::AudioBuffer;
     use super::{AudioState, Lifecycle, VoiceLifecycle};
     use crate::format::ChannelLayout;
-    use crate::format::Frame;
+    use crate::format::{Frame, Frames};
 
     #[derive(Debug)]
     struct Voice {
@@ -373,7 +373,7 @@ pub(crate) mod realtime {
         slot: usize,
         buffer: Option<Arc<AudioBuffer>>,
         /// The next frame, counted from the buffer's start.
-        playhead: usize,
+        playhead: Frames,
     }
 
     impl Voice {
@@ -397,7 +397,7 @@ pub(crate) mod realtime {
                     if !voice.set_playing(number) {
                         return false;
                     }
-                    self.playhead = 0;
+                    self.playhead = Frames(0);
                     true
                 }
                 VoiceLifecycle::Playing => true,
@@ -417,8 +417,8 @@ pub(crate) mod realtime {
             let channels = buffer.layout.count();
             let frames = buffer.samples.len() / channels;
             // Past the buffer's end it adds nothing.
-            let end = (self.playhead + scratch.len()).min(frames);
-            let samples = &buffer.samples[self.playhead * channels..end * channels];
+            let end = (self.playhead.0 + scratch.len()).min(frames);
+            let samples = &buffer.samples[self.playhead.0 * channels..end * channels];
             match buffer.layout {
                 // Both sides at full level.
                 ChannelLayout::Mono => {
@@ -435,7 +435,7 @@ pub(crate) mod realtime {
                     }
                 }
             }
-            self.playhead = end;
+            self.playhead = Frames(end);
             if end == frames {
                 self.state.voices[self.slot].set_idle(number);
             }
@@ -458,7 +458,7 @@ pub(crate) mod realtime {
                     state: Arc::clone(&state),
                     slot,
                     buffer: None,
-                    playhead: 0,
+                    playhead: Frames(0),
                 })
                 .collect();
             Self {
