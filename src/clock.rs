@@ -50,9 +50,21 @@ pub(crate) struct ClockState {
     /// Only the control side stores it. A stop is a pause: the position is
     /// kept for the next start.
     running: AtomicBool,
-    /// Beats per minute as `f64` bits. The latest store wins, heard from the
-    /// renderer's next block.
+    /// A `Tempo`'s `f64` bits, since no atomic holds a float. The latest
+    /// store wins, heard from the renderer's next block.
     tempo: AtomicU64,
+}
+
+impl ClockState {
+    fn tempo(&self) -> Tempo {
+        // Not through `new`: only a `Tempo` is ever stored.
+        Tempo(f64::from_bits(self.tempo.load(Ordering::Relaxed)))
+    }
+
+    fn store_tempo(&self, tempo: Tempo) {
+        // Relaxed: nothing else is published with it.
+        self.tempo.store(tempo.0.to_bits(), Ordering::Relaxed);
+    }
 }
 
 #[derive(Debug)]
@@ -72,8 +84,7 @@ impl Clock {
     }
 
     pub fn set_tempo(&self, tempo: Tempo) {
-        // Relaxed: nothing else is published with it.
-        self.state.tempo.store(tempo.0.to_bits(), Ordering::Relaxed);
+        self.state.store_tempo(tempo);
     }
 }
 
