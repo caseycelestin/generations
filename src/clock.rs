@@ -56,6 +56,14 @@ pub(crate) struct ClockState {
 }
 
 impl ClockState {
+    /// Stopped, at 120 BPM.
+    fn new() -> Self {
+        Self {
+            running: AtomicBool::new(false),
+            tempo: AtomicU64::new(120.0_f64.to_bits()),
+        }
+    }
+
     fn tempo(&self) -> Tempo {
         // Not through `new`: only a `Tempo` is ever stored.
         Tempo(f64::from_bits(self.tempo.load(Ordering::Relaxed)))
