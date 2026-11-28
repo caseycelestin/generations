@@ -89,7 +89,8 @@ pub(crate) mod realtime {
     pub(crate) struct Span {
         /// The tick at the block's first frame.
         start: Tick,
-        ticks_per_frame: f64,
+        /// The tick just past the block's last frame.
+        end: Tick,
         length: Frames,
     }
 }
