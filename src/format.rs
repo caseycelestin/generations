@@ -13,6 +13,11 @@ pub const OUTPUT_CHANNELS: usize = 2;
 
 pub(crate) type Frame = [f32; OUTPUT_CHANNELS];
 
+/// A count or position in frames. A `usize` so it indexes buffers; on a
+/// 32-bit target a running count wraps after about 25 hours.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Frames(pub usize);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ChannelLayoutError {
     #[error("channel count {0} is neither mono nor stereo")]
