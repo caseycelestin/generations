@@ -16,6 +16,22 @@ pub struct Tick(pub f64);
 /// bounded however fast the tempo.
 pub const MAX_BPM: f64 = 999.0;
 
+/// Only `new` makes one, so every tempo is above zero and at most `MAX_BPM`.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Bpm(f64);
+
+impl Bpm {
+    pub fn new(bpm: f64) -> Result<Self, TempoError> {
+        if bpm.is_nan() || bpm <= 0.0 {
+            return Err(TempoError::NotPositive);
+        }
+        if bpm > MAX_BPM {
+            return Err(TempoError::TooFast);
+        }
+        Ok(Self(bpm))
+    }
+}
+
 /// The tempo was not changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum TempoError {
