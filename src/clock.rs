@@ -80,7 +80,7 @@ impl Clock {
 pub(crate) mod realtime {
     use std::sync::Arc;
 
-    use super::{ClockState, Tick};
+    use super::{ClockState, Tempo, Tick};
     use crate::format::Frames;
 
     #[derive(Debug)]
@@ -92,8 +92,8 @@ pub(crate) mod realtime {
         anchor: Tick,
         /// Frames run since `anchor`; still while stopped.
         since_anchor: Frames,
-        /// BPM, compared with the state's each block so a change is noticed.
-        anchor_tempo: f64,
+        /// Compared with the state's each block so a change is noticed.
+        anchor_tempo: Tempo,
     }
 
     impl Clock {
