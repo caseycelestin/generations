@@ -2,14 +2,14 @@
 //! output. An offline bounce runs the same code with no deadline.
 
 use crate::audio::realtime::AudioPool;
-use crate::format::{Frame, OUTPUT_CHANNELS};
+use crate::format::{Frame, Frames, OUTPUT_CHANNELS};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
 use crate::recording::realtime::Recorders;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
-const BLOCK_FRAMES: usize = 64;
+const BLOCK_LENGTH: Frames = Frames(64);
 
 /// A stream drops the callback that owns it, so to survive a stream
 /// restart the callback must hand the renderer back when dropped.
@@ -38,7 +38,7 @@ impl Renderer {
             inputs,
             pool,
             recorders,
-            scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_FRAMES].into_boxed_slice(),
+            scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
     }
 
@@ -83,10 +83,10 @@ fn blocks<'a>(
 ) -> impl Iterator<Item = (&'a mut [Frame], &'a [f32])> {
     let (frames, _) = out.as_chunks_mut::<{ OUTPUT_CHANNELS }>();
     frames
-        .chunks_mut(BLOCK_FRAMES)
+        .chunks_mut(BLOCK_LENGTH.0)
         .enumerate()
         .map(move |(index, out_block)| {
-            let start = index * BLOCK_FRAMES * capture_channels;
+            let start = index * BLOCK_LENGTH.0 * capture_channels;
             let end = start + out_block.len() * capture_channels;
             (out_block, &capture[start..end])
         })
@@ -96,7 +96,7 @@ fn blocks<'a>(
 mod tests {
     use super::*;
     use crate::audio::{self, Audio, Voice};
-    use crate::format::{ChannelLayout, Frames};
+    use crate::format::ChannelLayout;
     use crate::{inputs, recording};
 
     /// A renderer with room for `places` loaded audio of one voice each, and
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_period_longer_than_a_block_plays_on_without_a_gap() {
-        let frames = BLOCK_FRAMES * 2 + 10;
+        let frames = BLOCK_LENGTH.0 * 2 + 10;
         let ramp: Vec<f32> = (0..frames).map(|i| i as f32 / 1000.0).collect();
         let (mut pool, mut renderer) = renderer(1);
         let _voice = play(&mut pool, &ramp);
@@ -194,17 +194,17 @@ mod tests {
 
     #[test]
     fn blocks_cut_the_capture_at_the_same_frames_as_the_output() {
-        let frames = BLOCK_FRAMES + 3;
+        let frames = BLOCK_LENGTH.0 + 3;
         let mut out = vec![0.0; frames * 2];
         let capture: Vec<f32> = (0..frames * 3).map(|i| i as f32).collect();
         let cut: Vec<(usize, Vec<f32>)> = blocks(&mut out, &capture, 3)
             .map(|(out_block, capture_block)| (out_block.len(), capture_block.to_vec()))
             .collect();
-        let split = BLOCK_FRAMES * 3;
+        let split = BLOCK_LENGTH.0 * 3;
         assert_eq!(
             cut,
             [
-                (BLOCK_FRAMES, capture[..split].to_vec()),
+                (BLOCK_LENGTH.0, capture[..split].to_vec()),
                 (3, capture[split..].to_vec()),
             ]
         );
@@ -212,10 +212,10 @@ mod tests {
 
     #[test]
     fn without_capture_channels_every_block_has_an_empty_capture() {
-        let mut out = vec![0.0; (BLOCK_FRAMES + 3) * 2];
+        let mut out = vec![0.0; (BLOCK_LENGTH.0 + 3) * 2];
         let cut: Vec<(usize, usize)> = blocks(&mut out, &[], 0)
             .map(|(out_block, capture_block)| (out_block.len(), capture_block.len()))
             .collect();
-        assert_eq!(cut, [(BLOCK_FRAMES, 0), (3, 0)]);
+        assert_eq!(cut, [(BLOCK_LENGTH.0, 0), (3, 0)]);
     }
 }
