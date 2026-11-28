@@ -96,6 +96,12 @@ impl Clock {
     }
 }
 
+pub(crate) fn create() -> (Clock, realtime::Clock) {
+    let state = Arc::new(ClockState::new());
+    let realtime = realtime::Clock::new(Arc::clone(&state));
+    (Clock { state }, realtime)
+}
+
 pub(crate) mod realtime {
     use std::sync::Arc;
 
@@ -116,6 +122,17 @@ pub(crate) mod realtime {
     }
 
     impl Clock {
+        /// At tick 0, at the state's tempo.
+        pub(super) fn new(state: Arc<ClockState>) -> Self {
+            let anchor_tempo = state.tempo();
+            Self {
+                state,
+                anchor: Tick(0.0),
+                since_anchor: Frames(0),
+                anchor_tempo,
+            }
+        }
+
         /// The ticks the next `length` covers; `None` while stopped.
         pub(crate) fn advance(&mut self, length: Frames) -> Option<Span> {
             todo!()
