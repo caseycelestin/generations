@@ -13,21 +13,19 @@ crate (`cargo doc --open`); how it got this way is in git.
   - Inputs from capture channels, each heard through the main out when
     monitored.
   - Recording the main out, streamed to a drain the caller runs.
+  - A sequencer clock, started, stopped and set to a tempo through
+    `control.clock()`, that moves on each block. Nothing reads its position
+    yet.
 - **Examples:** one per feature, over cpal, in `examples/`.
 
 ## Next
 
-1. **Timestamped requests.** The renderer counts frames, and a request can
-   name the frame it lands on, placed inside its block. Every option for
-   sequencing needs this, and so do live triggers and the offline bounce.
-   Not built.
-2. **A clock shared by both sides.** The caller hands `render` the
-   callback's device timestamp; the renderer publishes which frame was at
-   which time, so the control side can stamp a press or a MIDI note and
-   have it land a fixed delay later, with no jitter. Not built. Open:
-   which clock, since cpal's differs per host and a MIDI stamp may use
-   another, and whether the engine or the caller converts.
-3. **Sequencing**, once the open questions below are settled.
+1. **Events on the clock.** The control side hands the audio thread an
+   event at a tick; the renderer places it on its frame inside the block
+   whose span covers it, so only a start waits on a block and the rest
+   plays frame-accurate. Not built. Open: what an event holds, how much of
+   a pattern crosses at once, and how a pattern switch lands.
+2. **Sequencing** on those events.
 
 ## Open questions
 
@@ -35,20 +33,19 @@ crate (`cargo doc --open`); how it got this way is in git.
   a tap can be plain data. Open: whether it names a place, a count bumped
   on each open, or the state itself, and how it notices its input closing
   and the place reopening. Recording an input waits on this.
-- **What else lives on the audio thread.** Loaded audio now does, and a
-  press is a voice number written into it. Open: whether pads, patterns,
-  the transport, mixer and effect settings follow, the control side
-  editing that state and supplying its memory.
-- **Where the sequencer runs.** On the control side it schedules ahead by
-  a lookahead and stamps each event: sample-accurate unless that thread
-  stalls past the lookahead, and an edit is heard only after it. On the
-  audio thread it reads the pattern itself: always sample-accurate, an
-  edit heard on the next pass, and the pattern and the audio its steps
-  play must live there.
-- **What a step holds:** a pad, a sound, or its own audio.
+- **What else lives on the audio thread.** Loaded audio and the clock now
+  do, and a press is a voice number written into it. Open: whether
+  patterns, mixer and effect settings follow, the control side editing
+  that state and supplying its memory.
+- **What a step holds:** a sound, or its own audio.
+- **A clock shared with the device.** A live press lands at the next
+  block: measured at 2 to 5 ms on 64-frame periods, so not needed for
+  pads. A device timestamp published by the renderer would let a MIDI
+  note land a fixed delay later instead. Open: whether it is needed, and
+  which clock, since cpal's differs per host.
 
 The accuracy target: sequenced steps land on their sample; a live trigger
-has a small fixed latency and no jitter.
+has a small latency.
 
 ## Decisions
 
@@ -92,7 +89,7 @@ might be tried again.
   separate input and output clocks bridges them before `render`. A device
   change means calling `create` again.
 - **The render side never waits:** no disk, lock, allocation or error
-  path, and frame counts rather than a clock, so the same `render` runs
+  path, and frame counts rather than a device clock, so the same `render` runs
   offline.
 - **Inputs are states made at `create` that both sides hold for the whole
   run,** as recorders are, opened through `control.inputs()`. `open`
@@ -172,9 +169,36 @@ might be tried again.
 - **One file per feature.** A feature's data, handle and audio-thread part
   sit together; the audio-thread part in a `mod realtime`. The format is
   one file too, and the crate is the engine, flat under `src/`.
-- **A count of frames gets a type of its own,** `Frames`, in a `time.rs`
-  that later holds ticks and tempo, so a frame count cannot be mixed with
-  another number. Not built; whether it wraps `u64` or `usize` is open.
+- **A count of frames gets a type of its own,** `Frames`, in the format,
+  so it cannot be mixed with another number. It wraps `usize` so it
+  indexes buffers, and is one type for a length and a position; `u64` was
+  rejected for a cast at every index.
+- **Pads are the caller's,** built over `Audio` and `Voice`; the engine has
+  none.
+
+### The clock
+
+- **A musical clock on the audio thread, in ticks at 960 PPQN,** so a
+  tempo change is heard from the next block by everything scheduled on
+  it. A clock in frames was rejected: a tempo change would wait for the
+  control side to resend what it scheduled. 960 splits into triplets and
+  quintuplets, and a tick is finer than a press can be heard to land.
+- **A tick is an `f64`,** since a block rarely begins on a whole one.
+- **Each block the clock hands the renderer a span:** the ticks from its
+  first frame to just past its last, as VST3 and CLAP hand a plug-in its
+  transport.
+- **The position is worked out from an anchor,** the tick where the
+  current tempo began plus the frames since, so rounding never builds up
+  between tempo changes. Adding each block's ticks was rejected for
+  drift.
+- **One clock, a state made at `create` that both sides hold,** with
+  `start`, `stop` and `set_tempo` storing atomics, so `control.clock()` is
+  a shared borrow. A stop is a pause, and there is no rewind yet. A handle
+  that stops on drop was rejected for plain verbs.
+- **A `Tempo` is validated when made:** above zero and at most `MAX_BPM`
+  (999), which bounds the ticks one block covers; there is no minimum. A
+  bad tempo is an error, not clamped. The clock starts at 120 BPM rather
+  than taking one at `create`, since `set_tempo` before `start` covers it.
 
 ### Process
 
