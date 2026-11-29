@@ -59,6 +59,7 @@ impl Renderer {
         for (out_block, capture_block) in blocks(out, capture, self.capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
+            let _span = self.clock.advance(Frames(out_block.len()));
             self.pool.receive();
             self.pool.unload();
             // The pool's voices add into scratch.
