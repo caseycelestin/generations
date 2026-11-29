@@ -61,7 +61,7 @@ mod recording;
 mod renderer;
 
 pub use audio::{Audio, AudioPool, LoadError, Voice};
-pub use clock::{Clock, Tempo, TempoError};
+pub use clock::{Clock, MAX_BPM, Tempo, TempoError};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, Frames, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
