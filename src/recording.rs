@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use rtrb::{Consumer, RingBuffer};
 use thiserror::Error;
 
-use crate::format::Frame;
+use crate::format::{Frame, Frames};
 
 /// Where a recorder is in its life. Each side moves it only by
 /// `compare_exchange` from the state it expects, so neither overwrites the
@@ -170,7 +170,7 @@ impl Recorders {
     /// ```no_run
     ///
     /// // One recorder, holding up to half a second its drain has yet to take.
-    /// let (mut control, mut renderer) = generations::create(0, 0, 0, 8, 1, 24_000);
+    /// let (mut control, mut renderer) = generations::create(0, 0, 0, 8, 1, generations::Frames(24_000));
     /// let (recorder, mut drain) = control.recorders().arm()?;
     ///
     /// // Recorded from the renderer's next block until its next block after
@@ -237,12 +237,12 @@ impl Recorders {
     }
 }
 
-pub(crate) fn create(count: usize, ring_frames: usize) -> (Recorders, realtime::Recorders) {
+pub(crate) fn create(count: usize, ring_length: Frames) -> (Recorders, realtime::Recorders) {
     let mut slots = Vec::with_capacity(count);
     let mut realtime_recorders = Vec::with_capacity(count);
     for id in 0..count {
         let state = Arc::new(RecordingState::new(id));
-        let (producer, consumer) = RingBuffer::new(ring_frames);
+        let (producer, consumer) = RingBuffer::new(ring_length.0);
         realtime_recorders.push(realtime::Recorder::new(Arc::clone(&state), producer));
         slots.push(Slot {
             state,

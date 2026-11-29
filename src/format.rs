@@ -3,6 +3,8 @@
 //! count exists only where a file hands one over, and becomes a layout there
 //! or is refused.
 
+use std::ops::{Add, AddAssign};
+
 use thiserror::Error;
 
 /// In Hz.
@@ -12,6 +14,25 @@ pub const SAMPLE_RATE: u32 = 48_000;
 pub const OUTPUT_CHANNELS: usize = 2;
 
 pub(crate) type Frame = [f32; OUTPUT_CHANNELS];
+
+/// A count or position in frames. A `usize` so it indexes buffers; on a
+/// 32-bit target a running count wraps after about 25 hours.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Frames(pub usize);
+
+impl Add for Frames {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+}
+
+impl AddAssign for Frames {
+    fn add_assign(&mut self, other: Self) {
+        self.0 += other.0;
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ChannelLayoutError {
