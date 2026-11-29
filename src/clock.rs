@@ -98,6 +98,24 @@ impl ClockState {
     }
 }
 
+/// Every change is heard from the renderer's next block.
+///
+/// ```no_run
+/// use generations::Tempo;
+///
+/// let (control, mut renderer) = generations::create(0, 0, 0, 8, 0, generations::Frames(0));
+/// let clock = control.clock();
+/// // Set before the start, so the first block runs at it.
+/// clock.set_tempo(Tempo::new(90.0)?);
+/// clock.start();
+/// renderer.render(&[], &mut [0.0; 512 * 2]);
+///
+/// // A pause: the next start carries on from here.
+/// clock.stop();
+/// renderer.render(&[], &mut [0.0; 512 * 2]);
+/// clock.start();
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug)]
 pub struct Clock {
     state: Arc<ClockState>,
