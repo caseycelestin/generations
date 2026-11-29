@@ -182,11 +182,107 @@ pub(crate) mod realtime {
     }
 
     #[derive(Debug, Clone, Copy)]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the event step"))]
     pub(crate) struct Span {
         /// The tick at the block's first frame.
         start: Tick,
         /// The tick just past the block's last frame.
         end: Tick,
         length: Frames,
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::create;
+        use super::*;
+        use crate::format::SAMPLE_RATE;
+
+        const SECOND: Frames = Frames(SAMPLE_RATE as usize);
+
+        /// Ticks are summed in floats, so equal to within rounding.
+        fn assert_near(tick: Tick, expected: f64) {
+            assert!(
+                (tick.0 - expected).abs() < 1e-9,
+                "{} is not {expected}",
+                tick.0
+            );
+        }
+
+        #[test]
+        fn a_stopped_clock_covers_no_ticks() {
+            let (_control, mut clock) = create();
+            assert!(clock.advance(Frames(64)).is_none());
+        }
+
+        #[test]
+        fn a_started_clock_begins_at_zero_and_its_spans_meet() {
+            let (control, mut clock) = create();
+            control.start();
+            let first = clock.advance(Frames(64)).unwrap();
+            let second = clock.advance(Frames(64)).unwrap();
+            assert_eq!(first.start, Tick(0.0));
+            assert_eq!(first.end, second.start);
+            assert_eq!(second.length, Frames(64));
+        }
+
+        #[test]
+        fn a_second_at_120_bpm_covers_two_beats() {
+            let (control, mut clock) = create();
+            control.start();
+            let span = clock.advance(SECOND).unwrap();
+            assert_near(span.end, 2.0 * 960.0);
+        }
+
+        #[test]
+        fn a_stop_pauses_and_a_start_resumes_where_it_stopped() {
+            let (control, mut clock) = create();
+            control.start();
+            let before = clock.advance(Frames(64)).unwrap();
+            control.stop();
+            assert!(clock.advance(Frames(64)).is_none());
+            control.start();
+            let after = clock.advance(Frames(64)).unwrap();
+            assert_eq!(after.start, before.end);
+        }
+
+        #[test]
+        fn a_tempo_change_keeps_the_position_and_changes_the_rate() {
+            let (control, mut clock) = create();
+            control.start();
+            let at_120 = clock.advance(SECOND).unwrap();
+            control.set_tempo(Tempo::new(60.0).unwrap());
+            let at_60 = clock.advance(SECOND).unwrap();
+            assert_eq!(at_60.start, at_120.end);
+            assert_near(at_60.end, 3.0 * 960.0);
+        }
+
+        #[test]
+        fn a_tempo_set_before_the_start_is_heard_from_the_first_block() {
+            let (control, mut clock) = create();
+            control.set_tempo(Tempo::new(60.0).unwrap());
+            control.start();
+            let span = clock.advance(SECOND).unwrap();
+            assert_near(span.end, 960.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tempo_not_above_zero_is_refused() {
+        for bpm in [0.0, -1.0, f64::NAN, f64::NEG_INFINITY] {
+            assert_eq!(Tempo::new(bpm), Err(TempoError::NotPositive), "{bpm}");
+        }
+    }
+
+    #[test]
+    fn a_tempo_above_the_maximum_is_refused() {
+        assert!(Tempo::new(MAX_BPM).is_ok());
+        for bpm in [MAX_BPM + 0.1, f64::INFINITY] {
+            assert_eq!(Tempo::new(bpm), Err(TempoError::TooFast), "{bpm}");
+        }
     }
 }
