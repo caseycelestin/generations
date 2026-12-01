@@ -13,7 +13,7 @@ crate (`cargo doc --open`); how it got this way is in git.
   - Inputs from capture channels, each heard through the main out when
     monitored.
   - Recording the main out, streamed to a drain the caller runs.
-  - A sequencer clock, started, stopped and set to a tempo through
+  - A sequencer clock, started, paused, stopped and set to a tempo through
     `control.clock()`, that moves on each block. Nothing reads its position
     yet.
 - **Examples:** one per feature, over cpal, in `examples/`.
@@ -192,9 +192,15 @@ might be tried again.
   between tempo changes. Adding each block's ticks was rejected for
   drift.
 - **One clock, a state made at `create` that both sides hold,** with
-  `start`, `stop` and `set_tempo` storing atomics, so `control.clock()` is
-  a shared borrow. A stop is a pause, and there is no rewind yet. A handle
-  that stops on drop was rejected for plain verbs.
+  `start`, `pause`, `stop` and `set_tempo` storing atomics, so
+  `control.clock()` is a shared borrow. A handle that stops on drop was
+  rejected for plain verbs.
+- **A pause keeps the position; a stop returns it to tick 0,** so a
+  start after a stop plays from the top. The clock is running, paused or
+  stopped, stored only by the control side, and the renderer goes back to
+  0 on each block it sees stopped. A stop count the renderer compares was
+  rejected: its only gain is catching a stop and start inside one block,
+  which no press makes; a restart can get its own verb if needed.
 - **A `Tempo` is validated when made:** above zero and at most `MAX_BPM`
   (999), which bounds the ticks one block covers; there is no minimum. A
   bad tempo is an error, not clamped. The clock starts at 120 BPM rather
