@@ -170,7 +170,11 @@ impl Recorders {
     /// ```no_run
     ///
     /// // One recorder, holding up to half a second its drain has yet to take.
-    /// let (mut control, mut renderer) = generations::create(0, 0, 0, 8, 1, generations::Frames(24_000));
+    /// let (mut control, mut renderer) = generations::create(generations::Config {
+    ///     recorders: 1,
+    ///     ring_length: generations::Frames(24_000),
+    ///     ..generations::Config::default()
+    /// });
     /// let (recorder, mut drain) = control.recorders().arm()?;
     ///
     /// // Recorded from the renderer's next block until its next block after
