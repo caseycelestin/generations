@@ -44,6 +44,10 @@ impl Control {
         &mut self.recorders
     }
 
+    pub fn patterns(&mut self) -> &mut PatternPool {
+        &mut self.patterns
+    }
+
     /// Shared, unlike the others: its verbs only store atomics.
     pub fn clock(&self) -> &Clock {
         &self.clock

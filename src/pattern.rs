@@ -113,6 +113,17 @@ pub struct PatternPool {
     notes_per_step: usize,
 }
 
+/// A borrowed view for editing one pattern, not a handle: patterns always
+/// exist, so nothing is held or freed. It borrows the note pool mutably,
+/// since every pattern's notes come from it.
+#[derive(Debug)]
+pub struct Pattern<'a> {
+    state: &'a PatternState,
+    notes: &'a mut NotePool,
+    steps: usize,
+    notes_per_step: usize,
+}
+
 pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternPool) {
     let PatternsConfig {
         step_length,
