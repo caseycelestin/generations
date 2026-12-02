@@ -57,6 +57,7 @@ mod control;
 mod format;
 mod inputs;
 mod math;
+mod pattern;
 mod recording;
 mod renderer;
 
