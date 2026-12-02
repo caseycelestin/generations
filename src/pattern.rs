@@ -88,6 +88,7 @@ pub(crate) fn create(
     notes_per_step: usize,
     notes: usize,
 ) -> (PatternPool, realtime::PatternPool) {
+    assert!(step_length.0 > 0.0, "a step needs a length above zero");
     assert!(
         notes <= NoteIndex::MAX,
         "more notes than a note index can name"
