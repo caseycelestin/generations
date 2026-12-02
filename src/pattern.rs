@@ -1,5 +1,5 @@
 use std::iter;
-use std::num::{NonZeroU8, NonZeroU16};
+use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 
@@ -37,16 +37,6 @@ impl Default for PatternsConfig {
     }
 }
 
-/// A place in the note pool every pattern shares. Never 0, so a slot
-/// stores 0 for empty and `Option<NoteIndex>` stays two bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NoteIndex(NonZeroU16);
-
-impl NoteIndex {
-    /// The most entries the note pool can have, one per index.
-    const MAX: usize = NonZeroU16::MAX.get() as usize;
-}
-
 /// An entry in the note pool. Atomic since a freed entry is reused while
 /// the renderer may still be reading it; its fields go into one atomic as
 /// they grow, so a read never mixes two notes.
@@ -78,7 +68,7 @@ pub(crate) struct TrackState {
     /// deactivated. A place reloaded with other audio plays that instead.
     audio: AtomicUsize,
     /// Step after step, `create`'s notes per step to each. A slot holds a
-    /// `NoteIndex`, or 0 when empty.
+    /// note pool entry's position, or `EMPTY`.
     slots: Box<[AtomicU16]>,
 }
 
@@ -87,10 +77,13 @@ impl TrackState {
     /// track.
     const NO_AUDIO: usize = usize::MAX;
 
+    /// No entry has this position, since the pool is capped below it.
+    const EMPTY: u16 = u16::MAX;
+
     fn new(steps: usize, notes_per_step: usize) -> Self {
         Self {
             audio: AtomicUsize::new(Self::NO_AUDIO),
-            slots: iter::repeat_with(AtomicU16::default)
+            slots: iter::repeat_with(|| AtomicU16::new(Self::EMPTY))
                 .take(steps * notes_per_step)
                 .collect(),
         }
@@ -101,8 +94,12 @@ impl TrackState {
 /// only reads.
 #[derive(Debug)]
 struct NotePool {
-    /// `NoteIndex` n is entry n - 1, since no index is 0.
     entries: Arc<[NoteState]>,
+}
+
+impl NotePool {
+    /// Every position below `EMPTY` can name an entry.
+    const MAX: usize = TrackState::EMPTY as usize;
 }
 
 #[derive(Debug)]
@@ -209,8 +206,8 @@ impl Cell<'_> {
         let entries = &self.notes.entries;
         // Relaxed: only the control side stores slots.
         let current = self.slot.load(Ordering::Relaxed);
-        if current != 0 {
-            let entry = &entries[usize::from(current) - 1];
+        if current != TrackState::EMPTY {
+            let entry = &entries[usize::from(current)];
             entry.velocity.store(velocity.get(), Ordering::Relaxed);
             return Ok(());
         }
@@ -221,10 +218,23 @@ impl Cell<'_> {
         entries[free]
             .velocity
             .store(velocity.get(), Ordering::Relaxed);
-        let index = u16::try_from(free + 1).expect("create caps the pool at NoteIndex::MAX");
-        // Release: the renderer sees the entry's velocity with its index.
+        let index = u16::try_from(free).expect("create caps the pool at NotePool::MAX");
+        // Release: the renderer sees the entry's velocity with its position.
         self.slot.store(index, Ordering::Release);
         Ok(())
+    }
+
+    /// Empties the cell and frees its note back to the pool.
+    pub fn clear(&mut self) {
+        // Relaxed: only the control side stores slots.
+        let current = self.slot.swap(TrackState::EMPTY, Ordering::Relaxed);
+        if current == TrackState::EMPTY {
+            return;
+        }
+        // Emptied first: a renderer that read the position this block finds a
+        // free entry, velocity 0, and plays nothing.
+        let entry = &self.notes.entries[usize::from(current)];
+        entry.velocity.store(0, Ordering::Relaxed);
     }
 }
 
@@ -238,10 +248,7 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
         notes,
     } = config;
     assert!(step_length.0 > 0.0, "a step needs a length above zero");
-    assert!(
-        notes <= NoteIndex::MAX,
-        "more notes than a note index can name"
-    );
+    assert!(notes <= NotePool::MAX, "more notes than a slot can name");
     let entries: Arc<[NoteState]> = iter::repeat_with(NoteState::default).take(notes).collect();
     let places: Box<[Arc<PatternState>]> =
         iter::repeat_with(|| Arc::new(PatternState::new(tracks, steps, notes_per_step)))
