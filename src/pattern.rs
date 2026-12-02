@@ -42,8 +42,8 @@ impl PatternState {
 /// Sized at `create` and never grown, so an edit is a store into a slot.
 #[derive(Debug)]
 pub(crate) struct TrackState {
-    /// The place index of the audio every note plays. A place reloaded
-    /// with other audio plays that instead.
+    /// The place index of the audio every note plays, or `NO_AUDIO` while
+    /// deactivated. A place reloaded with other audio plays that instead.
     audio: AtomicUsize,
     /// Step after step, `create`'s notes per step to each. A slot holds a
     /// `NoteIndex`, or 0 when empty.
@@ -51,9 +51,13 @@ pub(crate) struct TrackState {
 }
 
 impl TrackState {
+    /// No place has this index, so the renderer's range check skips the
+    /// track.
+    const NO_AUDIO: usize = usize::MAX;
+
     fn new(steps: usize, notes_per_step: usize) -> Self {
         Self {
-            audio: AtomicUsize::new(0),
+            audio: AtomicUsize::new(Self::NO_AUDIO),
             slots: iter::repeat_with(AtomicU16::default)
                 .take(steps * notes_per_step)
                 .collect(),
