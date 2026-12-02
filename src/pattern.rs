@@ -37,15 +37,6 @@ impl Default for PatternsConfig {
     }
 }
 
-/// An entry in the note pool. Atomic since a freed entry is reused while
-/// the renderer may still be reading it; its fields go into one atomic as
-/// they grow, so a read never mixes two notes.
-#[derive(Debug, Default)]
-pub(crate) struct NoteState {
-    /// 0 is a free entry, found by scanning, so no note is silent.
-    velocity: AtomicU8,
-}
-
 #[derive(Debug)]
 pub(crate) struct PatternState {
     tracks: Box<[TrackState]>,
@@ -90,16 +81,13 @@ impl TrackState {
     }
 }
 
-/// Only the control side has it; the renderer holds `entries` alone and
-/// only reads.
-#[derive(Debug)]
-struct NotePool {
-    entries: Arc<[NoteState]>,
-}
-
-impl NotePool {
-    /// Every position below `EMPTY` can name an entry.
-    const MAX: usize = TrackState::EMPTY as usize;
+/// An entry in the note pool. Atomic since a freed entry is reused while
+/// the renderer may still be reading it; its fields go into one atomic as
+/// they grow, so a read never mixes two notes.
+#[derive(Debug, Default)]
+pub(crate) struct NoteState {
+    /// 0 is a free entry, found by scanning, so no note is silent.
+    velocity: AtomicU8,
 }
 
 #[derive(Debug)]
@@ -147,6 +135,18 @@ impl PatternPool {
             notes_per_step: self.notes_per_step,
         })
     }
+}
+
+/// Only the control side has it; the renderer holds `entries` alone and
+/// only reads.
+#[derive(Debug)]
+struct NotePool {
+    entries: Arc<[NoteState]>,
+}
+
+impl NotePool {
+    /// Every position below `EMPTY` can name an entry.
+    const MAX: usize = TrackState::EMPTY as usize;
 }
 
 /// A borrowed view for editing one pattern, not a handle: patterns always
@@ -211,13 +211,6 @@ impl Track<'_> {
     }
 }
 
-/// No note was set; the cell is as it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum NoteError {
-    #[error("every note in the pool is in use")]
-    Full,
-}
-
 /// A borrowed view for one step's slot in a track: the note there, if any.
 #[derive(Debug)]
 pub struct Cell<'a> {
@@ -261,6 +254,13 @@ impl Cell<'_> {
         let entry = &self.notes.entries[usize::from(current)];
         entry.velocity.store(0, Ordering::Relaxed);
     }
+}
+
+/// No note was set; the cell is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum NoteError {
+    #[error("every note in the pool is in use")]
+    Full,
 }
 
 pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternPool) {
