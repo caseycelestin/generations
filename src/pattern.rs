@@ -37,6 +37,10 @@ impl Default for PatternsConfig {
     }
 }
 
+/// Names a pattern: from 0 to one below `PatternsConfig::count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PatternIndex(pub usize);
+
 /// An entry in the note pool. Atomic since a freed entry is reused while
 /// the renderer may still be reading it; its fields go into one atomic as
 /// they grow, so a read never mixes two notes.
@@ -87,6 +91,39 @@ impl TrackState {
                 .take(steps * notes_per_step)
                 .collect(),
         }
+    }
+}
+
+/// Shared by both pattern pools. Only the control side stores it.
+#[derive(Debug)]
+pub(crate) struct PlayerState {
+    /// A `PatternIndex`, since no atomic holds one: the pattern the clock
+    /// plays from tick 0, or `NONE`.
+    active: AtomicUsize,
+}
+
+impl PlayerState {
+    const NONE: usize = usize::MAX;
+
+    /// Nothing active.
+    fn new() -> Self {
+        Self {
+            active: AtomicUsize::new(Self::NONE),
+        }
+    }
+
+    fn active(&self) -> Option<PatternIndex> {
+        // Relaxed: nothing else is published with it.
+        let active = self.active.load(Ordering::Relaxed);
+        (active != Self::NONE).then_some(PatternIndex(active))
+    }
+
+    /// `pattern` is checked against the pattern count first, so it is never
+    /// `NONE`.
+    fn store_active(&self, pattern: Option<PatternIndex>) {
+        let active = pattern.map_or(Self::NONE, |pattern| pattern.0);
+        // Relaxed: nothing else is published with it.
+        self.active.store(active, Ordering::Relaxed);
     }
 }
 
