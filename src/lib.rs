@@ -62,14 +62,13 @@ mod recording;
 mod renderer;
 
 pub use audio::{Audio, AudioPool, LoadError, Voice};
-pub use clock::{Clock, MAX_BPM, Tempo, TempoError};
+pub use clock::{Clock, MAX_BPM, Tempo, TempoError, Tick};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, Frames, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
+pub use pattern::PatternsConfig;
 pub use recording::{ArmError, Drain, Recorder, Recorders};
 pub use renderer::Renderer;
-
-use pattern::PatternsConfig;
 
 /// Everything [`create`] sizes, fixed for the run.
 #[derive(Debug, Clone, Copy)]
