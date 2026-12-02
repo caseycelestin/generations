@@ -1,7 +1,9 @@
 use std::iter;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU8, NonZeroU16};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
+
+use thiserror::Error;
 
 use crate::audio::Audio;
 use crate::clock::{PPQN, Tick};
@@ -164,12 +166,65 @@ impl Track<'_> {
         self.state.audio.store(audio.place, Ordering::Relaxed);
     }
 
+    /// `None` past the last step, or past the last slot of a step.
+    pub fn cell(&mut self, step: usize, slot: usize) -> Option<Cell<'_>> {
+        // Checked, or slot n of a step would be slot 0 of the next.
+        if slot >= self.notes_per_step {
+            return None;
+        }
+        let index = step.checked_mul(self.notes_per_step)?.checked_add(slot)?;
+        let slot = self.state.slots.get(index)?;
+        Some(Cell {
+            slot,
+            notes: self.notes,
+        })
+    }
+
     /// Deactivates the track: its notes stay but play nothing.
     pub fn clear_audio(&self) {
         // Relaxed: nothing else is published with it.
         self.state
             .audio
             .store(TrackState::NO_AUDIO, Ordering::Relaxed);
+    }
+}
+
+/// No note was set; the cell is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum NoteError {
+    #[error("every note in the pool is in use")]
+    Full,
+}
+
+/// A borrowed view for one step's slot in a track: the note there, if any.
+#[derive(Debug)]
+pub struct Cell<'a> {
+    slot: &'a AtomicU16,
+    notes: &'a mut NotePool,
+}
+
+impl Cell<'_> {
+    /// Replaces the note here, or claims a free one from the pool.
+    pub fn set(&mut self, velocity: NonZeroU8) -> Result<(), NoteError> {
+        let entries = &self.notes.entries;
+        // Relaxed: only the control side stores slots.
+        let current = self.slot.load(Ordering::Relaxed);
+        if current != 0 {
+            let entry = &entries[usize::from(current) - 1];
+            entry.velocity.store(velocity.get(), Ordering::Relaxed);
+            return Ok(());
+        }
+        let free = entries
+            .iter()
+            .position(|entry| entry.velocity.load(Ordering::Relaxed) == 0)
+            .ok_or(NoteError::Full)?;
+        entries[free]
+            .velocity
+            .store(velocity.get(), Ordering::Relaxed);
+        let index = u16::try_from(free + 1).expect("create caps the pool at NoteIndex::MAX");
+        // Release: the renderer sees the entry's velocity with its index.
+        self.slot.store(index, Ordering::Release);
+        Ok(())
     }
 }
 
