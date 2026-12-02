@@ -110,7 +110,6 @@ pub struct PatternPool {
     places: Box<[Arc<PatternState>]>,
     notes: NotePool,
     /// The same as the renderer's, to turn a step and note into a slot.
-    steps: usize,
     notes_per_step: usize,
 }
 
@@ -121,7 +120,6 @@ impl PatternPool {
         Some(Pattern {
             state,
             notes: &mut self.notes,
-            steps: self.steps,
             notes_per_step: self.notes_per_step,
         })
     }
@@ -134,7 +132,6 @@ impl PatternPool {
 pub struct Pattern<'a> {
     state: &'a PatternState,
     notes: &'a mut NotePool,
-    steps: usize,
     notes_per_step: usize,
 }
 
@@ -145,7 +142,6 @@ impl Pattern<'_> {
         Some(Track {
             state,
             notes: self.notes,
-            steps: self.steps,
             notes_per_step: self.notes_per_step,
         })
     }
@@ -156,7 +152,6 @@ impl Pattern<'_> {
 pub struct Track<'a> {
     state: &'a TrackState,
     notes: &'a mut NotePool,
-    steps: usize,
     notes_per_step: usize,
 }
 
@@ -167,6 +162,14 @@ impl Track<'_> {
     pub fn set_audio(&self, audio: &Audio) {
         // Relaxed: nothing else is published with it.
         self.state.audio.store(audio.place, Ordering::Relaxed);
+    }
+
+    /// Deactivates the track: its notes stay but play nothing.
+    pub fn clear_audio(&self) {
+        // Relaxed: nothing else is published with it.
+        self.state
+            .audio
+            .store(TrackState::NO_AUDIO, Ordering::Relaxed);
     }
 }
 
@@ -199,7 +202,6 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
     let control = PatternPool {
         places,
         notes: NotePool { entries },
-        steps,
         notes_per_step,
     };
     (control, realtime)
