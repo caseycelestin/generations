@@ -38,6 +38,14 @@ crate (`cargo doc --open`); how it got this way is in git.
   patterns, mixer and effect settings follow, the control side editing
   that state and supplying its memory.
 - **What a step holds:** a sound, or its own audio.
+- **Handles or places changed by verbs.** `Audio`, `Voice`, `Input` and
+  `Recorder` are owned handles that give their place back on drop;
+  patterns and the clock are places that always exist, changed by verbs
+  through a borrow. Verbs would make audio places act as pads, let a
+  one-shot play without `detach`, and give the API one shape, at the cost
+  of mistakes the compiler now refuses becoming runtime checks. Open:
+  whether that makes the caller's life easier or is a better design.
+  `Drain` stays owned either way, since it moves to another thread.
 - **A clock shared with the device.** A live press lands at the next
   block: measured at 2 to 5 ms on 64-frame periods, so not needed for
   pads. A device timestamp published by the renderer would let a MIDI
