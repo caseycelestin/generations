@@ -58,6 +58,7 @@ mod format;
 mod inputs;
 mod math;
 mod pattern;
+mod player;
 mod recording;
 mod renderer;
 
