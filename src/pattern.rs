@@ -37,10 +37,6 @@ impl Default for PatternsConfig {
     }
 }
 
-/// Names a pattern: from 0 to one below `PatternsConfig::count`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PatternIndex(pub usize);
-
 /// An entry in the note pool. Atomic since a freed entry is reused while
 /// the renderer may still be reading it; its fields go into one atomic as
 /// they grow, so a read never mixes two notes.
@@ -97,8 +93,7 @@ impl TrackState {
 /// Shared by both pattern pools. Only the control side stores it.
 #[derive(Debug)]
 pub(crate) struct PlayerState {
-    /// A `PatternIndex`, since no atomic holds one: the pattern the clock
-    /// plays from tick 0, or `NONE`.
+    /// The pattern the clock plays from tick 0, or `NONE`.
     active: AtomicUsize,
 }
 
@@ -112,16 +107,16 @@ impl PlayerState {
         }
     }
 
-    fn active(&self) -> Option<PatternIndex> {
+    fn active(&self) -> Option<usize> {
         // Relaxed: nothing else is published with it.
         let active = self.active.load(Ordering::Relaxed);
-        (active != Self::NONE).then_some(PatternIndex(active))
+        (active != Self::NONE).then_some(active)
     }
 
-    /// `pattern` is checked against the pattern count first, so it is never
+    /// `index` is checked against the pattern count first, so it is never
     /// `NONE`.
-    fn store_active(&self, pattern: Option<PatternIndex>) {
-        let active = pattern.map_or(Self::NONE, |pattern| pattern.0);
+    fn store_active(&self, index: Option<usize>) {
+        let active = index.unwrap_or(Self::NONE);
         // Relaxed: nothing else is published with it.
         self.active.store(active, Ordering::Relaxed);
     }
@@ -145,13 +140,14 @@ pub struct PatternPool {
     /// place.
     places: Box<[Arc<PatternState>]>,
     notes: NotePool,
+    player: Arc<PlayerState>,
     /// The same as the renderer's, to turn a step and note into a slot.
     notes_per_step: usize,
 }
 
 impl PatternPool {
     /// `None` past the last pattern.
-    pub fn pattern(&mut self, index: usize) -> Option<Pattern<'_>> {
+    pub fn get(&mut self, index: usize) -> Option<Pattern<'_>> {
         let state = self.places.get(index)?;
         Some(Pattern {
             state,
@@ -291,9 +287,11 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
         iter::repeat_with(|| Arc::new(PatternState::new(tracks, steps, notes_per_step)))
             .take(patterns)
             .collect();
+    let player = Arc::new(PlayerState::new());
     let realtime = realtime::PatternPool::new(
         places.clone(),
         Arc::clone(&entries),
+        Arc::clone(&player),
         step_length,
         steps,
         notes_per_step,
@@ -301,6 +299,7 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
     let control = PatternPool {
         places,
         notes: NotePool { entries },
+        player,
         notes_per_step,
     };
     (control, realtime)
@@ -309,16 +308,17 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
 pub(crate) mod realtime {
     use std::sync::Arc;
 
-    use super::{NoteState, PatternState};
+    use super::{NoteState, PatternState, PlayerState};
     use crate::clock::Tick;
 
-    /// Shares the control side's places and note entries and only reads
-    /// them. The rest is set once at `create` and the same for every
+    /// Shares the control side's places, note entries and player, and only
+    /// reads them. The rest is set once at `create` and the same for every
     /// pattern, so plain values.
     #[derive(Debug)]
     pub(crate) struct PatternPool {
         places: Box<[Arc<PatternState>]>,
         entries: Arc<[NoteState]>,
+        player: Arc<PlayerState>,
         /// The ticks from one step's start to the next.
         step_length: Tick,
         steps: usize,
@@ -329,6 +329,7 @@ pub(crate) mod realtime {
         pub(super) fn new(
             places: Box<[Arc<PatternState>]>,
             entries: Arc<[NoteState]>,
+            player: Arc<PlayerState>,
             step_length: Tick,
             steps: usize,
             notes_per_step: usize,
@@ -336,6 +337,7 @@ pub(crate) mod realtime {
             Self {
                 places,
                 entries,
+                player,
                 step_length,
                 steps,
                 notes_per_step,
