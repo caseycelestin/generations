@@ -1,8 +1,6 @@
 use std::num::NonZeroU16;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU16};
-
-use rtrb::Producer;
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 
 use crate::clock::Tick;
 
@@ -22,20 +20,34 @@ pub(crate) struct NoteState {
 
 #[derive(Debug)]
 pub(crate) struct PatternState {
-    /// Ticks from one step's start to the next.
-    step: Tick,
-    /// Every track has this many; the pattern lasts `steps` times `step`.
-    steps: usize,
+    /// A `Tick`'s `f64` bits, since no atomic holds a float: the ticks from
+    /// one step's start to the next.
+    step: AtomicU64,
+    /// Every track uses this many; the pattern lasts `steps` times `step`.
+    steps: AtomicUsize,
     tracks: Box<[TrackState]>,
 }
 
-/// Sized at load and never grown, so an edit is a store into a slot.
+impl PatternState {
+    fn step(&self) -> Tick {
+        Tick(f64::from_bits(self.step.load(Ordering::Relaxed)))
+    }
+
+    fn store_step(&self, step: Tick) {
+        // Relaxed: nothing else is published with it.
+        self.step.store(step.0.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// Sized at `create` for the most steps and notes per step, so an edit is
+/// a store into a slot. Changing `notes_per_step` moves every note to
+/// another step, so it clears the track.
 #[derive(Debug)]
 pub(crate) struct TrackState {
     /// The place index of the audio every note plays. A place reloaded
     /// with other audio plays that instead.
-    audio: usize,
-    notes_per_step: usize,
+    audio: AtomicUsize,
+    notes_per_step: AtomicUsize,
     /// Step after step, `notes_per_step` slots to each. A slot holds a
     /// `NoteIndex`, or 0 when empty.
     slots: Box<[AtomicU16]>,
@@ -51,8 +63,7 @@ struct NotePool {
 
 #[derive(Debug)]
 pub struct PatternPool {
-    /// The control side's clone of each loaded pattern, so the renderer's
-    /// is never the last.
-    places: Box<[Option<Arc<PatternState>>]>,
-    producer: Producer<(usize, Arc<PatternState>)>,
+    /// Made at `create`, each sized for the largest pattern; a load reuses
+    /// a free one.
+    places: Box<[Arc<PatternState>]>,
 }
