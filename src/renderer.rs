@@ -107,6 +107,7 @@ mod tests {
     use super::*;
     use crate::audio::{self, Audio, Voice};
     use crate::format::ChannelLayout;
+    use crate::pattern::{self, PatternsConfig};
     use crate::{clock, inputs, recording};
 
     /// A renderer with room for `places` loaded audio of one voice each, and
@@ -116,11 +117,13 @@ mod tests {
         let (_, recorders_realtime) = recording::create(0, Frames(0));
         let (_, inputs_realtime) = inputs::create(0, 0);
         let (_, clock_realtime) = clock::create();
+        let (_, patterns_realtime) = pattern::create(PatternsConfig::default());
         let renderer = Renderer::new(
             inputs_realtime,
             pool_realtime,
             recorders_realtime,
             clock_realtime,
+            patterns_realtime,
             0,
         );
         (pool, renderer)
