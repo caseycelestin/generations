@@ -72,9 +72,11 @@ might be tried again.
   back on any refusal.
 - **Nothing is allocated after `create`.** Places for inputs and loaded
   audio, each audio's voice slots, rings and scratch are made there, sized
-  by plain arguments, and reused: a load fills a free place.
-  Sizes as const generics were tried and dropped: one size the caller
-  could not choose at start-up, for no saving.
+  by the named fields of one `Config`, and reused: a load fills a free
+  place. `Config` has small defaults for tests and examples. Sizes as
+  const generics were tried and dropped: one size the caller could not
+  choose at start-up, for no saving. Positional arguments were dropped
+  as they grew past what clippy allows and were easy to swap.
 - **The render side never allocates.** What it needs is allocated on the
   control side and handed over: live effects will be too.
 - **Memory the audio thread writes first is prefaulted** on the control

@@ -68,24 +68,53 @@ pub use inputs::{Input, InputChannels, InputError, Inputs};
 pub use recording::{ArmError, Drain, Recorder, Recorders};
 pub use renderer::Renderer;
 
+/// Everything [`create`] sizes, fixed for the run.
+#[derive(Debug, Clone, Copy)]
+pub struct Config {
+    /// The width of the capture `render` is handed each period, zero without
+    /// an input device.
+    pub capture_channels: usize,
+    /// How many inputs can be open at once.
+    pub inputs: usize,
+    /// How many audio can be loaded at once.
+    pub audio: usize,
+    /// Voices each loaded audio has of its own.
+    pub voices: usize,
+    /// How many recorders can be armed at once.
+    pub recorders: usize,
+    /// Frames each recorder holds that its drain has yet to take.
+    pub ring_length: Frames,
+}
+
+/// Small sizes for tests and examples: no input device, no recorders, and
+/// a little loaded audio. A real program sets what it needs.
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            capture_channels: 0,
+            inputs: 0,
+            audio: 8,
+            voices: 4,
+            recorders: 0,
+            ring_length: Frames(0),
+        }
+    }
+}
+
 /// The [`Renderer`] goes to the audio thread; the [`Control`] stays.
-/// `capture_channels` is the width of the capture `render` is handed each
-/// period, zero without an input device; `inputs` is how many can be open
-/// at once; `audio`, how many can be loaded at once, each with `voices`
-/// voices of its own; `recorders`, how many can be armed at once, each
-/// holding `ring_length` frames its drain has yet to take.
 ///
 /// # Panics
 ///
-/// If `voices` is zero.
-pub fn create(
-    capture_channels: usize,
-    inputs: usize,
-    audio: usize,
-    voices: usize,
-    recorders: usize,
-    ring_length: Frames,
-) -> (Control, Renderer) {
+/// If `config.voices` is zero.
+pub fn create(config: Config) -> (Control, Renderer) {
+    let Config {
+        capture_channels,
+        inputs,
+        audio,
+        voices,
+        recorders,
+        ring_length,
+    } = config;
     let (recorders_control, recorders_realtime) = recording::create(recorders, ring_length);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (pool_control, pool) = audio::create(audio, voices);
@@ -125,7 +154,7 @@ mod tests {
 
     #[test]
     fn a_loaded_audio_plays_to_its_end() {
-        let (mut control, mut renderer) = create(0, 0, 1, 8, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config::default());
         let mut audio = control
             .audio()
             .load(vec![0.5; 2], ChannelLayout::Mono)
@@ -138,7 +167,7 @@ mod tests {
 
     #[test]
     fn a_dropped_voice_falls_silent() {
-        let (mut control, mut renderer) = create(0, 0, 1, 8, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config::default());
         let mut audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -155,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_detached_voice_plays_on() {
-        let (mut control, mut renderer) = create(0, 0, 1, 8, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config::default());
         let mut audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -168,7 +197,10 @@ mod tests {
 
     #[test]
     fn a_play_takes_a_free_voice_before_cutting_one() {
-        let (mut control, mut renderer) = create(0, 0, 1, 2, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config {
+            voices: 2,
+            ..Config::default()
+        });
         let mut audio = control
             .audio()
             .load(vec![0.25; 64], ChannelLayout::Mono)
@@ -188,7 +220,10 @@ mod tests {
 
     #[test]
     fn a_play_with_every_voice_busy_cuts_the_oldest() {
-        let (mut control, mut renderer) = create(0, 0, 1, 1, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config {
+            voices: 1,
+            ..Config::default()
+        });
         let mut audio = control
             .audio()
             .load(vec![0.1, 0.2, 0.3, 0.4], ChannelLayout::Mono)
@@ -205,7 +240,7 @@ mod tests {
 
     #[test]
     fn an_unloaded_audio_falls_silent() {
-        let (mut control, mut renderer) = create(0, 0, 1, 8, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config::default());
         let mut audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -222,7 +257,7 @@ mod tests {
 
     #[test]
     fn load_refuses_part_of_a_frame_and_hands_the_samples_back() {
-        let (mut control, _renderer) = create(0, 0, 1, 8, 0, Frames(0));
+        let (mut control, _renderer) = create(Config::default());
         let error = control
             .audio()
             .load(vec![0.5; 3], ChannelLayout::Stereo)
@@ -233,7 +268,10 @@ mod tests {
 
     #[test]
     fn load_refuses_while_every_place_is_held() {
-        let (mut control, _renderer) = create(0, 0, 1, 8, 0, Frames(0));
+        let (mut control, _renderer) = create(Config {
+            audio: 1,
+            ..Config::default()
+        });
         let _held = control
             .audio()
             .load(vec![0.5; 2], ChannelLayout::Mono)
@@ -248,7 +286,10 @@ mod tests {
 
     #[test]
     fn an_unloaded_place_is_free_again() {
-        let (mut control, mut renderer) = create(0, 0, 1, 8, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config {
+            audio: 1,
+            ..Config::default()
+        });
         let held = control
             .audio()
             .load(vec![0.5; 2], ChannelLayout::Mono)
@@ -265,7 +306,11 @@ mod tests {
 
     #[test]
     fn an_open_is_refused_while_every_input_is_open() {
-        let (mut control, _renderer) = create(1, 1, 0, 8, 0, Frames(0));
+        let (mut control, _renderer) = create(Config {
+            capture_channels: 1,
+            inputs: 1,
+            ..Config::default()
+        });
         let _open = control.inputs().open(mono(0)).unwrap();
         assert!(matches!(
             control.inputs().open(mono(0)),
@@ -275,7 +320,10 @@ mod tests {
 
     #[test]
     fn without_capture_channels_every_open_is_refused() {
-        let (mut control, _renderer) = create(0, 1, 0, 8, 0, Frames(0));
+        let (mut control, _renderer) = create(Config {
+            inputs: 1,
+            ..Config::default()
+        });
         assert!(matches!(
             control.inputs().open(mono(0)),
             Err(InputError::NoSuchChannel)
@@ -284,7 +332,11 @@ mod tests {
 
     #[test]
     fn a_channel_past_the_device_is_refused() {
-        let (mut control, _renderer) = create(2, 2, 0, 8, 0, Frames(0));
+        let (mut control, _renderer) = create(Config {
+            capture_channels: 2,
+            inputs: 2,
+            ..Config::default()
+        });
         assert!(matches!(
             control.inputs().open(mono(2)),
             Err(InputError::NoSuchChannel)
@@ -298,7 +350,11 @@ mod tests {
 
     #[test]
     fn inputs_switch_from_two_stereo_to_four_mono_on_one_device() {
-        let (mut control, mut renderer) = create(4, 4, 0, 8, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config {
+            capture_channels: 4,
+            inputs: 4,
+            ..Config::default()
+        });
         let stereo = [
             control.inputs().open(stereo(0, 1)).unwrap(),
             control.inputs().open(stereo(2, 3)).unwrap(),
@@ -318,7 +374,11 @@ mod tests {
 
     #[test]
     fn a_dropped_input_gives_its_place_back() {
-        let (mut control, mut renderer) = create(1, 1, 0, 8, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config {
+            capture_channels: 1,
+            inputs: 1,
+            ..Config::default()
+        });
         let open = control.inputs().open(mono(0)).unwrap();
         drop(open);
         renderer.render(&[0.0; 4], &mut [0.0; 4 * 2]);
@@ -327,7 +387,11 @@ mod tests {
 
     #[test]
     fn an_input_is_heard_only_once_monitored() {
-        let (mut control, mut renderer) = create(1, 1, 0, 8, 0, Frames(0));
+        let (mut control, mut renderer) = create(Config {
+            capture_channels: 1,
+            inputs: 1,
+            ..Config::default()
+        });
         let mut input = control.inputs().open(mono(0)).unwrap();
         let mut out = [0.0; 4 * 2];
         renderer.render(&[0.5; 4], &mut out);

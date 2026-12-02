@@ -124,7 +124,7 @@ impl ClockState {
 /// ```no_run
 /// use generations::Tempo;
 ///
-/// let (control, mut renderer) = generations::create(0, 0, 0, 8, 0, generations::Frames(0));
+/// let (control, mut renderer) = generations::create(generations::Config::default());
 /// let clock = control.clock();
 /// // Set before the start, so the first block runs at it.
 /// clock.set_tempo(Tempo::new(90.0)?);

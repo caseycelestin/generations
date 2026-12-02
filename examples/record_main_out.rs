@@ -19,8 +19,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Room for the three plucks and the recording played back, and one
     // recorder whose ring holds half a second.
     let ring_length = generations::Frames(SAMPLE_RATE as usize / 2);
-    let (mut control, mut renderer) =
-        generations::create(device.capture_channels(), 0, 4, 8, 1, ring_length);
+    let (mut control, mut renderer) = generations::create(generations::Config {
+        capture_channels: device.capture_channels(),
+        audio: 4,
+        recorders: 1,
+        ring_length,
+        ..generations::Config::default()
+    });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;
 
     // Half a second of each note, decaying from half scale.

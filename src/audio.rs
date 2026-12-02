@@ -288,8 +288,7 @@ impl AudioPool {
     /// ```no_run
     /// use generations::ChannelLayout;
     ///
-    /// // Room to load one audio, with eight voices of its own.
-    /// let (mut control, mut renderer) = generations::create(0, 0, 1, 8, 0, generations::Frames(0));
+    /// let (mut control, mut renderer) = generations::create(generations::Config::default());
     /// let mut pluck = control
     ///     .audio()
     ///     .load(vec![0.5; 48_000], ChannelLayout::Mono)?;
