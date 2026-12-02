@@ -23,6 +23,7 @@ pub struct Renderer {
     pool: AudioPool,
     recorders: Recorders,
     clock: Clock,
+    #[expect(dead_code, reason = "read once the renderer plays patterns")]
     patterns: PatternPool,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[Frame]>,

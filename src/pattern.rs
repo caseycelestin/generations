@@ -279,6 +279,7 @@ pub(crate) mod realtime {
     /// them. The rest is set once at `create` and the same for every
     /// pattern, so plain values.
     #[derive(Debug)]
+    #[expect(dead_code, reason = "read once the renderer plays patterns")]
     pub(crate) struct PatternPool {
         places: Box<[Arc<PatternState>]>,
         entries: Arc<[NoteState]>,
