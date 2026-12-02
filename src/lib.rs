@@ -60,6 +60,7 @@ mod math;
 mod pattern;
 mod recording;
 mod renderer;
+mod sequencer;
 mod voice;
 
 pub use audio::{Audio, AudioPool, LoadError};

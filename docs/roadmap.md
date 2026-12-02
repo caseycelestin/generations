@@ -24,13 +24,15 @@ crate (`cargo doc --open`); how it got this way is in git.
 
 ## Next
 
-1. **Playing a pattern.** A player names the pattern the clock plays, set
-   from the control side; a start plays it once from tick 0, with no loop
-   yet. Each block the renderer finds the steps the clock's span covers
-   and starts their notes on their frames. The player's state and halves
-   are on the `sequencer` branch; the render side is not built. Voices
-   already take a play with a frame offset and a velocity, the same event
-   a control-side play sends.
+1. **Playing a pattern.** A `Sequencer` names the pattern the clock
+   plays, set from the control side; a start plays it once from tick 0,
+   with no loop yet. Each block the renderer finds the steps the clock's
+   span covers and starts their notes on their frames. The sequencer's
+   state and halves exist but are not wired in; the render side is not
+   built. Voices already take a play with a frame offset and a velocity,
+   the same event a control-side play sends. "Player" was dropped as a
+   name once it left the pattern module, where it read as anything that
+   plays.
 2. **Looping and switching:** a pattern played again at its end, and the
    next one queued to start there. Patterns all have one length, so their
    ends fall on fixed ticks and need no anchor. Not built.
