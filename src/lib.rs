@@ -57,14 +57,16 @@ mod control;
 mod format;
 mod inputs;
 mod math;
+mod pattern;
 mod recording;
 mod renderer;
 
 pub use audio::{Audio, AudioPool, LoadError, Voice};
-pub use clock::{Clock, MAX_BPM, Tempo, TempoError};
+pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, Tick};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, Frames, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
+pub use pattern::{Pattern, PatternPool, PatternsConfig, Track};
 pub use recording::{ArmError, Drain, Recorder, Recorders};
 pub use renderer::Renderer;
 
@@ -84,6 +86,7 @@ pub struct Config {
     pub recorders: usize,
     /// Frames each recorder holds that its drain has yet to take.
     pub ring_length: Frames,
+    pub patterns: PatternsConfig,
 }
 
 /// Small sizes for tests and examples: no input device, no recorders, and
@@ -97,6 +100,7 @@ impl Default for Config {
             voices: 4,
             recorders: 0,
             ring_length: Frames(0),
+            patterns: PatternsConfig::default(),
         }
     }
 }
@@ -114,23 +118,27 @@ pub fn create(config: Config) -> (Control, Renderer) {
         voices,
         recorders,
         ring_length,
+        patterns,
     } = config;
     let (recorders_control, recorders_realtime) = recording::create(recorders, ring_length);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (pool_control, pool) = audio::create(audio, voices);
     let (clock_control, clock_realtime) = clock::create();
+    let (patterns_control, patterns_realtime) = pattern::create(patterns);
     (
         Control::new(
             inputs_control,
             pool_control,
             recorders_control,
             clock_control,
+            patterns_control,
         ),
         Renderer::new(
             inputs_realtime,
             pool,
             recorders_realtime,
             clock_realtime,
+            patterns_realtime,
             capture_channels,
         ),
     )

@@ -192,6 +192,8 @@ impl Drop for Voice {
 #[must_use = "dropping it unloads the audio"]
 pub struct Audio {
     state: Arc<AudioState>,
+    /// The index its load filled, for a pattern track to name it by.
+    pub(crate) place: usize,
     /// Voices started so far, by this handle alone; the next one's number
     /// is this plus one, so none is 0 and the smallest is the oldest.
     played: u64,
@@ -328,6 +330,7 @@ impl AudioPool {
             .expect("the ring holds one message per place");
         Ok(Audio {
             state: Arc::clone(&free.state),
+            place: index,
             played: 0,
         })
     }

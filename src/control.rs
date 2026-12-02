@@ -1,6 +1,7 @@
 use crate::audio::AudioPool;
 use crate::clock::Clock;
 use crate::inputs::Inputs;
+use crate::pattern::PatternPool;
 use crate::recording::Recorders;
 
 /// One per renderer; an app shares it its own way. Everything done here or
@@ -11,15 +12,23 @@ pub struct Control {
     pool: AudioPool,
     recorders: Recorders,
     clock: Clock,
+    patterns: PatternPool,
 }
 
 impl Control {
-    pub(crate) fn new(inputs: Inputs, pool: AudioPool, recorders: Recorders, clock: Clock) -> Self {
+    pub(crate) fn new(
+        inputs: Inputs,
+        pool: AudioPool,
+        recorders: Recorders,
+        clock: Clock,
+        patterns: PatternPool,
+    ) -> Self {
         Self {
             inputs,
             pool,
             recorders,
             clock,
+            patterns,
         }
     }
 
@@ -33,6 +42,10 @@ impl Control {
 
     pub fn recorders(&mut self) -> &mut Recorders {
         &mut self.recorders
+    }
+
+    pub fn patterns(&mut self) -> &mut PatternPool {
+        &mut self.patterns
     }
 
     /// Shared, unlike the others: its verbs only store atomics.

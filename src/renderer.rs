@@ -6,6 +6,7 @@ use crate::clock::realtime::Clock;
 use crate::format::{Frame, Frames, OUTPUT_CHANNELS};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
+use crate::pattern::realtime::PatternPool;
 use crate::recording::realtime::Recorders;
 
 /// A period of any length is mixed in blocks this long, so scratch never
@@ -22,6 +23,8 @@ pub struct Renderer {
     pool: AudioPool,
     recorders: Recorders,
     clock: Clock,
+    #[expect(dead_code, reason = "read once the renderer plays patterns")]
+    patterns: PatternPool,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[Frame]>,
 }
@@ -34,6 +37,7 @@ impl Renderer {
         pool: AudioPool,
         recorders: Recorders,
         clock: Clock,
+        patterns: PatternPool,
         capture_channels: usize,
     ) -> Self {
         Self {
@@ -42,6 +46,7 @@ impl Renderer {
             pool,
             recorders,
             clock,
+            patterns,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
     }
@@ -102,6 +107,7 @@ mod tests {
     use super::*;
     use crate::audio::{self, Audio, Voice};
     use crate::format::ChannelLayout;
+    use crate::pattern::{self, PatternsConfig};
     use crate::{clock, inputs, recording};
 
     /// A renderer with room for `places` loaded audio of one voice each, and
@@ -111,11 +117,13 @@ mod tests {
         let (_, recorders_realtime) = recording::create(0, Frames(0));
         let (_, inputs_realtime) = inputs::create(0, 0);
         let (_, clock_realtime) = clock::create();
+        let (_, patterns_realtime) = pattern::create(PatternsConfig::default());
         let renderer = Renderer::new(
             inputs_realtime,
             pool_realtime,
             recorders_realtime,
             clock_realtime,
+            patterns_realtime,
             0,
         );
         (pool, renderer)

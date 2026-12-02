@@ -7,7 +7,8 @@ crate (`cargo doc --open`); how it got this way is in git.
 ## Built
 
 - **The engine:** a duplex `Renderer` driven by the caller's device, and a
-  `Control` that loads audio, opens inputs and arms recorders.
+  `Control` that loads audio, opens inputs, arms recorders and edits
+  patterns.
   - Loaded audio, each with voices of its own, mixed in blocks to a stereo
     main out.
   - Inputs from capture channels, each heard through the main out when
@@ -16,16 +17,23 @@ crate (`cargo doc --open`); how it got this way is in git.
   - A sequencer clock, started, paused, stopped and set to a tempo through
     `control.clock()`, that moves on each block. Nothing reads its position
     yet.
+  - Patterns of steps, edited through `control.patterns()`: each track
+    names one loaded audio, and each step holds notes with a velocity.
+    Nothing plays them yet.
 - **Examples:** one per feature, over cpal, in `examples/`.
 
 ## Next
 
-1. **Events on the clock.** The control side hands the audio thread an
-   event at a tick; the renderer places it on its frame inside the block
-   whose span covers it, so only a start waits on a block and the rest
-   plays frame-accurate. Not built. Open: what an event holds, how much of
-   a pattern crosses at once, and how a pattern switch lands.
-2. **Sequencing** on those events.
+1. **Playing a pattern.** A player names the pattern the clock plays, set
+   from the control side; a start plays it once from tick 0, with no loop
+   yet. Each block the renderer finds the steps the clock's span covers
+   and starts their notes on their frames. The player's state and halves
+   are on the `player` branch; the render side is not built. Open: how the
+   renderer starts a voice, since only `Audio::play` does today, and
+   starting one partway through a block.
+2. **Looping and switching:** a pattern played again at its end, and the
+   next one queued to start there. Patterns all have one length, so their
+   ends fall on fixed ticks and need no anchor. Not built.
 
 ## Open questions
 
@@ -33,11 +41,20 @@ crate (`cargo doc --open`); how it got this way is in git.
   a tap can be plain data. Open: whether it names a place, a count bumped
   on each open, or the state itself, and how it notices its input closing
   and the place reopening. Recording an input waits on this.
-- **What else lives on the audio thread.** Loaded audio and the clock now
-  do, and a press is a voice number written into it. Open: whether
-  patterns, mixer and effect settings follow, the control side editing
-  that state and supplying its memory.
-- **What a step holds:** a sound, or its own audio.
+- **What else lives on the audio thread.** Loaded audio, the clock and
+  patterns now do, and a press is a voice number written into it. Open:
+  whether mixer and effect settings follow, the control side editing that
+  state and supplying its memory.
+- **Handles or places changed by verbs.** `Audio`, `Voice`, `Input` and
+  `Recorder` are owned handles that give their place back on drop;
+  patterns and the clock are places that always exist, changed by verbs
+  through a borrow. Verbs would make audio places act as pads, let a
+  one-shot play without `detach`, and give the API one shape, at the cost
+  of mistakes the compiler now refuses becoming runtime checks. A track
+  names its audio by place while `Audio` hides its place, so the crate
+  reads it from the handle as a bridge. Open: whether that makes the
+  caller's life easier or is a better design. `Drain` stays owned either
+  way, since it moves to another thread.
 - **A clock shared with the device.** A live press lands at the next
   block: measured at 2 to 5 ms on 64-frame periods, so not needed for
   pads. A device timestamp published by the renderer would let a MIDI
@@ -76,7 +93,9 @@ might be tried again.
   place. `Config` has small defaults for tests and examples. Sizes as
   const generics were tried and dropped: one size the caller could not
   choose at start-up, for no saving. Positional arguments were dropped
-  as they grew past what clippy allows and were easy to swap.
+  as they grew past what clippy allows and were easy to swap. A module's
+  sizes nest as one struct, as `PatternsConfig` does; the others are
+  still flat fields.
 - **The render side never allocates.** What it needs is allocated on the
   control side and handed over: live effects will be too.
 - **Memory the audio thread writes first is prefaulted** on the control
@@ -203,10 +222,50 @@ might be tried again.
   0 on each block it sees stopped. A stop count the renderer compares was
   rejected: its only gain is catching a stop and start inside one block,
   which no press makes; a restart can get its own verb if needed.
+- **`Tick` and `PPQN` are public,** so a caller can write a step length
+  in ticks.
 - **A `Tempo` is validated when made:** above zero and at most `MAX_BPM`
   (999), which bounds the ticks one block covers; there is no minimum. A
   bad tempo is an error, not clamped. The clock starts at 120 BPM rather
   than taking one at `create`, since `set_tempo` before `start` covers it.
+
+### Patterns
+
+- **A step sequencer:** notes sit on steps, not at free ticks, so an edit
+  is a store into a fixed grid and memory is set at `create`. Sorted
+  notes at free ticks, swapped whole on each edit as DAWs do, were
+  rejected for the swap.
+- **Patterns are places made at `create` that always exist;** setting
+  one stores into it, with no load, unload or lifecycle. Patterns built
+  at load, and every pattern running in phase with the clock and only
+  muted or unmuted, were rejected.
+- **Step length, steps and notes per step are set once, the same for
+  every pattern,** in `PatternsConfig`; only the renderer keeps the step
+  length. A per-pattern or per-track length may come later as an
+  override. A count of the tracks a pattern uses was rejected: an unused
+  track is an empty one.
+- **A pattern holds tracks, each naming one audio by its place,** or
+  `NO_AUDIO` while deactivated; no place has that number, so the
+  renderer's range check skips it. A track's notes are slots, step after
+  step, `notes_per_step` to each, in one flat list. A list per step and
+  a linked list were rejected: the first for an allocation per step, the
+  second for relinking that the renderer may be walking.
+- **Notes live in one pool every pattern shares,** sized at `create` up
+  to 65,535; a slot holds an entry's position or `u16::MAX` when empty,
+  and an entry's velocity, a `NonZeroU8`, is 0 when free, found by
+  scanning. Pools per track or per pattern were rejected for waste and
+  index width, a free list for a second way of tracking.
+- **Editing goes through borrowed views:**
+  `control.patterns().get(p)?.track(t)?.cell(step, slot)?` then `set` or
+  `clear`. A lookup by index returns `Option`, an operation that can fail
+  returns `Result`, and a note is named by its cell, not by a key handed
+  back. Owned handles were rejected, since nothing is held, and a
+  `PatternIndex` newtype for adding little to a one-argument lookup.
+- **A set writes its entry, then publishes the position with Release;**
+  a clear empties the slot first, so a renderer mid-block finds velocity
+  0 and plays nothing. An entry reused within that block can sound once
+  on its old cell.
+- **Pattern editing has no tests yet.**
 
 ### Process
 
