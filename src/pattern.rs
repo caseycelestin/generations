@@ -1,8 +1,9 @@
 use std::iter;
 use std::num::NonZeroU16;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 
+use crate::audio::Audio;
 use crate::clock::{PPQN, Tick};
 
 /// The same for every pattern, fixed for the run.
@@ -135,6 +136,38 @@ pub struct Pattern<'a> {
     notes: &'a mut NotePool,
     steps: usize,
     notes_per_step: usize,
+}
+
+impl Pattern<'_> {
+    /// `None` past the last track.
+    pub fn track(&mut self, index: usize) -> Option<Track<'_>> {
+        let state = self.state.tracks.get(index)?;
+        Some(Track {
+            state,
+            notes: self.notes,
+            steps: self.steps,
+            notes_per_step: self.notes_per_step,
+        })
+    }
+}
+
+/// A borrowed view for editing one track of a pattern, made the same way.
+#[derive(Debug)]
+pub struct Track<'a> {
+    state: &'a TrackState,
+    notes: &'a mut NotePool,
+    steps: usize,
+    notes_per_step: usize,
+}
+
+impl Track<'_> {
+    /// Every note plays `audio` from the renderer's next block. Once its
+    /// handle drops, its place can be loaded again, and the track plays
+    /// whatever is loaded there.
+    pub fn set_audio(&self, audio: &Audio) {
+        // Relaxed: nothing else is published with it.
+        self.state.audio.store(audio.place, Ordering::Relaxed);
+    }
 }
 
 pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternPool) {
