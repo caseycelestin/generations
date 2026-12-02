@@ -113,6 +113,19 @@ pub struct PatternPool {
     notes_per_step: usize,
 }
 
+impl PatternPool {
+    /// `None` past the last pattern.
+    pub fn pattern(&mut self, index: usize) -> Option<Pattern<'_>> {
+        let state = self.places.get(index)?;
+        Some(Pattern {
+            state,
+            notes: &mut self.notes,
+            steps: self.steps,
+            notes_per_step: self.notes_per_step,
+        })
+    }
+}
+
 /// A borrowed view for editing one pattern, not a handle: patterns always
 /// exist, so nothing is held or freed. It borrows the note pool mutably,
 /// since every pattern's notes come from it.
