@@ -8,7 +8,7 @@ use crate::format::{Frames, SAMPLE_RATE};
 
 /// Ticks per quarter note. 960 splits into triplets and quintuplets, and a
 /// tick (about 0.5 ms at 120 BPM) is finer than a press can be heard to land.
-pub(crate) const PPQN: u64 = 960;
+pub const PPQN: u64 = 960;
 
 /// A position in ticks. Fractional, since a block rarely begins on a whole
 /// tick.
