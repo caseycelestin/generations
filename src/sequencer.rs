@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use thiserror::Error;
+
 /// Shared by the sequencer and the renderer. Only the control side stores it.
 #[derive(Debug)]
 pub(crate) struct SequencerState {
@@ -40,6 +42,29 @@ pub struct Sequencer {
     state: Arc<SequencerState>,
     /// To refuse an index past the last pattern.
     pattern_count: usize,
+}
+
+impl Sequencer {
+    /// Pattern `index` plays once from tick 0.
+    pub fn set_active(&self, index: usize) -> Result<(), SequencerError> {
+        if index >= self.pattern_count {
+            return Err(SequencerError::NoSuchPattern);
+        }
+        self.state.store_active(Some(index));
+        Ok(())
+    }
+
+    /// The clock plays no pattern.
+    pub fn clear_active(&self) {
+        self.state.store_active(None);
+    }
+}
+
+/// Nothing changed; the active pattern is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum SequencerError {
+    #[error("no pattern has that index")]
+    NoSuchPattern,
 }
 
 pub(crate) fn create(pattern_count: usize) -> (Sequencer, realtime::Sequencer) {
