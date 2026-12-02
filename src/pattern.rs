@@ -3,7 +3,36 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize};
 
-use crate::clock::Tick;
+use crate::clock::{PPQN, Tick};
+
+/// The same for every pattern, fixed for the run.
+#[derive(Debug, Clone, Copy)]
+pub struct PatternsConfig {
+    /// The ticks from one step's start to the next. Above zero.
+    pub step_length: Tick,
+    /// How many patterns exist, each always there to be written.
+    pub count: usize,
+    pub tracks: usize,
+    pub steps: usize,
+    /// Notes each step of a track can hold at once.
+    pub notes_per_step: usize,
+    /// Notes all patterns can hold together; at most 65,535.
+    pub notes: usize,
+}
+
+/// Small sizes for tests and examples: a few one-bar patterns of 16ths.
+impl Default for PatternsConfig {
+    fn default() -> Self {
+        Self {
+            step_length: Tick(PPQN as f64 / 4.0),
+            count: 4,
+            tracks: 4,
+            steps: 16,
+            notes_per_step: 1,
+            notes: 256,
+        }
+    }
+}
 
 /// A place in the note pool every pattern shares. Never 0, so a slot
 /// stores 0 for empty and `Option<NoteIndex>` stays two bytes.
@@ -84,17 +113,15 @@ pub struct PatternPool {
     notes_per_step: usize,
 }
 
-/// `patterns` places, each with `tracks` tracks of `steps` steps,
-/// `step_length` ticks apart, and `notes_per_step` notes to each step;
-/// `notes` entries in the note pool they share.
-pub(crate) fn create(
-    step_length: Tick,
-    patterns: usize,
-    tracks: usize,
-    steps: usize,
-    notes_per_step: usize,
-    notes: usize,
-) -> (PatternPool, realtime::PatternPool) {
+pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternPool) {
+    let PatternsConfig {
+        step_length,
+        count: patterns,
+        tracks,
+        steps,
+        notes_per_step,
+        notes,
+    } = config;
     assert!(step_length.0 > 0.0, "a step needs a length above zero");
     assert!(
         notes <= NoteIndex::MAX,

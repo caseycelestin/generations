@@ -6,6 +6,7 @@ use crate::clock::realtime::Clock;
 use crate::format::{Frame, Frames, OUTPUT_CHANNELS};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
+use crate::pattern::realtime::PatternPool;
 use crate::recording::realtime::Recorders;
 
 /// A period of any length is mixed in blocks this long, so scratch never
@@ -22,6 +23,7 @@ pub struct Renderer {
     pool: AudioPool,
     recorders: Recorders,
     clock: Clock,
+    patterns: PatternPool,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[Frame]>,
 }
@@ -34,6 +36,7 @@ impl Renderer {
         pool: AudioPool,
         recorders: Recorders,
         clock: Clock,
+        patterns: PatternPool,
         capture_channels: usize,
     ) -> Self {
         Self {
@@ -42,6 +45,7 @@ impl Renderer {
             pool,
             recorders,
             clock,
+            patterns,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
     }
