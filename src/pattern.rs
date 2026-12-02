@@ -79,6 +79,9 @@ pub struct PatternPool {
     /// place.
     places: Box<[Arc<PatternState>]>,
     notes: NotePool,
+    /// The same as the renderer's, to turn a step and note into a slot.
+    steps: usize,
+    notes_per_step: usize,
 }
 
 /// `patterns` places, each with `tracks` tracks of `steps` steps,
@@ -112,6 +115,8 @@ pub(crate) fn create(
     let control = PatternPool {
         places,
         notes: NotePool { entries },
+        steps,
+        notes_per_step,
     };
     (control, realtime)
 }
