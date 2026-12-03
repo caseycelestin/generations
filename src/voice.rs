@@ -77,6 +77,7 @@ pub enum VoiceError {
 /// `voices` for each of `audio` places; `events` is how many plays and
 /// stops can wait between two blocks.
 pub(crate) fn create(audio: usize, voices: usize, events: usize) -> (Voices, realtime::Voices) {
+    assert!(voices > 0, "an audio needs at least one voice");
     let (producer, consumer) = RingBuffer::new(events);
     let realtime = realtime::Voices::new(consumer, audio, voices);
     let voices = Voices {

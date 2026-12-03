@@ -118,7 +118,7 @@ mod tests {
     /// A renderer with room for `places` loaded audio of one voice each, and
     /// the control side of its pool.
     fn renderer(places: usize) -> (audio::AudioPool, Renderer) {
-        let (pool, pool_realtime) = audio::create(places, 1);
+        let (pool, pool_realtime) = audio::create(places);
         let (_, recorders_realtime) = recording::create(0, Frames(0));
         let (_, inputs_realtime) = inputs::create(0, 0);
         let (_, clock_realtime) = clock::create();
