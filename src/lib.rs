@@ -172,44 +172,31 @@ mod tests {
     #[test]
     fn a_loaded_audio_plays_to_its_end() {
         let (mut control, mut renderer) = create(Config::default());
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.5; 2], ChannelLayout::Mono)
             .unwrap();
-        let _voice = audio.play();
+        control.voices().play(&audio).unwrap();
         let mut out = vec![0.0; 3 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.5, 0.5, 0.5, 0.5, 0.0, 0.0]);
     }
 
     #[test]
-    fn a_dropped_voice_falls_silent() {
+    fn a_stopped_voice_falls_silent() {
         let (mut control, mut renderer) = create(Config::default());
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
             .unwrap();
-        let voice = audio.play();
+        let voice = control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        drop(voice);
+        control.voices().stop(voice).unwrap();
         let mut out = vec![0.5; 4 * 2];
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.0; 4 * 2]);
-    }
-
-    #[test]
-    fn a_detached_voice_plays_on() {
-        let (mut control, mut renderer) = create(Config::default());
-        let mut audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        audio.play().detach();
-        let mut out = vec![0.0; 4 * 2];
-        renderer.render(&[], &mut out);
-        assert_eq!(out, vec![0.5; 4 * 2]);
     }
 
     #[test]
@@ -218,17 +205,17 @@ mod tests {
             voices: 2,
             ..Config::default()
         });
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.25; 64], ChannelLayout::Mono)
             .unwrap();
-        let first = audio.play();
-        let _second = audio.play();
+        let first = control.voices().play(&audio).unwrap();
+        control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        drop(first);
+        control.voices().stop(first).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
-        let _third = audio.play();
+        control.voices().play(&audio).unwrap();
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -241,15 +228,15 @@ mod tests {
             voices: 1,
             ..Config::default()
         });
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.1, 0.2, 0.3, 0.4], ChannelLayout::Mono)
             .unwrap();
-        let _first = audio.play();
+        control.voices().play(&audio).unwrap();
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
 
-        let _second = audio.play();
+        control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
@@ -258,11 +245,11 @@ mod tests {
     #[test]
     fn an_unloaded_audio_falls_silent() {
         let (mut control, mut renderer) = create(Config::default());
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
             .unwrap();
-        audio.play().detach();
+        control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         drop(audio);
