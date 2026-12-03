@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
@@ -29,123 +29,6 @@ impl Lifecycle {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum VoiceLifecycle {
-    /// Free for `play`.
-    Idle,
-    /// `play` asked; the renderer starts it from the top at its next block,
-    /// cutting whatever was playing there.
-    StartRequested,
-    Playing,
-    /// Its `Voice` was dropped; the renderer ends it at its next block.
-    StopRequested,
-}
-
-impl VoiceLifecycle {
-    /// Four variants fill two bits; a fifth needs a third.
-    const BITS: u32 = 2;
-
-    fn from_u8(value: u8) -> Self {
-        match value {
-            v if v == Self::Idle as u8 => Self::Idle,
-            v if v == Self::StartRequested as u8 => Self::StartRequested,
-            v if v == Self::Playing as u8 => Self::Playing,
-            v if v == Self::StopRequested as u8 => Self::StopRequested,
-            _ => unreachable!("only a VoiceLifecycle is stored"),
-        }
-    }
-}
-
-#[derive(Debug)]
-struct VoiceState {
-    /// The voice's number above its `VoiceLifecycle`, in one atomic so a
-    /// `Voice` can check the slot is still its voice and change it in one
-    /// step. The number is its audio's play count, or 0 before any.
-    packed: AtomicU64,
-}
-
-impl VoiceState {
-    fn pack(number: u64, lifecycle: VoiceLifecycle) -> u64 {
-        (number << VoiceLifecycle::BITS) | lifecycle as u64
-    }
-
-    fn unpack(packed: u64) -> (u64, VoiceLifecycle) {
-        let mask = (1 << VoiceLifecycle::BITS) - 1;
-        let lifecycle = VoiceLifecycle::from_u8((packed & mask) as u8);
-        (packed >> VoiceLifecycle::BITS, lifecycle)
-    }
-
-    fn load(&self, ordering: Ordering) -> (u64, VoiceLifecycle) {
-        Self::unpack(self.packed.load(ordering))
-    }
-
-    /// Cuts whatever was playing here. Release: the renderer sees the new
-    /// number with the request. A plain store: the renderer leaves a state
-    /// only by compare_exchange, so it never overwrites this.
-    fn set_start_requested(&self, number: u64) {
-        let packed = Self::pack(number, VoiceLifecycle::StartRequested);
-        self.packed.store(packed, Ordering::Release);
-    }
-
-    /// The renderer's. False if `play` or a stop got there first. Relaxed:
-    /// the renderer's Acquire load saw the request.
-    fn set_playing(&self, number: u64) -> bool {
-        let requested = Self::pack(number, VoiceLifecycle::StartRequested);
-        let playing = Self::pack(number, VoiceLifecycle::Playing);
-        self.packed
-            .compare_exchange(requested, playing, Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-    }
-
-    /// The renderer's, once voice `number` plays out or stops. Only while
-    /// the slot still holds that voice, so a `play` that took it meanwhile
-    /// is never lost. Release: pairs with `play`'s Acquire load.
-    fn set_idle(&self, number: u64) {
-        let _ = self
-            .packed
-            .try_update(Ordering::Release, Ordering::Relaxed, |packed| {
-                let (current, lifecycle) = Self::unpack(packed);
-                if current != number {
-                    return None;
-                }
-                let next = match lifecycle {
-                    VoiceLifecycle::Playing | VoiceLifecycle::StopRequested => VoiceLifecycle::Idle,
-                    VoiceLifecycle::Idle | VoiceLifecycle::StartRequested => return None,
-                };
-                Some(Self::pack(number, next))
-            });
-    }
-
-    /// The renderer's, on unload: frees the slot whatever it holds. No
-    /// `play` can race it, since the `Audio` is gone.
-    /// Release: pairs with `play`'s Acquire load.
-    fn set_unloaded(&self) {
-        let packed = Self::pack(0, VoiceLifecycle::Idle);
-        self.packed.store(packed, Ordering::Release);
-    }
-
-    /// Only while the slot still holds voice `number`, so a stale `Voice`
-    /// never stops a newer one. Relaxed: nothing is published through it.
-    fn set_stop_requested(&self, number: u64) {
-        let _ = self
-            .packed
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |packed| {
-                let (current, lifecycle) = Self::unpack(packed);
-                if current != number {
-                    return None;
-                }
-                let next = match lifecycle {
-                    VoiceLifecycle::StartRequested | VoiceLifecycle::Playing => {
-                        VoiceLifecycle::StopRequested
-                    }
-                    VoiceLifecycle::Idle | VoiceLifecycle::StopRequested => return None,
-                };
-                Some(Self::pack(number, next))
-            });
-    }
-}
-
 /// The control side keeps a clone, so the renderer never frees it.
 #[derive(Debug)]
 pub(crate) struct AudioBuffer {
@@ -157,7 +40,6 @@ pub(crate) struct AudioBuffer {
 struct AudioState {
     /// A `Lifecycle` as its `u8`, since no atomic holds an enum.
     lifecycle: AtomicU8,
-    voices: Box<[VoiceState]>,
 }
 
 #[derive(Debug)]
@@ -281,11 +163,6 @@ pub(crate) fn create(count: usize, voices: usize) -> (AudioPool, realtime::Audio
         .map(|_| {
             Arc::new(AudioState {
                 lifecycle: AtomicU8::new(Lifecycle::Idle as u8),
-                voices: (0..voices)
-                    .map(|_| VoiceState {
-                        packed: AtomicU64::new(VoiceState::pack(0, VoiceLifecycle::Idle)),
-                    })
-                    .collect(),
             })
         })
         .collect();
