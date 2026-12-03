@@ -248,12 +248,12 @@ impl AudioPool {
         if !samples.len().is_multiple_of(layout.count()) {
             return Err(LoadError::PartFrame(samples));
         }
-        // Free once only the two sides' lists and the renderer's voices
-        // hold the state, and the renderer has dropped its buffer clones.
+        // Free once only the two sides' lists hold the state, and the
+        // renderer has dropped its buffer.
         let free = self.places.iter_mut().enumerate().find(|(_, place)| {
             // Acquire: pairs with the store that frees the place.
             place.state.lifecycle.load(Ordering::Acquire) == Lifecycle::Idle as u8
-                && Arc::strong_count(&place.state) == 2 + place.state.voices.len()
+                && Arc::strong_count(&place.state) == 2
                 && place
                     .buffer
                     .as_ref()
@@ -303,117 +303,23 @@ pub(crate) mod realtime {
     use rtrb::Consumer;
 
     use super::AudioBuffer;
-    use super::{AudioState, Lifecycle, VoiceLifecycle};
-    use crate::format::ChannelLayout;
-    use crate::format::{Frame, Frames};
-
-    #[derive(Debug)]
-    struct Voice {
-        state: Arc<AudioState>,
-        /// Which of the state's voices it is.
-        slot: usize,
-        buffer: Option<Arc<AudioBuffer>>,
-        /// The next frame, counted from the buffer's start.
-        playhead: Frames,
-    }
-
-    impl Voice {
-        fn unload(&mut self) {
-            self.buffer = None;
-            self.state.voices[self.slot].set_unloaded();
-        }
-
-        /// Acts on what voice `number` was asked; true if it plays this
-        /// block.
-        fn update_lifecycle(&mut self, number: u64, lifecycle: VoiceLifecycle) -> bool {
-            let voice = &self.state.voices[self.slot];
-            match lifecycle {
-                VoiceLifecycle::Idle => false,
-                VoiceLifecycle::StopRequested => {
-                    voice.set_idle(number);
-                    false
-                }
-                VoiceLifecycle::StartRequested => {
-                    // Lost to a newer play or a stop; seen next block.
-                    if !voice.set_playing(number) {
-                        return false;
-                    }
-                    self.playhead = Frames(0);
-                    true
-                }
-                VoiceLifecycle::Playing => true,
-            }
-        }
-
-        fn render(&mut self, scratch: &mut [Frame]) {
-            // Acquire: pairs with `play`'s Release store, so a new voice's
-            // number comes with its request.
-            let (number, lifecycle) = self.state.voices[self.slot].load(Ordering::Acquire);
-            if !self.update_lifecycle(number, lifecycle) {
-                return;
-            }
-            let Some(buffer) = &self.buffer else {
-                return;
-            };
-            let channels = buffer.layout.count();
-            let frames = buffer.samples.len() / channels;
-            // Past the buffer's end it adds nothing.
-            let end = (self.playhead.0 + scratch.len()).min(frames);
-            let samples = &buffer.samples[self.playhead.0 * channels..end * channels];
-            match buffer.layout {
-                // Both sides at full level.
-                ChannelLayout::Mono => {
-                    for (frame, &sample) in scratch.iter_mut().zip(samples) {
-                        frame[0] += sample;
-                        frame[1] += sample;
-                    }
-                }
-                ChannelLayout::Stereo => {
-                    let (pairs, _) = samples.as_chunks::<2>();
-                    for (frame, pair) in scratch.iter_mut().zip(pairs) {
-                        frame[0] += pair[0];
-                        frame[1] += pair[1];
-                    }
-                }
-            }
-            self.playhead = Frames(end);
-            if end == frames {
-                self.state.voices[self.slot].set_idle(number);
-            }
-        }
-    }
+    use super::{AudioState, Lifecycle};
 
     #[derive(Debug)]
     struct Audio {
         state: Arc<AudioState>,
         buffer: Option<Arc<AudioBuffer>>,
-        /// By slot, like the state's voices.
-        voices: Box<[Voice]>,
     }
 
     impl Audio {
-        /// Allocates its voices, so only at `create`.
         fn new(state: Arc<AudioState>) -> Self {
-            let voices = (0..state.voices.len())
-                .map(|slot| Voice {
-                    state: Arc::clone(&state),
-                    slot,
-                    buffer: None,
-                    playhead: Frames(0),
-                })
-                .collect();
             Self {
                 state,
                 buffer: None,
-                voices,
             }
         }
 
         fn load(&mut self, buffer: Arc<AudioBuffer>) {
-            // Cloning only counts; nothing is allocated here.
-            for voice in &mut self.voices {
-                voice.buffer = Some(Arc::clone(&buffer));
-            }
             self.buffer = Some(buffer);
             // Fails if the handle was dropped before its buffer arrived,
             // leaving the unload it asked for. Relaxed: nothing is published
@@ -432,25 +338,12 @@ pub(crate) mod realtime {
             if lifecycle != Lifecycle::UnloadRequested as u8 {
                 return;
             }
-            for voice in &mut self.voices {
-                voice.unload();
-            }
             self.buffer = None;
-            // Release: the control side sees the buffers dropped and the
-            // voices free before it sees the audio free.
+            // Release: the control side sees the buffer dropped before it
+            // sees the audio free.
             self.state
                 .lifecycle
                 .store(Lifecycle::Idle as u8, Ordering::Release);
-        }
-
-        fn render(&mut self, scratch: &mut [Frame]) {
-            // Every voice is idle while there is no buffer: unload frees them.
-            if self.buffer.is_none() {
-                return;
-            }
-            for voice in &mut self.voices {
-                voice.render(scratch);
-            }
         }
     }
 
@@ -494,12 +387,6 @@ pub(crate) mod realtime {
         /// ends before the place can be loaded again.
         pub(crate) fn buffer(&self, place: usize) -> Option<&AudioBuffer> {
             self.audio[place].buffer.as_deref()
-        }
-
-        pub(crate) fn render(&mut self, scratch: &mut [Frame]) {
-            for audio in &mut self.audio {
-                audio.render(scratch);
-            }
         }
     }
 }
