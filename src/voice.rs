@@ -17,7 +17,7 @@ pub struct VoiceId {
 /// What voices are asked to do, by the control side or the sequencer, in
 /// the order asked.
 #[derive(Debug, Clone, Copy)]
-enum Event {
+pub(crate) enum Event {
     Play {
         /// The place of the audio to play.
         audio: usize,
@@ -173,40 +173,45 @@ pub(crate) mod realtime {
         /// order sent.
         pub(crate) fn receive(&mut self) {
             while let Ok(event) = self.consumer.pop() {
-                match event {
-                    Event::Play {
-                        audio,
+                self.handle(event);
+            }
+        }
+
+        /// One play or stop, from the ring or the sequencer.
+        pub(crate) fn handle(&mut self, event: Event) {
+            match event {
+                Event::Play {
+                    audio,
+                    number,
+                    offset,
+                    velocity,
+                } => {
+                    let first = audio * self.voices;
+                    let slots = &mut self.slots[first..first + self.voices];
+                    // `None` sorts first, so a free slot is taken; with
+                    // none free the oldest is cut, since a play must
+                    // sound.
+                    let slot = slots
+                        .iter_mut()
+                        .min_by_key(|slot| slot.map(|voice| voice.started))
+                        .expect("an audio has at least one voice");
+                    *slot = Some(Voice {
                         number,
-                        offset,
+                        started: self.started,
+                        playhead: Frames(0),
+                        wait: offset,
                         velocity,
-                    } => {
-                        let first = audio * self.voices;
-                        let slots = &mut self.slots[first..first + self.voices];
-                        // `None` sorts first, so a free slot is taken; with
-                        // none free the oldest is cut, since a play must
-                        // sound.
-                        let slot = slots
-                            .iter_mut()
-                            .min_by_key(|slot| slot.map(|voice| voice.started))
-                            .expect("an audio has at least one voice");
-                        *slot = Some(Voice {
-                            number,
-                            started: self.started,
-                            playhead: Frames(0),
-                            wait: offset,
-                            velocity,
-                        });
-                        self.started += 1;
-                    }
-                    Event::Stop(id) => {
-                        let first = id.audio * self.voices;
-                        let slots = &mut self.slots[first..first + self.voices];
-                        let playing = slots
-                            .iter_mut()
-                            .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
-                        if let Some(slot) = playing {
-                            *slot = None;
-                        }
+                    });
+                    self.started += 1;
+                }
+                Event::Stop(id) => {
+                    let first = id.audio * self.voices;
+                    let slots = &mut self.slots[first..first + self.voices];
+                    let playing = slots
+                        .iter_mut()
+                        .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
+                    if let Some(slot) = playing {
+                        *slot = None;
                     }
                 }
             }
