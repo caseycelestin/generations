@@ -200,6 +200,45 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_sent_with_its_play_means_it_never_sounds() {
+        let (mut control, mut renderer) = create(Config::default());
+        let audio = control
+            .audio()
+            .load(vec![0.5; 64], ChannelLayout::Mono)
+            .unwrap();
+        let voice = control.voices().play(&audio).unwrap();
+        control.voices().stop(voice).unwrap();
+
+        let mut out = vec![0.5; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_stale_id_stops_nothing() {
+        let (mut control, mut renderer) = create(Config {
+            voices: 1,
+            ..Config::default()
+        });
+        let audio = control
+            .audio()
+            .load(vec![0.5; 64], ChannelLayout::Mono)
+            .unwrap();
+        let first = control.voices().play(&audio).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        // The only voice is cut for the second, so the first's id is stale.
+        control.voices().play(&audio).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        control.voices().stop(first).unwrap();
+        let mut out = vec![0.0; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.5; 4 * 2], "the second plays on");
+    }
+
+    #[test]
     fn a_play_takes_a_free_voice_before_cutting_one() {
         let (mut control, mut renderer) = create(Config {
             voices: 2,
