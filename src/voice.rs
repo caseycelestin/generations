@@ -89,6 +89,8 @@ pub(crate) fn create(audio: usize, voices: usize, events: usize) -> (Voices, rea
 pub(crate) mod realtime {
     use rtrb::Consumer;
 
+    use std::num::NonZeroU8;
+
     use super::Event;
     use crate::format::Frames;
 
@@ -101,6 +103,10 @@ pub(crate) mod realtime {
         /// steal.
         started: u64,
         playhead: Frames,
+        /// Frames of the next block to stay silent for before it sounds; 0
+        /// once it has.
+        wait: Frames,
+        velocity: NonZeroU8,
     }
 
     #[derive(Debug)]
@@ -129,7 +135,12 @@ pub(crate) mod realtime {
         pub(crate) fn receive(&mut self) {
             while let Ok(event) = self.consumer.pop() {
                 match event {
-                    Event::Play { audio, number, .. } => {
+                    Event::Play {
+                        audio,
+                        number,
+                        offset,
+                        velocity,
+                    } => {
                         let first = audio * self.voices;
                         let slots = &mut self.slots[first..first + self.voices];
                         // `None` sorts first, so a free slot is taken; with
@@ -143,6 +154,8 @@ pub(crate) mod realtime {
                             number,
                             started: self.started,
                             playhead: Frames(0),
+                            wait: offset,
+                            velocity,
                         });
                         self.started += 1;
                     }
