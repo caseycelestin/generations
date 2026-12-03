@@ -60,6 +60,7 @@ mod math;
 mod pattern;
 mod recording;
 mod renderer;
+mod sequencer;
 mod voice;
 
 pub use audio::{Audio, AudioPool, LoadError};
@@ -67,10 +68,13 @@ pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, Tick};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, Frames, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
-pub use pattern::{Pattern, PatternPool, PatternsConfig, Track};
+pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
 pub use recording::{ArmError, Drain, Recorder, Recorders};
 pub use renderer::Renderer;
+pub use sequencer::{Sequencer, SequencerError};
 pub use voice::{VoiceError, VoiceId, Voices};
+
+use renderer::RendererParts;
 
 /// Everything [`create`] sizes, fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -131,6 +135,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
     let (pool_control, pool) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
     let (voices_control, voices_realtime) = voice::create(audio, voices, voice_events);
+    let (sequencer_control, sequencer_realtime) = sequencer::create(patterns.count);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     (
         Control::new(
@@ -140,21 +145,25 @@ pub fn create(config: Config) -> (Control, Renderer) {
             clock_control,
             patterns_control,
             voices_control,
+            sequencer_control,
         ),
-        Renderer::new(
-            inputs_realtime,
+        Renderer::new(RendererParts {
+            inputs: inputs_realtime,
             pool,
-            recorders_realtime,
-            clock_realtime,
-            patterns_realtime,
-            voices_realtime,
+            recorders: recorders_realtime,
+            clock: clock_realtime,
+            patterns: patterns_realtime,
+            voices: voices_realtime,
+            sequencer: sequencer_realtime,
             capture_channels,
-        ),
+        }),
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU8;
+
     use super::*;
     use crate::format::ChannelLayout;
 
@@ -296,6 +305,42 @@ mod tests {
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_pattern_plays_once_each_note_on_its_frame() {
+        // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
+        let (mut control, mut renderer) = create(Config {
+            patterns: PatternsConfig {
+                step_length: Tick(4.0),
+                ..PatternsConfig::default()
+            },
+            ..Config::default()
+        });
+        let click = control
+            .audio()
+            .load(vec![0.5], ChannelLayout::Mono)
+            .unwrap();
+        let mut pattern = control.patterns().get(0).unwrap();
+        let mut track = pattern.track(0).unwrap();
+        track.set_audio(&click);
+        for step in [0, 1, 15] {
+            track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
+        }
+        control.sequencer().set_active(0).unwrap();
+        control.clock().start();
+
+        let mut out = vec![0.0; 1700 * 2];
+        renderer.render(&[], &mut out);
+
+        // Step 16 would be frame 1600, were the pattern to loop.
+        let heard: Vec<usize> = out
+            .chunks(2)
+            .enumerate()
+            .filter(|(_, frame)| frame[0] != 0.0)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(heard, [0, 100, 1500]);
     }
 
     #[test]

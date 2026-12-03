@@ -15,23 +15,17 @@ crate (`cargo doc --open`); how it got this way is in git.
     monitored.
   - Recording the main out, streamed to a drain the caller runs.
   - A sequencer clock, started, paused, stopped and set to a tempo through
-    `control.clock()`, that moves on each block. Nothing reads its position
-    yet.
+    `control.clock()`, that moves on each block.
   - Patterns of steps, edited through `control.patterns()`: each track
     names one loaded audio, and each step holds notes with a velocity.
-    Nothing plays them yet.
+  - A sequencer that plays the active pattern, set through
+    `control.sequencer()`, once from tick 0, each note on its nearest
+    frame.
 - **Examples:** one per feature, over cpal, in `examples/`.
 
 ## Next
 
-1. **Playing a pattern.** A player names the pattern the clock plays, set
-   from the control side; a start plays it once from tick 0, with no loop
-   yet. Each block the renderer finds the steps the clock's span covers
-   and starts their notes on their frames. The player's state and halves
-   are on the `sequencer` branch; the render side is not built. Voices
-   already take a play with a frame offset and a velocity, the same event
-   a control-side play sends.
-2. **Looping and switching:** a pattern played again at its end, and the
+1. **Looping and switching:** a pattern played again at its end, and the
    next one queued to start there. Patterns all have one length, so their
    ends fall on fixed ticks and need no anchor. Not built.
 
@@ -62,6 +56,18 @@ crate (`cargo doc --open`); how it got this way is in git.
   pads. A device timestamp published by the renderer would let a MIDI
   note land a fixed delay later instead. Open: whether it is needed, and
   which clock, since cpal's differs per host.
+
+- **Float or integer time.** Ticks are `f64` and block edges fall
+  between whole ticks, so the step search compares whole step ticks with
+  fractional edges, each block shifted half a frame to land a step on its
+  nearest frame. Two blocks agree on their shared edge only to within
+  float rounding, and less so across a tempo change, so a step within a
+  sliver of a frame of an edge could in principle play twice or not at
+  all. Integer time would make every comparison exact: each step's start
+  rounded once to a frame count since the start, re-anchored on a tempo
+  change, or ticks scaled to integer sub-ticks as Ardour's superclock is.
+  Open: whether the edge case is ever heard, which a test at a block edge
+  should show first.
 
 The accuracy target: sequenced steps land on their sample; a live trigger
 has a small latency.
@@ -107,6 +113,9 @@ might be tried again.
 
 ### The engine
 
+- **`Renderer::new` takes a `RendererParts`,** a struct naming each
+  realtime half `create` makes, so none can be passed in another's place;
+  the renderer unpacks it rather than holding it.
 - **The device is the caller's.** The crate has no audio dependency and
   `render(capture, out)` is handed one duplex period; a caller with
   separate input and output clocks bridges them before `render`. A device
@@ -172,10 +181,9 @@ might be tried again.
 - **One `Event` for every source,** as MIDI has one note-on: a play
   carries its audio, number, a frame offset into the block and a
   `NonZeroU8` velocity. A control-side play starts at offset 0 and full
-  velocity; a sequenced note will carry number 0, so no stop matches it,
-  and the sequencer will write its events into a list voices read rather
-  than being handed `Voices`. Not built for the sequencer yet. Velocity,
-  not gain, so how it maps to level (linear for now) sits in one place.
+  velocity; a sequenced note carries number 0, so no stop matches it.
+  Velocity, not gain, so how it maps to level (linear for now) sits in
+  one place.
 - **Stealing ranks voices by the renderer's own start count,** not the id
   number, so a note with no id is ranked too.
 - **A voice reads its audio's buffer by place each block;** a place with
@@ -293,6 +301,27 @@ might be tried again.
   0 and plays nothing. An entry reused within that block can sound once
   on its old cell.
 - **Pattern editing has no tests yet.**
+
+### The sequencer
+
+- **One active pattern at a time,** as on an SP-404 or an Elektron: a
+  pattern holds every track, and patterns are switched, not layered. The
+  active one is an index in an atomic, checked against the count when
+  set; the renderer looks it up with `get` and a bad one plays nothing.
+  Several patterns playing at once, each with its own start, was set
+  aside as a bigger design with no caller.
+- **The sequencer hands voices the same events the control side does,**
+  after the control side's, so a sequenced note steals last. It is not
+  given `Voices`, so it only reads patterns and the clock.
+- **Notes come out as an iterator** the renderer loops over into voices:
+  `sequencer.notes(span, &patterns)` reads a read-only `Pattern` view.
+  A closure passed in was rejected, since it read as a hook for changing
+  events; a buffer voices read, for needing a capacity at `create`.
+- **A step lands on its nearest frame, in exactly one block:** each
+  block's window of ticks is shifted half a frame earlier at both ends,
+  and the step's offset rounded within it. Steps count from tick 0 and
+  stop at the last, so a pattern plays once. "Player" was dropped as a
+  name, since outside the pattern module it read as anything that plays.
 
 ### Process
 

@@ -8,6 +8,7 @@ use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
 use crate::pattern::realtime::PatternPool;
 use crate::recording::realtime::Recorders;
+use crate::sequencer::realtime::Sequencer;
 use crate::voice::realtime::Voices;
 
 /// A period of any length is mixed in blocks this long, so scratch never
@@ -24,25 +25,40 @@ pub struct Renderer {
     pool: AudioPool,
     recorders: Recorders,
     clock: Clock,
-    #[expect(dead_code, reason = "read once the renderer plays patterns")]
     patterns: PatternPool,
     voices: Voices,
+    sequencer: Sequencer,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[Frame]>,
+}
+
+/// The realtime halves `create` makes, named so none can be passed in
+/// another's place.
+pub(crate) struct RendererParts {
+    pub(crate) inputs: Inputs,
+    pub(crate) pool: AudioPool,
+    pub(crate) recorders: Recorders,
+    pub(crate) clock: Clock,
+    pub(crate) patterns: PatternPool,
+    pub(crate) voices: Voices,
+    pub(crate) sequencer: Sequencer,
+    pub(crate) capture_channels: usize,
 }
 
 impl Renderer {
     /// Allocates everything the renderer holds for its life, here, on the
     /// control side.
-    pub(crate) fn new(
-        inputs: Inputs,
-        pool: AudioPool,
-        recorders: Recorders,
-        clock: Clock,
-        patterns: PatternPool,
-        voices: Voices,
-        capture_channels: usize,
-    ) -> Self {
+    pub(crate) fn new(parts: RendererParts) -> Self {
+        let RendererParts {
+            inputs,
+            pool,
+            recorders,
+            clock,
+            patterns,
+            voices,
+            sequencer,
+            capture_channels,
+        } = parts;
         Self {
             capture_channels,
             inputs,
@@ -51,6 +67,7 @@ impl Renderer {
             clock,
             patterns,
             voices,
+            sequencer,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
     }
@@ -68,10 +85,17 @@ impl Renderer {
         for (out_block, capture_block) in blocks(out, capture, self.capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
-            let _span = self.clock.advance(Frames(out_block.len()));
+            let span = self.clock.advance(Frames(out_block.len()));
             self.pool.receive();
             self.pool.unload();
             self.voices.receive();
+            // After the control side's events, so a pattern's notes steal
+            // last; nothing while the clock is not running.
+            if let Some(span) = span {
+                for event in self.sequencer.notes(span, &self.patterns) {
+                    self.voices.handle(event);
+                }
+            }
             // Every voice adds into scratch.
             scratch.fill([0.0; OUTPUT_CHANNELS]);
             self.voices.render(scratch, &self.pool);

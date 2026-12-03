@@ -71,6 +71,21 @@ impl TrackState {
     /// No entry has this position, since the pool is capped below it.
     const EMPTY: u16 = u16::MAX;
 
+    /// The renderer's; `None` while deactivated.
+    fn audio(&self) -> Option<usize> {
+        // Relaxed: nothing else is published with it.
+        let audio = self.audio.load(Ordering::Relaxed);
+        (audio != Self::NO_AUDIO).then_some(audio)
+    }
+
+    /// The renderer's: the entry slot `index` names, if any.
+    fn note(&self, index: usize) -> Option<usize> {
+        // Acquire: pairs with `set`'s Release, so the entry's velocity
+        // comes with its position.
+        let position = self.slots[index].load(Ordering::Acquire);
+        (position != Self::EMPTY).then_some(usize::from(position))
+    }
+
     fn new(steps: usize, notes_per_step: usize) -> Self {
         Self {
             audio: AtomicUsize::new(Self::NO_AUDIO),
@@ -295,16 +310,20 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
 }
 
 pub(crate) mod realtime {
+    use std::num::NonZeroU8;
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
 
     use super::{NoteState, PatternState};
     use crate::clock::Tick;
+    use crate::clock::realtime::Span;
+    use crate::format::Frames;
+    use crate::voice::Event;
 
     /// Shares the control side's places and note entries and only reads
     /// them. The rest is set once at `create` and the same for every
     /// pattern, so plain values.
     #[derive(Debug)]
-    #[expect(dead_code, reason = "read once the renderer plays patterns")]
     pub(crate) struct PatternPool {
         places: Box<[Arc<PatternState>]>,
         entries: Arc<[NoteState]>,
@@ -329,6 +348,137 @@ pub(crate) mod realtime {
                 steps,
                 notes_per_step,
             }
+        }
+
+        /// `None` past the last pattern.
+        pub(crate) fn get(&self, index: usize) -> Option<Pattern<'_>> {
+            let state = self.places.get(index)?;
+            Some(Pattern {
+                state,
+                entries: &self.entries,
+                step_length: self.step_length,
+                steps: self.steps,
+                notes_per_step: self.notes_per_step,
+            })
+        }
+    }
+
+    /// A read-only view of one pattern, with the sizes every pattern
+    /// shares. Copied, not borrowed, so its iterators outlive it.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Pattern<'a> {
+        state: &'a PatternState,
+        entries: &'a [NoteState],
+        step_length: Tick,
+        steps: usize,
+        notes_per_step: usize,
+    }
+
+    impl<'a> Pattern<'a> {
+        /// The steps that start in `span`, each with its frame in the block.
+        /// Steps count from tick 0 and stop at the last, so the pattern
+        /// plays once.
+        fn steps_in(self, span: Span) -> impl Iterator<Item = (usize, Frames)> {
+            let length = span.length.0;
+            let ticks = span.end.0 - span.start.0;
+            let step_length = self.step_length.0;
+            // Half a frame earlier at both ends, so a step goes to the block
+            // holding its nearest frame, and to no other.
+            let half_frame = if length == 0 {
+                0.0
+            } else {
+                ticks / length as f64 / 2.0
+            };
+            let window_start = span.start.0 - half_frame;
+            let window_end = span.end.0 - half_frame;
+            let first = (window_start / step_length).ceil().max(0.0) as usize;
+            let last = ((window_end / step_length).ceil().max(0.0) as usize).min(self.steps);
+            // Empty when the clock did not move.
+            let steps = if length == 0 || ticks <= 0.0 {
+                0..0
+            } else {
+                first..last.max(first)
+            };
+            steps.map(move |step| {
+                let tick = step as f64 * step_length;
+                let frame = ((tick - span.start.0) / ticks * length as f64 + 0.5).floor();
+                // Inside the block by the window, unless rounding says not.
+                (step, Frames((frame as usize).min(length - 1)))
+            })
+        }
+
+        /// A play for each note on a step that starts in `span`.
+        pub(crate) fn notes(self, span: Span) -> impl Iterator<Item = Event> + 'a {
+            let entries = self.entries;
+            let notes_per_step = self.notes_per_step;
+            self.steps_in(span).flat_map(move |(step, offset)| {
+                self.state.tracks.iter().flat_map(move |track| {
+                    let first = step * notes_per_step;
+                    // A deactivated track yields no audio, so none of its
+                    // notes.
+                    track.audio().into_iter().flat_map(move |audio| {
+                        (first..first + notes_per_step).filter_map(move |slot| {
+                            let position = track.note(slot)?;
+                            // 0 if cleared since the position was read.
+                            let velocity = entries[position].velocity.load(Ordering::Relaxed);
+                            Some(Event::Play {
+                                audio,
+                                // No id names a sequenced note.
+                                number: 0,
+                                offset,
+                                velocity: NonZeroU8::new(velocity)?,
+                            })
+                        })
+                    })
+                })
+            })
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::{PatternsConfig, create};
+        use super::*;
+
+        /// One tick a frame, so a frame's number is its tick's distance
+        /// from the block's start; steps are the default 240 ticks.
+        fn steps_in(start: f64, length: usize) -> Vec<(usize, Frames)> {
+            let (_, patterns) = create(PatternsConfig::default());
+            let span = Span {
+                start: Tick(start),
+                end: Tick(start + length as f64),
+                length: Frames(length),
+            };
+            let pattern = patterns.get(0).expect("the default has 4 patterns");
+            pattern.steps_in(span).collect()
+        }
+
+        #[test]
+        fn a_block_holds_every_step_that_starts_in_it() {
+            let steps = steps_in(0.0, 1000);
+            let expected: Vec<(usize, Frames)> =
+                (0..5).map(|step| (step, Frames(step * 240))).collect();
+            assert_eq!(steps, expected);
+        }
+
+        #[test]
+        fn a_step_on_a_block_edge_plays_in_the_later_block_only() {
+            assert_eq!(steps_in(236.0, 4), []);
+            assert_eq!(steps_in(240.0, 4), [(1, Frames(0))]);
+        }
+
+        #[test]
+        fn a_step_nearer_the_next_blocks_first_frame_plays_there() {
+            // Tick 240 is 3.6 frames into the first block: nearer frame 4,
+            // the next block's first.
+            assert_eq!(steps_in(236.4, 4), []);
+            assert_eq!(steps_in(240.4, 4), [(1, Frames(0))]);
+        }
+
+        #[test]
+        fn no_step_plays_past_the_last() {
+            // The default's 16 steps end at tick 3840.
+            assert_eq!(steps_in(3838.0, 4), []);
         }
     }
 }

@@ -3,6 +3,7 @@ use crate::clock::Clock;
 use crate::inputs::Inputs;
 use crate::pattern::PatternPool;
 use crate::recording::Recorders;
+use crate::sequencer::Sequencer;
 use crate::voice::Voices;
 
 /// One per renderer; an app shares it its own way. Everything done here or
@@ -15,6 +16,7 @@ pub struct Control {
     clock: Clock,
     patterns: PatternPool,
     voices: Voices,
+    sequencer: Sequencer,
 }
 
 impl Control {
@@ -25,6 +27,7 @@ impl Control {
         clock: Clock,
         patterns: PatternPool,
         voices: Voices,
+        sequencer: Sequencer,
     ) -> Self {
         Self {
             inputs,
@@ -33,6 +36,7 @@ impl Control {
             clock,
             patterns,
             voices,
+            sequencer,
         }
     }
 
@@ -59,5 +63,10 @@ impl Control {
     /// Shared, unlike the others: its verbs only store atomics.
     pub fn clock(&self) -> &Clock {
         &self.clock
+    }
+
+    /// Shared, like the clock.
+    pub fn sequencer(&self) -> &Sequencer {
+        &self.sequencer
     }
 }
