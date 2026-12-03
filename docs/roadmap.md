@@ -9,8 +9,8 @@ crate (`cargo doc --open`); how it got this way is in git.
 - **The engine:** a duplex `Renderer` driven by the caller's device, and a
   `Control` that loads audio, opens inputs, arms recorders and edits
   patterns.
-  - Loaded audio, each with voices of its own, mixed in blocks to a stereo
-    main out.
+  - Loaded audio, played and stopped through `control.voices()`, each
+    audio with voices of its own, mixed in blocks to a stereo main out.
   - Inputs from capture channels, each heard through the main out when
     monitored.
   - Recording the main out, streamed to a drain the caller runs.
@@ -28,9 +28,9 @@ crate (`cargo doc --open`); how it got this way is in git.
    from the control side; a start plays it once from tick 0, with no loop
    yet. Each block the renderer finds the steps the clock's span covers
    and starts their notes on their frames. The player's state and halves
-   are on the `player` branch; the render side is not built. Open: how the
-   renderer starts a voice, since only `Audio::play` does today, and
-   starting one partway through a block.
+   are on the `sequencer` branch; the render side is not built. Voices
+   already take a play with a frame offset and a velocity, the same event
+   a control-side play sends.
 2. **Looping and switching:** a pattern played again at its end, and the
    next one queued to start there. Patterns all have one length, so their
    ends fall on fixed ticks and need no anchor. Not built.
@@ -41,20 +41,22 @@ crate (`cargo doc --open`); how it got this way is in git.
   a tap can be plain data. Open: whether it names a place, a count bumped
   on each open, or the state itself, and how it notices its input closing
   and the place reopening. Recording an input waits on this.
-- **What else lives on the audio thread.** Loaded audio, the clock and
-  patterns now do, and a press is a voice number written into it. Open:
+- **What else lives on the audio thread.** Loaded audio, the clock,
+  patterns and voices now do, and a press is an event sent to it. Open:
   whether mixer and effect settings follow, the control side editing that
   state and supplying its memory.
-- **Handles or places changed by verbs.** `Audio`, `Voice`, `Input` and
+- **Handles or places changed by verbs.** `Audio`, `Input` and
   `Recorder` are owned handles that give their place back on drop;
   patterns and the clock are places that always exist, changed by verbs
-  through a borrow. Verbs would make audio places act as pads, let a
-  one-shot play without `detach`, and give the API one shape, at the cost
-  of mistakes the compiler now refuses becoming runtime checks. A track
-  names its audio by place while `Audio` hides its place, so the crate
-  reads it from the handle as a bridge. Open: whether that makes the
-  caller's life easier or is a better design. `Drain` stays owned either
-  way, since it moves to another thread.
+  through a borrow, and a voice is named by a `Copy` id. With `play` off
+  `Audio`, its handle only proves the audio is loaded, names this load
+  rather than its place, and unloads on drop. A generational `AudioId`
+  would keep the first two as runtime checks, give tracks a name that
+  cannot go stale on a reload, and make unloading explicit. A track names
+  its audio by place while `Audio` hides its place, so the crate reads it
+  from the handle as a bridge. Open: whether that makes the caller's life
+  easier or is a better design. `Drain` stays owned either way, since it
+  moves to another thread.
 - **A clock shared with the device.** A live press lands at the next
   block: measured at 2 to 5 ms on 64-frame periods, so not needed for
   pads. A device timestamp published by the renderer would let a MIDI
@@ -123,39 +125,64 @@ might be tried again.
   whole run,** as inputs are, loaded through `control.audio()`. `load`
   checks for whole frames, then a free place, and sends the buffer with
   the place's index over a one-way ring; the control side keeps a clone,
-  so the renderer's is never the last. A place is free once only the
-  clones made at `create` hold it, so a live `Voice` keeps it. Each block
-  the renderer takes in loads, frees what was unloaded, then renders.
+  so the renderer's is never the last. A place is free once only the two
+  sides' lists hold its state and the renderer has dropped its buffer.
+  Each block the renderer takes in loads, frees what was unloaded, then
+  voices take their events and render.
   Rejected: a return ring, `arc-swap` and an unsafe atomic pointer for the
   buffer, and a renderer-gone error.
 - **One set of names on both sides:** `AudioPool`, `Audio` (the handle)
-  and `Voice`. Rejected: `LoadedAudio` for the handle.
+  and `Voices`. Rejected: `LoadedAudio` for the handle, and `VoicePool`,
+  since the control side holds no voices.
 - **Each struct does its own work.** A pool only delegates: an audio
-  loads, unloads and renders itself, and a voice moves its own
-  lifecycle.
+  loads and unloads itself, and a voice renders itself, while `Voices`
+  alone frees its slots.
 - **Dropping `Control` leaves the renderer as it was:** inputs and loaded
   audio still held keep sounding. So the renderer's drop of a buffer is
   never the last, `Control`'s drop is to leak the pool's clones while the
   renderer exists; handing the pool over on one more ring would avoid
   the leak. Not built.
-- **A verb lives on the thing it acts on.** Handles (`Audio`, `Voice`,
-  `Input`, `Recorder`, `Drain`) carry their own verbs and errors and never hold a
+- **A verb lives on the thing it acts on.** Handles (`Audio`, `Input`,
+  `Recorder`, `Drain`) carry their own verbs and errors and never hold a
   `Control`; every check comes before anything is sent. Dropping one ends
-  what it holds, so each is `must_use`; a voice can be detached to play
-  out.
+  what it holds, so each is `must_use`. `play` and `stop` live on
+  `Voices`, which holds the voice ring's one producer: the ring is
+  single-producer, so play could not stay on `Audio`.
 - **Voices belong to loaded audio,** `voices` each, as `create` is told;
   zero panics there rather than at the first play.
   A play takes a free voice and, with none free, cuts that audio's oldest,
   because a press must sound; one audio never cuts another's. A global
-  voice pool was dropped.
-- **A voice's slot is one atomic: its number above its lifecycle** (idle,
-  start requested, playing, stop requested), with no ring. A play stores
-  the next number with a start request; the renderer moves it on only by
-  compare-exchange. A stop, and the renderer marking a voice done, apply
-  only while the slot holds that number, so a stolen voice's handle cannot
-  stop its successor. The playhead is the renderer's. A flag beside the
-  number was rejected for a double-start race; plain flags would forbid
-  stealing held voices.
+  voice pool was dropped, with or without per-audio limits on top, and so
+  was leaving stealing and limits to the caller: the sequencer starts
+  notes on the audio thread, where only the engine can choose.
+- **Voices are event-driven.** Play and stop are `Copy` events on one ring
+  from `Voices` to the renderer, drained every block; the renderer alone
+  picks a slot, steals and stops, in plain fields. What is (patterns,
+  tempo, loaded audio) is state in atomics; what happens is an event.
+  Rejected: slots claimed by the control side, which the sequencer cannot
+  use, and both sides claiming slots by compare-exchange, which races once
+  a play carries a velocity.
+- **A voice is named by a `VoiceId`,** `Copy`: its audio's place and a
+  number from one counter that never resets, skipping 0. It names a play,
+  not a slot, so a stop matches the number and a stale id stops nothing;
+  the number wraps after about four billion plays. An owning `Voice` that
+  stopped on drop was rejected, since stealing takes voices back. `play`
+  and `stop` return `Full` when the ring is; a refused play uses no
+  number.
+- **One `Event` for every source,** as MIDI has one note-on: a play
+  carries its audio, number, a frame offset into the block and a
+  `NonZeroU8` velocity. A control-side play starts at offset 0 and full
+  velocity; a sequenced note will carry number 0, so no stop matches it,
+  and the sequencer will write its events into a list voices read rather
+  than being handed `Voices`. Not built for the sequencer yet. Velocity,
+  not gain, so how it maps to level (linear for now) sits in one place.
+- **Stealing ranks voices by the renderer's own start count,** not the id
+  number, so a note with no id is ranked too.
+- **A voice reads its audio's buffer by place each block;** a place with
+  no buffer ends its voices. Voices render after audio unloads, so a
+  voice ends before its place can be loaded again, and needs no load
+  generation. A voice holding a clone of the buffer was rejected: it
+  could drop the last one on the audio thread.
 - **The mix is stereo, in blocks of 64 frames, clipped once, hard, last.**
   A master gain or limiter goes before the clip.
 - **Inputs name capture channels and own none,** always a left and a
@@ -194,8 +221,8 @@ might be tried again.
   so it cannot be mixed with another number. It wraps `usize` so it
   indexes buffers, and is one type for a length and a position; `u64` was
   rejected for a cast at every index.
-- **Pads are the caller's,** built over `Audio` and `Voice`; the engine has
-  none.
+- **Pads are the caller's,** built over `Audio` and `Voices`; the engine
+  has none.
 
 ### The clock
 
@@ -303,6 +330,8 @@ Not planned yet; kept so they are not forgotten.
   loaded audio.
 - Lost frames counted, and where one recording ends reported by its
   drain, through a frame count the renderer keeps.
+- A voice's progress for a UI: `voices.get(id)` returning a snapshot,
+  `None` once ended, from a number and playhead the renderer publishes.
 
 **Storage**
 - The project on disk, removed for now and in git: WAVs under a manifest,
