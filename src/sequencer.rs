@@ -81,6 +81,9 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
+    use crate::clock::realtime::Span;
+    use crate::pattern::realtime::PatternPool;
+    use crate::voice::Event;
 
     /// Only reads the state.
     #[derive(Debug)]
@@ -91,6 +94,19 @@ pub(crate) mod realtime {
     impl Sequencer {
         pub(super) fn new(state: Arc<SequencerState>) -> Self {
             Self { state }
+        }
+
+        /// Hands `emit` a play for each note of the active pattern that
+        /// starts in `span`; nothing while none is active.
+        pub(crate) fn render(&self, span: Span, patterns: &PatternPool, emit: impl FnMut(Event)) {
+            let Some(index) = self.state.active() else {
+                return;
+            };
+            // Checked against the count when set; `None` keeps a bad one from
+            // panicking here.
+            if let Some(pattern) = patterns.get(index) {
+                pattern.notes(span, emit);
+            }
         }
     }
 }
