@@ -434,4 +434,51 @@ pub(crate) mod realtime {
             })
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::{PatternsConfig, create};
+        use super::*;
+
+        /// One tick a frame, so a frame's number is its tick's distance
+        /// from the block's start; steps are the default 240 ticks.
+        fn steps_in(start: f64, length: usize) -> Vec<(usize, Frames)> {
+            let (_, patterns) = create(PatternsConfig::default());
+            let span = Span {
+                start: Tick(start),
+                end: Tick(start + length as f64),
+                length: Frames(length),
+            };
+            let pattern = patterns.get(0).expect("the default has 4 patterns");
+            pattern.steps_in(span).collect()
+        }
+
+        #[test]
+        fn a_block_holds_every_step_that_starts_in_it() {
+            let steps = steps_in(0.0, 1000);
+            let expected: Vec<(usize, Frames)> =
+                (0..5).map(|step| (step, Frames(step * 240))).collect();
+            assert_eq!(steps, expected);
+        }
+
+        #[test]
+        fn a_step_on_a_block_edge_plays_in_the_later_block_only() {
+            assert_eq!(steps_in(236.0, 4), []);
+            assert_eq!(steps_in(240.0, 4), [(1, Frames(0))]);
+        }
+
+        #[test]
+        fn a_step_nearer_the_next_blocks_first_frame_plays_there() {
+            // Tick 240 is 3.6 frames into the first block: nearer frame 4,
+            // the next block's first.
+            assert_eq!(steps_in(236.4, 4), []);
+            assert_eq!(steps_in(240.4, 4), [(1, Frames(0))]);
+        }
+
+        #[test]
+        fn no_step_plays_past_the_last() {
+            // The default's 16 steps end at tick 3840.
+            assert_eq!(steps_in(3838.0, 4), []);
+        }
+    }
 }

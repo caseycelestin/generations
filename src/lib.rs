@@ -162,6 +162,8 @@ pub fn create(config: Config) -> (Control, Renderer) {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU8;
+
     use super::*;
     use crate::format::ChannelLayout;
 
@@ -303,6 +305,42 @@ mod tests {
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_pattern_plays_once_each_note_on_its_frame() {
+        // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
+        let (mut control, mut renderer) = create(Config {
+            patterns: PatternsConfig {
+                step_length: Tick(4.0),
+                ..PatternsConfig::default()
+            },
+            ..Config::default()
+        });
+        let click = control
+            .audio()
+            .load(vec![0.5], ChannelLayout::Mono)
+            .unwrap();
+        let mut pattern = control.patterns().get(0).unwrap();
+        let mut track = pattern.track(0).unwrap();
+        track.set_audio(&click);
+        for step in [0, 1, 15] {
+            track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
+        }
+        control.sequencer().set_active(0).unwrap();
+        control.clock().start();
+
+        let mut out = vec![0.0; 1700 * 2];
+        renderer.render(&[], &mut out);
+
+        // Step 16 would be frame 1600, were the pattern to loop.
+        let heard: Vec<usize> = out
+            .chunks(2)
+            .enumerate()
+            .filter(|(_, frame)| frame[0] != 0.0)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(heard, [0, 100, 1500]);
     }
 
     #[test]
