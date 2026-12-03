@@ -60,6 +60,7 @@ mod math;
 mod pattern;
 mod recording;
 mod renderer;
+mod voice;
 
 pub use audio::{Audio, AudioPool, LoadError, Voice};
 pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, Tick};
@@ -82,6 +83,8 @@ pub struct Config {
     pub audio: usize,
     /// Voices each loaded audio has of its own.
     pub voices: usize,
+    /// Plays and stops that can wait between two blocks.
+    pub voice_events: usize,
     /// How many recorders can be armed at once.
     pub recorders: usize,
     /// Frames each recorder holds that its drain has yet to take.
@@ -98,6 +101,7 @@ impl Default for Config {
             inputs: 0,
             audio: 8,
             voices: 4,
+            voice_events: 256,
             recorders: 0,
             ring_length: Frames(0),
             patterns: PatternsConfig::default(),
@@ -116,6 +120,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
         inputs,
         audio,
         voices,
+        voice_events,
         recorders,
         ring_length,
         patterns,
@@ -124,6 +129,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (pool_control, pool) = audio::create(audio, voices);
     let (clock_control, clock_realtime) = clock::create();
+    let (voices_control, voices_realtime) = voice::create(voice_events);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     (
         Control::new(
@@ -132,6 +138,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
             recorders_control,
             clock_control,
             patterns_control,
+            voices_control,
         ),
         Renderer::new(
             inputs_realtime,
@@ -139,6 +146,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
             recorders_realtime,
             clock_realtime,
             patterns_realtime,
+            voices_realtime,
             capture_channels,
         ),
     )

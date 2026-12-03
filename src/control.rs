@@ -3,6 +3,7 @@ use crate::clock::Clock;
 use crate::inputs::Inputs;
 use crate::pattern::PatternPool;
 use crate::recording::Recorders;
+use crate::voice::Voices;
 
 /// One per renderer; an app shares it its own way. Everything done here or
 /// on a handle takes effect at the renderer's next block.
@@ -13,6 +14,7 @@ pub struct Control {
     recorders: Recorders,
     clock: Clock,
     patterns: PatternPool,
+    voices: Voices,
 }
 
 impl Control {
@@ -22,6 +24,7 @@ impl Control {
         recorders: Recorders,
         clock: Clock,
         patterns: PatternPool,
+        voices: Voices,
     ) -> Self {
         Self {
             inputs,
@@ -29,6 +32,7 @@ impl Control {
             recorders,
             clock,
             patterns,
+            voices,
         }
     }
 
