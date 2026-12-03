@@ -60,8 +60,9 @@ mod math;
 mod pattern;
 mod recording;
 mod renderer;
+mod voice;
 
-pub use audio::{Audio, AudioPool, LoadError, Voice};
+pub use audio::{Audio, AudioPool, LoadError};
 pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, Tick};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, Frames, OUTPUT_CHANNELS, SAMPLE_RATE};
@@ -69,6 +70,7 @@ pub use inputs::{Input, InputChannels, InputError, Inputs};
 pub use pattern::{Pattern, PatternPool, PatternsConfig, Track};
 pub use recording::{ArmError, Drain, Recorder, Recorders};
 pub use renderer::Renderer;
+pub use voice::{VoiceError, VoiceId, Voices};
 
 /// Everything [`create`] sizes, fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -82,6 +84,8 @@ pub struct Config {
     pub audio: usize,
     /// Voices each loaded audio has of its own.
     pub voices: usize,
+    /// Plays and stops that can wait between two blocks.
+    pub voice_events: usize,
     /// How many recorders can be armed at once.
     pub recorders: usize,
     /// Frames each recorder holds that its drain has yet to take.
@@ -98,6 +102,7 @@ impl Default for Config {
             inputs: 0,
             audio: 8,
             voices: 4,
+            voice_events: 256,
             recorders: 0,
             ring_length: Frames(0),
             patterns: PatternsConfig::default(),
@@ -116,14 +121,16 @@ pub fn create(config: Config) -> (Control, Renderer) {
         inputs,
         audio,
         voices,
+        voice_events,
         recorders,
         ring_length,
         patterns,
     } = config;
     let (recorders_control, recorders_realtime) = recording::create(recorders, ring_length);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
-    let (pool_control, pool) = audio::create(audio, voices);
+    let (pool_control, pool) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
+    let (voices_control, voices_realtime) = voice::create(audio, voices, voice_events);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     (
         Control::new(
@@ -132,6 +139,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
             recorders_control,
             clock_control,
             patterns_control,
+            voices_control,
         ),
         Renderer::new(
             inputs_realtime,
@@ -139,6 +147,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
             recorders_realtime,
             clock_realtime,
             patterns_realtime,
+            voices_realtime,
             capture_channels,
         ),
     )
@@ -163,27 +172,27 @@ mod tests {
     #[test]
     fn a_loaded_audio_plays_to_its_end() {
         let (mut control, mut renderer) = create(Config::default());
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.5; 2], ChannelLayout::Mono)
             .unwrap();
-        let _voice = audio.play();
+        control.voices().play(&audio).unwrap();
         let mut out = vec![0.0; 3 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.5, 0.5, 0.5, 0.5, 0.0, 0.0]);
     }
 
     #[test]
-    fn a_dropped_voice_falls_silent() {
+    fn a_stopped_voice_falls_silent() {
         let (mut control, mut renderer) = create(Config::default());
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
             .unwrap();
-        let voice = audio.play();
+        let voice = control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        drop(voice);
+        control.voices().stop(voice).unwrap();
         let mut out = vec![0.5; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -191,16 +200,42 @@ mod tests {
     }
 
     #[test]
-    fn a_detached_voice_plays_on() {
+    fn a_stop_sent_with_its_play_means_it_never_sounds() {
         let (mut control, mut renderer) = create(Config::default());
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
             .unwrap();
-        audio.play().detach();
+        let voice = control.voices().play(&audio).unwrap();
+        control.voices().stop(voice).unwrap();
+
+        let mut out = vec![0.5; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_stale_id_stops_nothing() {
+        let (mut control, mut renderer) = create(Config {
+            voices: 1,
+            ..Config::default()
+        });
+        let audio = control
+            .audio()
+            .load(vec![0.5; 64], ChannelLayout::Mono)
+            .unwrap();
+        let first = control.voices().play(&audio).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        // The only voice is cut for the second, so the first's id is stale.
+        control.voices().play(&audio).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        control.voices().stop(first).unwrap();
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
-        assert_eq!(out, vec![0.5; 4 * 2]);
+
+        assert_eq!(out, vec![0.5; 4 * 2], "the second plays on");
     }
 
     #[test]
@@ -209,17 +244,17 @@ mod tests {
             voices: 2,
             ..Config::default()
         });
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.25; 64], ChannelLayout::Mono)
             .unwrap();
-        let first = audio.play();
-        let _second = audio.play();
+        let first = control.voices().play(&audio).unwrap();
+        control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        drop(first);
+        control.voices().stop(first).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
-        let _third = audio.play();
+        control.voices().play(&audio).unwrap();
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -232,15 +267,15 @@ mod tests {
             voices: 1,
             ..Config::default()
         });
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.1, 0.2, 0.3, 0.4], ChannelLayout::Mono)
             .unwrap();
-        let _first = audio.play();
+        control.voices().play(&audio).unwrap();
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
 
-        let _second = audio.play();
+        control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
@@ -249,11 +284,11 @@ mod tests {
     #[test]
     fn an_unloaded_audio_falls_silent() {
         let (mut control, mut renderer) = create(Config::default());
-        let mut audio = control
+        let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
             .unwrap();
-        audio.play().detach();
+        control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         drop(audio);

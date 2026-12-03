@@ -60,8 +60,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!("recording the plucks");
     recorder.record();
-    for pluck in &mut plucks {
-        pluck.play().detach();
+    for pluck in &plucks {
+        control.voices().play(pluck)?;
         sleep(Duration::from_millis(400));
     }
     sleep(Duration::from_millis(800));
@@ -72,8 +72,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let recording = collector.join().expect("the drain thread ran");
 
     println!("playing back {} frames", recording.len() / 2);
-    let mut played = control.audio().load(recording, ChannelLayout::Stereo)?;
-    played.play().detach();
+    let played = control.audio().load(recording, ChannelLayout::Stereo)?;
+    control.voices().play(&played)?;
     sleep(Duration::from_millis(2200));
 
     // The audio thread queues its complaints; this is where they are read.

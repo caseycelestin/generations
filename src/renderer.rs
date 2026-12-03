@@ -8,6 +8,7 @@ use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
 use crate::pattern::realtime::PatternPool;
 use crate::recording::realtime::Recorders;
+use crate::voice::realtime::Voices;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
@@ -25,6 +26,7 @@ pub struct Renderer {
     clock: Clock,
     #[expect(dead_code, reason = "read once the renderer plays patterns")]
     patterns: PatternPool,
+    voices: Voices,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[Frame]>,
 }
@@ -38,6 +40,7 @@ impl Renderer {
         recorders: Recorders,
         clock: Clock,
         patterns: PatternPool,
+        voices: Voices,
         capture_channels: usize,
     ) -> Self {
         Self {
@@ -47,6 +50,7 @@ impl Renderer {
             recorders,
             clock,
             patterns,
+            voices,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
     }
@@ -67,9 +71,10 @@ impl Renderer {
             let _span = self.clock.advance(Frames(out_block.len()));
             self.pool.receive();
             self.pool.unload();
-            // The pool's voices add into scratch.
+            self.voices.receive();
+            // Every voice adds into scratch.
             scratch.fill([0.0; OUTPUT_CHANNELS]);
-            self.pool.render(scratch);
+            self.voices.render(scratch, &self.pool);
             add(out_block, scratch);
             for input in self.inputs.iter() {
                 input.render(capture_block, scratch);
@@ -105,42 +110,36 @@ fn blocks<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{self, Audio, Voice};
+    use crate::audio::Audio;
     use crate::format::ChannelLayout;
-    use crate::pattern::{self, PatternsConfig};
-    use crate::{clock, inputs, recording};
+    use crate::voice::VoiceId;
+    use crate::{Config, Control, create};
 
-    /// A renderer with room for `places` loaded audio of one voice each, and
-    /// the control side of its pool.
-    fn renderer(places: usize) -> (audio::AudioPool, Renderer) {
-        let (pool, pool_realtime) = audio::create(places, 1);
-        let (_, recorders_realtime) = recording::create(0, Frames(0));
-        let (_, inputs_realtime) = inputs::create(0, 0);
-        let (_, clock_realtime) = clock::create();
-        let (_, patterns_realtime) = pattern::create(PatternsConfig::default());
-        let renderer = Renderer::new(
-            inputs_realtime,
-            pool_realtime,
-            recorders_realtime,
-            clock_realtime,
-            patterns_realtime,
-            0,
-        );
-        (pool, renderer)
+    /// A renderer with room for `places` loaded audio of one voice each,
+    /// made by `create` so it keeps up with what the renderer holds.
+    fn renderer(places: usize) -> (Control, Renderer) {
+        create(Config {
+            audio: places,
+            voices: 1,
+            ..Config::default()
+        })
     }
 
     /// Loads mono `samples`, then plays them.
-    fn play(pool: &mut audio::AudioPool, samples: &[f32]) -> (Audio, Voice) {
-        let mut audio = pool.load(samples.to_vec(), ChannelLayout::Mono).unwrap();
-        let voice = audio.play();
+    fn play(control: &mut Control, samples: &[f32]) -> (Audio, VoiceId) {
+        let audio = control
+            .audio()
+            .load(samples.to_vec(), ChannelLayout::Mono)
+            .unwrap();
+        let voice = control.voices().play(&audio).unwrap();
         (audio, voice)
     }
 
     #[test]
     fn voices_are_summed() {
-        let (mut pool, mut renderer) = renderer(2);
-        let _quiet = play(&mut pool, &[0.25; 8]);
-        let _loud = play(&mut pool, &[0.5; 8]);
+        let (mut control, mut renderer) = renderer(2);
+        let _quiet = play(&mut control, &[0.25; 8]);
+        let _loud = play(&mut control, &[0.5; 8]);
         let mut out = vec![0.0; 8 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.75; 8 * 2]);
@@ -148,9 +147,9 @@ mod tests {
 
     #[test]
     fn the_sum_is_clipped() {
-        let (mut pool, mut renderer) = renderer(2);
-        let _first = play(&mut pool, &[0.75; 4]);
-        let _second = play(&mut pool, &[0.75; 4]);
+        let (mut control, mut renderer) = renderer(2);
+        let _first = play(&mut control, &[0.75; 4]);
+        let _second = play(&mut control, &[0.75; 4]);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![1.0; 4 * 2]);
@@ -160,8 +159,8 @@ mod tests {
     fn a_period_longer_than_a_block_plays_on_without_a_gap() {
         let frames = BLOCK_LENGTH.0 * 2 + 10;
         let ramp: Vec<f32> = (0..frames).map(|i| i as f32 / 1000.0).collect();
-        let (mut pool, mut renderer) = renderer(1);
-        let _voice = play(&mut pool, &ramp);
+        let (mut control, mut renderer) = renderer(1);
+        let _voice = play(&mut control, &ramp);
         let mut out = vec![0.0; frames * 2];
         renderer.render(&[], &mut out);
         let heard: Vec<f32> = out.chunks(2).map(|frame| frame[0]).collect();
@@ -170,8 +169,8 @@ mod tests {
 
     #[test]
     fn periods_shorter_than_a_block_play_on_without_a_gap() {
-        let (mut pool, mut renderer) = renderer(1);
-        let _voice = play(&mut pool, &[0.1, 0.2, 0.3, 0.4]);
+        let (mut control, mut renderer) = renderer(1);
+        let _voice = play(&mut control, &[0.1, 0.2, 0.3, 0.4]);
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
         renderer.render(&[], &mut out);
@@ -180,8 +179,8 @@ mod tests {
 
     #[test]
     fn a_voice_that_plays_out_falls_silent() {
-        let (mut pool, mut renderer) = renderer(1);
-        let _voice = play(&mut pool, &[0.5; 4]);
+        let (mut control, mut renderer) = renderer(1);
+        let _voice = play(&mut control, &[0.5; 4]);
         let mut out = vec![0.0; 8 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out[..4 * 2], [0.5; 4 * 2]);
@@ -190,23 +189,23 @@ mod tests {
 
     #[test]
     fn a_stopped_voice_falls_silent() {
-        let (mut pool, mut renderer) = renderer(1);
-        let (_audio, voice) = play(&mut pool, &[0.5; 64]);
+        let (mut control, mut renderer) = renderer(1);
+        let (_audio, voice) = play(&mut control, &[0.5; 64]);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
-        drop(voice);
+        control.voices().stop(voice).unwrap();
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.0; 4 * 2]);
     }
 
     #[test]
     fn a_play_with_every_voice_busy_starts_again_from_the_top() {
-        let (mut pool, mut renderer) = renderer(1);
-        let (mut audio, _first) = play(&mut pool, &[0.1, 0.2, 0.3, 0.4]);
+        let (mut control, mut renderer) = renderer(1);
+        let (audio, _first) = play(&mut control, &[0.1, 0.2, 0.3, 0.4]);
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
 
-        let _second = audio.play();
+        control.voices().play(&audio).unwrap();
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
