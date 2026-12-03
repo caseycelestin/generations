@@ -1,7 +1,10 @@
+use std::num::NonZeroU8;
+
 use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
 use crate::audio::Audio;
+use crate::format::Frames;
 
 /// One play, never reused, so a stale id names no voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -11,10 +14,19 @@ pub struct VoiceId {
     number: u32,
 }
 
-/// What the renderer is asked to do, in the order asked.
+/// What voices are asked to do, by the control side or the sequencer, in
+/// the order asked.
 #[derive(Debug, Clone, Copy)]
 enum Event {
-    Play(VoiceId),
+    Play {
+        /// The place of the audio to play.
+        audio: usize,
+        /// 0 for a voice no id names, so no stop matches it.
+        number: u32,
+        /// Frames into the block before it sounds.
+        offset: Frames,
+        velocity: NonZeroU8,
+    },
     Stop(VoiceId),
 }
 
@@ -33,9 +45,14 @@ impl Voices {
             audio: audio.place,
             number,
         };
-        self.producer
-            .push(Event::Play(id))
-            .map_err(|_| VoiceError::Full)?;
+        // Played now: from the block's first frame, at full velocity.
+        let event = Event::Play {
+            audio: audio.place,
+            number,
+            offset: Frames(0),
+            velocity: NonZeroU8::MAX,
+        };
+        self.producer.push(event).map_err(|_| VoiceError::Full)?;
         // Counted only once sent, so a refused play uses no number.
         self.played = number;
         Ok(id)
@@ -112,8 +129,8 @@ pub(crate) mod realtime {
         pub(crate) fn receive(&mut self) {
             while let Ok(event) = self.consumer.pop() {
                 match event {
-                    Event::Play(id) => {
-                        let first = id.audio * self.voices;
+                    Event::Play { audio, number, .. } => {
+                        let first = audio * self.voices;
                         let slots = &mut self.slots[first..first + self.voices];
                         // `None` sorts first, so a free slot is taken; with
                         // none free the oldest is cut, since a play must
@@ -123,7 +140,7 @@ pub(crate) mod realtime {
                             .min_by_key(|slot| slot.map(|voice| voice.started))
                             .expect("an audio has at least one voice");
                         *slot = Some(Voice {
-                            number: id.number,
+                            number,
                             started: self.started,
                             playhead: Frames(0),
                         });
