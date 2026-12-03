@@ -3,7 +3,7 @@
 
 use crate::audio::realtime::AudioPool;
 use crate::clock::realtime::Clock;
-use crate::format::{Frame, Frames, OUTPUT_CHANNELS};
+use crate::format::{Frames, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
 use crate::pattern::realtime::PatternPool;
@@ -29,7 +29,7 @@ pub struct Renderer {
     voices: Voices,
     sequencer: Sequencer,
     /// One sound's frames for the block, before they join the mix.
-    scratch: Box<[Frame]>,
+    scratch: Box<[StereoSample]>,
 }
 
 /// The realtime halves `create` makes, named so none can be passed in
@@ -119,7 +119,7 @@ fn blocks<'a>(
     out: &'a mut [f32],
     capture: &'a [f32],
     capture_channels: usize,
-) -> impl Iterator<Item = (&'a mut [Frame], &'a [f32])> {
+) -> impl Iterator<Item = (&'a mut [StereoSample], &'a [f32])> {
     let (frames, _) = out.as_chunks_mut::<{ OUTPUT_CHANNELS }>();
     frames
         .chunks_mut(BLOCK_LENGTH.0)

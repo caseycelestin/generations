@@ -13,7 +13,7 @@ pub const SAMPLE_RATE: u32 = 48_000;
 /// Always stereo.
 pub const OUTPUT_CHANNELS: usize = 2;
 
-pub(crate) type Frame = [f32; OUTPUT_CHANNELS];
+pub(crate) type StereoSample = [f32; OUTPUT_CHANNELS];
 
 /// A count or position in frames. A `usize` so it indexes buffers; on a
 /// 32-bit target a running count wraps after about 25 hours.

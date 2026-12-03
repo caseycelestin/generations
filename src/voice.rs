@@ -95,7 +95,7 @@ pub(crate) mod realtime {
     use super::Event;
     use crate::audio::AudioBuffer;
     use crate::audio::realtime::AudioPool;
-    use crate::format::{ChannelLayout, Frame, Frames};
+    use crate::format::{ChannelLayout, Frames, StereoSample};
 
     /// A sounding voice; a free slot holds none.
     #[derive(Debug, Clone, Copy)]
@@ -114,7 +114,7 @@ pub(crate) mod realtime {
 
     impl Voice {
         /// Adds this block of it into `scratch`; false once it has ended.
-        fn render(&mut self, scratch: &mut [Frame], buffer: &AudioBuffer) -> bool {
+        fn render(&mut self, scratch: &mut [StereoSample], buffer: &AudioBuffer) -> bool {
             let channels = buffer.layout.count();
             let frames = buffer.samples.len() / channels;
             // An offset is inside its block; clamped anyway, so a bad one
@@ -219,7 +219,7 @@ pub(crate) mod realtime {
 
         /// Adds every sounding voice into `scratch`, after `receive` and
         /// after `audio` has unloaded.
-        pub(crate) fn render(&mut self, scratch: &mut [Frame], audio: &AudioPool) {
+        pub(crate) fn render(&mut self, scratch: &mut [StereoSample], audio: &AudioPool) {
             for (place, slots) in self.slots.chunks_mut(self.voices).enumerate() {
                 let Some(buffer) = audio.buffer(place) else {
                     // Unloaded, or never loaded: its voices end.

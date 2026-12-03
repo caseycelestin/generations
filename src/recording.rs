@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use rtrb::{Consumer, RingBuffer};
 use thiserror::Error;
 
-use crate::format::{Frame, Frames};
+use crate::format::{Frames, StereoSample};
 
 /// Where a recorder is in its life. Each side moves it only by
 /// `compare_exchange` from the state it expects, so neither overwrites the
@@ -116,9 +116,9 @@ impl Drop for Recorder {
 #[derive(Debug)]
 pub struct Drain {
     /// `None` only once dropped, so `drop` can send it home.
-    consumer: Option<Consumer<Frame>>,
+    consumer: Option<Consumer<StereoSample>>,
     state: Arc<RecordingState>,
-    return_consumer: SyncSender<(usize, Consumer<Frame>)>,
+    return_consumer: SyncSender<(usize, Consumer<StereoSample>)>,
 }
 
 impl Drain {
@@ -151,15 +151,15 @@ impl Drop for Drain {
 struct Slot {
     state: Arc<RecordingState>,
     /// `None` while lent to a `Drain`.
-    consumer: Option<Consumer<Frame>>,
+    consumer: Option<Consumer<StereoSample>>,
 }
 
 #[derive(Debug)]
 pub struct Recorders {
     /// By id.
     slots: Box<[Slot]>,
-    return_consumer: SyncSender<(usize, Consumer<Frame>)>,
-    returned_consumers: Receiver<(usize, Consumer<Frame>)>,
+    return_consumer: SyncSender<(usize, Consumer<StereoSample>)>,
+    returned_consumers: Receiver<(usize, Consumer<StereoSample>)>,
 }
 
 impl Recorders {
@@ -271,22 +271,22 @@ pub(crate) mod realtime {
     use rtrb::Producer;
 
     use super::{Lifecycle, RecordingState};
-    use crate::format::Frame;
+    use crate::format::StereoSample;
 
     #[derive(Debug)]
     pub(crate) struct Recorder {
         state: Arc<RecordingState>,
-        producer: Producer<Frame>,
+        producer: Producer<StereoSample>,
     }
 
     impl Recorder {
-        pub(crate) fn new(state: Arc<RecordingState>, producer: Producer<Frame>) -> Self {
+        pub(crate) fn new(state: Arc<RecordingState>, producer: Producer<StereoSample>) -> Self {
             Self { state, producer }
         }
 
         /// Called every block, recording or not, so control's requests take
         /// effect at block boundaries.
-        pub(crate) fn render(&mut self, block: &[Frame]) {
+        pub(crate) fn render(&mut self, block: &[StereoSample]) {
             let recording = self.advance_lifecycle();
             if recording {
                 // A full ring takes the frames that fit, so a recording
