@@ -26,7 +26,6 @@ pub struct Renderer {
     clock: Clock,
     #[expect(dead_code, reason = "read once the renderer plays patterns")]
     patterns: PatternPool,
-    #[expect(dead_code, reason = "read once voices move here")]
     voices: Voices,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[Frame]>,
@@ -72,9 +71,10 @@ impl Renderer {
             let _span = self.clock.advance(Frames(out_block.len()));
             self.pool.receive();
             self.pool.unload();
-            // The pool's voices add into scratch.
+            self.voices.receive();
+            // Every voice adds into scratch.
             scratch.fill([0.0; OUTPUT_CHANNELS]);
-            self.pool.render(scratch);
+            self.voices.render(scratch, &self.pool);
             add(out_block, scratch);
             for input in self.inputs.iter() {
                 input.render(capture_block, scratch);
