@@ -72,6 +72,18 @@ pub(crate) mod realtime {
     use rtrb::Consumer;
 
     use super::Event;
+    use crate::format::Frames;
+
+    /// A sounding voice; a free slot holds none.
+    #[derive(Debug, Clone, Copy)]
+    struct Voice {
+        /// Its id's number, which a stop must match.
+        number: u32,
+        /// From the renderer's own count, so the lowest is the oldest to
+        /// steal.
+        started: u64,
+        playhead: Frames,
+    }
 
     #[derive(Debug)]
     pub(crate) struct Voices {
