@@ -40,6 +40,10 @@ impl Control {
         &mut self.pool
     }
 
+    pub fn voices(&mut self) -> &mut Voices {
+        &mut self.voices
+    }
+
     pub fn inputs(&mut self) -> &mut Inputs {
         &mut self.inputs
     }
