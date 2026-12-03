@@ -93,6 +93,8 @@ pub(crate) mod realtime {
         slots: Box<[Option<Voice>]>,
         /// To find an audio's slots: `audio * voices` onward.
         voices: usize,
+        /// Voices started so far, each stamped with it as `started`.
+        started: u64,
     }
 
     impl Voices {
@@ -101,6 +103,43 @@ pub(crate) mod realtime {
                 consumer,
                 slots: vec![None; audio * voices].into_boxed_slice(),
                 voices,
+                started: 0,
+            }
+        }
+
+        /// Takes every play and stop sent since the last block, in the
+        /// order sent.
+        pub(crate) fn receive(&mut self) {
+            while let Ok(event) = self.consumer.pop() {
+                match event {
+                    Event::Play(id) => {
+                        let first = id.audio * self.voices;
+                        let slots = &mut self.slots[first..first + self.voices];
+                        // `None` sorts first, so a free slot is taken; with
+                        // none free the oldest is cut, since a play must
+                        // sound.
+                        let slot = slots
+                            .iter_mut()
+                            .min_by_key(|slot| slot.map(|voice| voice.started))
+                            .expect("an audio has at least one voice");
+                        *slot = Some(Voice {
+                            number: id.number,
+                            started: self.started,
+                            playhead: Frames(0),
+                        });
+                        self.started += 1;
+                    }
+                    Event::Stop(id) => {
+                        let first = id.audio * self.voices;
+                        let slots = &mut self.slots[first..first + self.voices];
+                        let playing = slots
+                            .iter_mut()
+                            .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
+                        if let Some(slot) = playing {
+                            *slot = None;
+                        }
+                    }
+                }
             }
         }
     }
