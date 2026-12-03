@@ -91,6 +91,8 @@ pub(crate) mod realtime {
         consumer: Consumer<Event>,
         /// Each audio place's voices in turn, `create`'s count to each.
         slots: Box<[Option<Voice>]>,
+        /// To find an audio's slots: `audio * voices` onward.
+        voices: usize,
     }
 
     impl Voices {
@@ -98,6 +100,7 @@ pub(crate) mod realtime {
             Self {
                 consumer,
                 slots: vec![None; audio * voices].into_boxed_slice(),
+                voices,
             }
         }
     }
