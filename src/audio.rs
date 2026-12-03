@@ -161,69 +161,11 @@ struct AudioState {
 }
 
 #[derive(Debug)]
-#[must_use = "dropping it stops the voice"]
-pub struct Voice {
-    state: Arc<AudioState>,
-    /// Which of the audio's voices it plays in.
-    slot: usize,
-    /// Which voice of that slot it is.
-    number: u64,
-    detached: bool,
-}
-
-impl Voice {
-    /// The voice plays to its end; nothing can stop it after.
-    pub fn detach(mut self) {
-        // A flag, not `mem::forget`: forgetting would keep the state's
-        // count up, so its place could never be loaded again.
-        self.detached = true;
-    }
-}
-
-impl Drop for Voice {
-    fn drop(&mut self) {
-        if !self.detached {
-            self.state.voices[self.slot].set_stop_requested(self.number);
-        }
-    }
-}
-
-#[derive(Debug)]
 #[must_use = "dropping it unloads the audio"]
 pub struct Audio {
     state: Arc<AudioState>,
     /// The index its load filled, for a pattern track to name it by.
     pub(crate) place: usize,
-    /// Voices started so far, by this handle alone; the next one's number
-    /// is this plus one, so none is 0 and the smallest is the oldest.
-    played: u64,
-}
-
-impl Audio {
-    pub fn play(&mut self) -> Voice {
-        let voices = &self.state.voices;
-        // Acquire: pairs with the renderer's store when a voice ends.
-        let free = voices.iter().position(|voice| {
-            let (_, lifecycle) = voice.load(Ordering::Acquire);
-            lifecycle == VoiceLifecycle::Idle
-        });
-        // With none free, the oldest is cut, since a press must sound.
-        let oldest = || {
-            (0..voices.len())
-                // Relaxed: only this handle writes numbers.
-                .min_by_key(|&index| voices[index].load(Ordering::Relaxed).0)
-                .expect("an audio has at least one voice")
-        };
-        let slot = free.unwrap_or_else(oldest);
-        self.played += 1;
-        self.state.voices[slot].set_start_requested(self.played);
-        Voice {
-            state: Arc::clone(&self.state),
-            slot,
-            number: self.played,
-            detached: false,
-        }
-    }
 }
 
 impl Drop for Audio {
@@ -308,8 +250,6 @@ impl AudioPool {
         }
         // Free once only the two sides' lists and the renderer's voices
         // hold the state, and the renderer has dropped its buffer clones.
-        // A live `Voice` keeps it held: numbers restart each load, so its
-        // stop could hit a new voice.
         let free = self.places.iter_mut().enumerate().find(|(_, place)| {
             // Acquire: pairs with the store that frees the place.
             place.state.lifecycle.load(Ordering::Acquire) == Lifecycle::Idle as u8
@@ -331,7 +271,6 @@ impl AudioPool {
         Ok(Audio {
             state: Arc::clone(&free.state),
             place: index,
-            played: 0,
         })
     }
 }

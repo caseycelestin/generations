@@ -62,7 +62,7 @@ mod recording;
 mod renderer;
 mod voice;
 
-pub use audio::{Audio, AudioPool, LoadError, Voice};
+pub use audio::{Audio, AudioPool, LoadError};
 pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, Tick};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, Frames, OUTPUT_CHANNELS, SAMPLE_RATE};
