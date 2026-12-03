@@ -70,6 +70,7 @@ pub use inputs::{Input, InputChannels, InputError, Inputs};
 pub use pattern::{Pattern, PatternPool, PatternsConfig, Track};
 pub use recording::{ArmError, Drain, Recorder, Recorders};
 pub use renderer::Renderer;
+pub use voice::{VoiceError, VoiceId, Voices};
 
 /// Everything [`create`] sizes, fixed for the run.
 #[derive(Debug, Clone, Copy)]
