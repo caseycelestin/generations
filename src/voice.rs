@@ -40,6 +40,14 @@ impl Voices {
         self.played = number;
         Ok(id)
     }
+
+    /// Does nothing once the voice has ended or been stolen, so a stale id
+    /// never stops a newer voice.
+    pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
+        self.producer
+            .push(Event::Stop(id))
+            .map_err(|_| VoiceError::Full)
+    }
 }
 
 /// Nothing was sent.
