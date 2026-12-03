@@ -115,14 +115,14 @@ impl AudioPool {
     /// use generations::ChannelLayout;
     ///
     /// let (mut control, mut renderer) = generations::create(generations::Config::default());
-    /// let mut pluck = control
+    /// let pluck = control
     ///     .audio()
     ///     .load(vec![0.5; 48_000], ChannelLayout::Mono)?;
-    /// let voice = pluck.play();
+    /// let voice = control.voices().play(&pluck)?;
     ///
-    /// // Heard from the renderer's next block until its handle drops.
+    /// // Heard from the renderer's next block until it is stopped.
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
-    /// drop(voice);
+    /// control.voices().stop(voice)?;
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```

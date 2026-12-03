@@ -33,10 +33,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect();
 
-    let mut audio = control.audio().load(pluck, ChannelLayout::Mono)?;
+    let audio = control.audio().load(pluck, ChannelLayout::Mono)?;
     println!("a pluck, in the middle");
-    // Detached, so it plays to its end without its handle.
-    audio.play().detach();
+    // Nothing holds the voice; it plays to its end.
+    control.voices().play(&audio)?;
     sleep(Duration::from_millis(700));
 
     // The audio thread queues its complaints; this is where they are read.

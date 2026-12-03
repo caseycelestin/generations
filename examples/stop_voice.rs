@@ -1,4 +1,4 @@
-//! A held tone, stopped after a second by dropping its voice.
+//! A held tone, stopped after a second by its voice's id.
 //!
 //! Usage: `cargo run --example stop_voice`. Needs a duplex device.
 
@@ -31,12 +31,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             0.3 * (TAU * 220.0 * t).sin()
         })
         .collect();
-    let mut audio = control.audio().load(tone, ChannelLayout::Mono)?;
+    let audio = control.audio().load(tone, ChannelLayout::Mono)?;
 
     println!("a held tone, stopped after a second");
-    let voice = audio.play();
+    let voice = control.voices().play(&audio)?;
     sleep(Duration::from_secs(1));
-    drop(voice);
+    control.voices().stop(voice)?;
     sleep(Duration::from_millis(500));
 
     // The audio thread queues its complaints; this is where they are read.

@@ -35,16 +35,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             0.2 * (TAU * phase).sin()
         })
         .collect();
-    let mut audio = control.audio().load(sweep, ChannelLayout::Mono)?;
+    let audio = control.audio().load(sweep, ChannelLayout::Mono)?;
 
     println!("two voices of one sweep, a second apart");
-    let _first = audio.play();
+    control.voices().play(&audio)?;
     sleep(Duration::from_secs(1));
-    let _second = audio.play();
+    control.voices().play(&audio)?;
     sleep(Duration::from_secs(1));
 
     println!("a third cuts the oldest");
-    let _third = audio.play();
+    control.voices().play(&audio)?;
     sleep(Duration::from_millis(4200));
 
     // The audio thread queues its complaints; this is where they are read.
