@@ -238,13 +238,12 @@ pub(crate) mod realtime {
     }
 
     #[derive(Debug, Clone, Copy)]
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the event step"))]
     pub(crate) struct Span {
         /// The tick at the block's first frame.
-        start: Tick,
+        pub(crate) start: Tick,
         /// The tick just past the block's last frame.
-        end: Tick,
-        length: Frames,
+        pub(crate) end: Tick,
+        pub(crate) length: Frames,
     }
 
     #[cfg(test)]

@@ -65,6 +65,18 @@ crate (`cargo doc --open`); how it got this way is in git.
   note land a fixed delay later instead. Open: whether it is needed, and
   which clock, since cpal's differs per host.
 
+- **Float or integer time.** Ticks are `f64` and block edges fall
+  between whole ticks, so the step search compares whole step ticks with
+  fractional edges, each block shifted half a frame to land a step on its
+  nearest frame. Two blocks agree on their shared edge only to within
+  float rounding, and less so across a tempo change, so a step within a
+  sliver of a frame of an edge could in principle play twice or not at
+  all. Integer time would make every comparison exact: each step's start
+  rounded once to a frame count since the start, re-anchored on a tempo
+  change, or ticks scaled to integer sub-ticks as Ardour's superclock is.
+  Open: whether the edge case is ever heard, which a test at a block edge
+  should show first.
+
 The accuracy target: sequenced steps land on their sample; a live trigger
 has a small latency.
 
