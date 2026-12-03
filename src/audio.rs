@@ -551,6 +551,12 @@ pub(crate) mod realtime {
             }
         }
 
+        /// `None` from the block its audio is unloaded in, so a voice of it
+        /// ends before the place can be loaded again.
+        pub(crate) fn buffer(&self, place: usize) -> Option<&AudioBuffer> {
+            self.audio[place].buffer.as_deref()
+        }
+
         pub(crate) fn render(&mut self, scratch: &mut [Frame]) {
             for audio in &mut self.audio {
                 audio.render(scratch);

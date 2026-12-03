@@ -92,7 +92,9 @@ pub(crate) mod realtime {
     use std::num::NonZeroU8;
 
     use super::Event;
-    use crate::format::Frames;
+    use crate::audio::AudioBuffer;
+    use crate::audio::realtime::AudioPool;
+    use crate::format::{ChannelLayout, Frame, Frames};
 
     /// A sounding voice; a free slot holds none.
     #[derive(Debug, Clone, Copy)]
@@ -107,6 +109,42 @@ pub(crate) mod realtime {
         /// once it has.
         wait: Frames,
         velocity: NonZeroU8,
+    }
+
+    impl Voice {
+        /// Adds this block of it into `scratch`; false once it has ended.
+        fn render(&mut self, scratch: &mut [Frame], buffer: &AudioBuffer) -> bool {
+            let channels = buffer.layout.count();
+            let frames = buffer.samples.len() / channels;
+            // An offset is inside its block; clamped anyway, so a bad one
+            // never panics here.
+            let wait = self.wait.0.min(scratch.len());
+            let out = &mut scratch[wait..];
+            // Linear for now, so the top velocity is full level.
+            let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
+            // Past the buffer's end it adds nothing.
+            let end = (self.playhead.0 + out.len()).min(frames);
+            let samples = &buffer.samples[self.playhead.0 * channels..end * channels];
+            match buffer.layout {
+                // Both sides at the voice's level.
+                ChannelLayout::Mono => {
+                    for (frame, &sample) in out.iter_mut().zip(samples) {
+                        frame[0] += sample * gain;
+                        frame[1] += sample * gain;
+                    }
+                }
+                ChannelLayout::Stereo => {
+                    let (pairs, _) = samples.as_chunks::<2>();
+                    for (frame, pair) in out.iter_mut().zip(pairs) {
+                        frame[0] += pair[0] * gain;
+                        frame[1] += pair[1] * gain;
+                    }
+                }
+            }
+            self.playhead = Frames(end);
+            self.wait = Frames(0);
+            end < frames
+        }
     }
 
     #[derive(Debug)]
@@ -168,6 +206,25 @@ pub(crate) mod realtime {
                         if let Some(slot) = playing {
                             *slot = None;
                         }
+                    }
+                }
+            }
+        }
+
+        /// Adds every sounding voice into `scratch`, after `receive` and
+        /// after `audio` has unloaded.
+        pub(crate) fn render(&mut self, scratch: &mut [Frame], audio: &AudioPool) {
+            for (place, slots) in self.slots.chunks_mut(self.voices).enumerate() {
+                let Some(buffer) = audio.buffer(place) else {
+                    // Unloaded, or never loaded: its voices end.
+                    slots.fill(None);
+                    continue;
+                };
+                for slot in slots.iter_mut() {
+                    if let Some(voice) = slot
+                        && !voice.render(scratch, buffer)
+                    {
+                        *slot = None;
                     }
                 }
             }
