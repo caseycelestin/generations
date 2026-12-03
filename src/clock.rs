@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use thiserror::Error;
 
-use crate::format::{Frames, SAMPLE_RATE};
+use crate::format::{FrameCount, SAMPLE_RATE};
 
 /// Ticks per quarter note. 960 splits into triplets and quintuplets, and a
 /// tick (about 0.5 ms at 120 BPM) is finer than a press can be heard to land.
@@ -50,7 +50,7 @@ impl Tempo {
     }
 
     /// The ticks `length` covers at this tempo.
-    fn ticks_in(self, length: Frames) -> Tick {
+    fn ticks_in(self, length: FrameCount) -> Tick {
         let per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
         Tick(length.0 as f64 * per_frame)
     }
@@ -179,7 +179,7 @@ pub(crate) mod realtime {
     use std::sync::atomic::Ordering;
 
     use super::{ClockState, Lifecycle, Tempo, Tick};
-    use crate::format::Frames;
+    use crate::format::FrameCount;
 
     #[derive(Debug)]
     pub(crate) struct Clock {
@@ -188,8 +188,8 @@ pub(crate) mod realtime {
         /// from it each block rather than added to, so rounding never builds
         /// up between tempo changes.
         anchor: Tick,
-        /// Frames run since `anchor`; still while paused.
-        since_anchor: Frames,
+        /// FrameCount run since `anchor`; still while paused.
+        since_anchor: FrameCount,
         /// Compared with the state's each block so a change is noticed.
         anchor_tempo: Tempo,
     }
@@ -201,13 +201,13 @@ pub(crate) mod realtime {
             Self {
                 state,
                 anchor: Tick(0.0),
-                since_anchor: Frames(0),
+                since_anchor: FrameCount(0),
                 anchor_tempo,
             }
         }
 
         /// The ticks the next `length` covers; `None` unless running.
-        pub(crate) fn advance(&mut self, length: Frames) -> Option<Span> {
+        pub(crate) fn advance(&mut self, length: FrameCount) -> Option<Span> {
             // Acquire: pairs with `start`, so a tempo set before it is seen.
             let stored = self.state.lifecycle.load(Ordering::Acquire);
             match Lifecycle::from_u8(stored) {
@@ -215,15 +215,15 @@ pub(crate) mod realtime {
                 Lifecycle::Paused => return None,
                 Lifecycle::Stopped => {
                     self.anchor = Tick(0.0);
-                    self.since_anchor = Frames(0);
+                    self.since_anchor = FrameCount(0);
                     return None;
                 }
             }
             let tempo = self.state.tempo();
             if tempo != self.anchor_tempo {
-                // Frames so far ran at the old tempo, so the anchor moves first.
+                // FrameCount so far ran at the old tempo, so the anchor moves first.
                 self.anchor = self.position();
-                self.since_anchor = Frames(0);
+                self.since_anchor = FrameCount(0);
                 self.anchor_tempo = tempo;
             }
             let start = self.position();
@@ -243,7 +243,7 @@ pub(crate) mod realtime {
         pub(crate) start: Tick,
         /// The tick just past the block's last frame.
         pub(crate) end: Tick,
-        pub(crate) length: Frames,
+        pub(crate) length: FrameCount,
     }
 
     #[cfg(test)]
@@ -252,7 +252,7 @@ pub(crate) mod realtime {
         use super::*;
         use crate::format::SAMPLE_RATE;
 
-        const SECOND: Frames = Frames(SAMPLE_RATE as usize);
+        const SECOND: FrameCount = FrameCount(SAMPLE_RATE as usize);
 
         /// Ticks are summed in floats, so equal to within rounding.
         fn assert_near(tick: Tick, expected: f64) {
@@ -266,18 +266,18 @@ pub(crate) mod realtime {
         #[test]
         fn a_stopped_clock_covers_no_ticks() {
             let (_control, mut clock) = create();
-            assert!(clock.advance(Frames(64)).is_none());
+            assert!(clock.advance(FrameCount(64)).is_none());
         }
 
         #[test]
         fn a_started_clock_begins_at_zero_and_its_spans_meet() {
             let (control, mut clock) = create();
             control.start();
-            let first = clock.advance(Frames(64)).unwrap();
-            let second = clock.advance(Frames(64)).unwrap();
+            let first = clock.advance(FrameCount(64)).unwrap();
+            let second = clock.advance(FrameCount(64)).unwrap();
             assert_eq!(first.start, Tick(0.0));
             assert_eq!(first.end, second.start);
-            assert_eq!(second.length, Frames(64));
+            assert_eq!(second.length, FrameCount(64));
         }
 
         #[test]
@@ -292,11 +292,11 @@ pub(crate) mod realtime {
         fn a_pause_keeps_the_position_for_the_next_start() {
             let (control, mut clock) = create();
             control.start();
-            let before = clock.advance(Frames(64)).unwrap();
+            let before = clock.advance(FrameCount(64)).unwrap();
             control.pause();
-            assert!(clock.advance(Frames(64)).is_none());
+            assert!(clock.advance(FrameCount(64)).is_none());
             control.start();
-            let after = clock.advance(Frames(64)).unwrap();
+            let after = clock.advance(FrameCount(64)).unwrap();
             assert_eq!(after.start, before.end);
         }
 

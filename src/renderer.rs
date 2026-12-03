@@ -3,7 +3,7 @@
 
 use crate::audio::realtime::AudioPool;
 use crate::clock::realtime::Clock;
-use crate::format::{Frames, OUTPUT_CHANNELS, StereoSample};
+use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
 use crate::pattern::realtime::PatternPool;
@@ -13,7 +13,7 @@ use crate::voice::realtime::Voices;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
-const BLOCK_LENGTH: Frames = Frames(64);
+const BLOCK_LENGTH: FrameCount = FrameCount(64);
 
 /// A stream drops the callback that owns it, so to survive a stream
 /// restart the callback must hand the renderer back when dropped.
@@ -85,7 +85,7 @@ impl Renderer {
         for (out_block, capture_block) in blocks(out, capture, self.capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
-            let span = self.clock.advance(Frames(out_block.len()));
+            let span = self.clock.advance(FrameCount(out_block.len()));
             self.pool.receive();
             self.pool.unload();
             self.voices.receive();

@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // Room for the three plucks and the recording played back, and one
     // recorder whose ring holds half a second.
-    let ring_length = generations::Frames(SAMPLE_RATE as usize / 2);
+    let ring_length = generations::FrameCount(SAMPLE_RATE as usize / 2);
     let (mut control, mut renderer) = generations::create(generations::Config {
         capture_channels: device.capture_channels(),
         audio: 4,

@@ -4,7 +4,7 @@ use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
 use crate::audio::Audio;
-use crate::format::Frames;
+use crate::format::FrameCount;
 
 /// One play, never reused, so a stale id names no voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,8 +23,8 @@ pub(crate) enum Event {
         audio: usize,
         /// 0 for a voice no id names, so no stop matches it.
         number: u32,
-        /// Frames into the block before it sounds.
-        offset: Frames,
+        /// FrameCount into the block before it sounds.
+        offset: FrameCount,
         velocity: NonZeroU8,
     },
     Stop(VoiceId),
@@ -49,7 +49,7 @@ impl Voices {
         let event = Event::Play {
             audio: audio.place,
             number,
-            offset: Frames(0),
+            offset: FrameCount(0),
             velocity: NonZeroU8::MAX,
         };
         self.producer.push(event).map_err(|_| VoiceError::Full)?;
@@ -95,7 +95,7 @@ pub(crate) mod realtime {
     use super::Event;
     use crate::audio::AudioBuffer;
     use crate::audio::realtime::AudioPool;
-    use crate::format::{ChannelLayout, Frames, StereoSample};
+    use crate::format::{ChannelLayout, FrameCount, StereoSample};
 
     /// A sounding voice; a free slot holds none.
     #[derive(Debug, Clone, Copy)]
@@ -105,10 +105,10 @@ pub(crate) mod realtime {
         /// From the renderer's own count, so the lowest is the oldest to
         /// steal.
         started: u64,
-        playhead: Frames,
-        /// Frames of the next block to stay silent for before it sounds; 0
+        playhead: FrameCount,
+        /// FrameCount of the next block to stay silent for before it sounds; 0
         /// once it has.
-        wait: Frames,
+        wait: FrameCount,
         velocity: NonZeroU8,
     }
 
@@ -142,8 +142,8 @@ pub(crate) mod realtime {
                     }
                 }
             }
-            self.playhead = Frames(end);
-            self.wait = Frames(0);
+            self.playhead = FrameCount(end);
+            self.wait = FrameCount(0);
             end < frames
         }
     }
@@ -198,7 +198,7 @@ pub(crate) mod realtime {
                     *slot = Some(Voice {
                         number,
                         started: self.started,
-                        playhead: Frames(0),
+                        playhead: FrameCount(0),
                         wait: offset,
                         velocity,
                     });

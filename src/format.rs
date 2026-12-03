@@ -18,9 +18,9 @@ pub(crate) type StereoSample = [f32; OUTPUT_CHANNELS];
 /// A count or position in frames. A `usize` so it indexes buffers; on a
 /// 32-bit target a running count wraps after about 25 hours.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Frames(pub usize);
+pub struct FrameCount(pub usize);
 
-impl Add for Frames {
+impl Add for FrameCount {
     type Output = Self;
 
     fn add(self, other: Self) -> Self {
@@ -28,7 +28,7 @@ impl Add for Frames {
     }
 }
 
-impl AddAssign for Frames {
+impl AddAssign for FrameCount {
     fn add_assign(&mut self, other: Self) {
         self.0 += other.0;
     }

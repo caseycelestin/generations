@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use rtrb::{Consumer, RingBuffer};
 use thiserror::Error;
 
-use crate::format::{Frames, StereoSample};
+use crate::format::{FrameCount, StereoSample};
 
 /// Where a recorder is in its life. Each side moves it only by
 /// `compare_exchange` from the state it expects, so neither overwrites the
@@ -172,7 +172,7 @@ impl Recorders {
     /// // One recorder, holding up to half a second its drain has yet to take.
     /// let (mut control, mut renderer) = generations::create(generations::Config {
     ///     recorders: 1,
-    ///     ring_length: generations::Frames(24_000),
+    ///     ring_length: generations::FrameCount(24_000),
     ///     ..generations::Config::default()
     /// });
     /// let (recorder, mut drain) = control.recorders().arm()?;
@@ -241,7 +241,7 @@ impl Recorders {
     }
 }
 
-pub(crate) fn create(count: usize, ring_length: Frames) -> (Recorders, realtime::Recorders) {
+pub(crate) fn create(count: usize, ring_length: FrameCount) -> (Recorders, realtime::Recorders) {
     let mut slots = Vec::with_capacity(count);
     let mut realtime_recorders = Vec::with_capacity(count);
     for id in 0..count {

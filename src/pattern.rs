@@ -317,7 +317,7 @@ pub(crate) mod realtime {
     use super::{NoteState, PatternState};
     use crate::clock::Tick;
     use crate::clock::realtime::Span;
-    use crate::format::Frames;
+    use crate::format::FrameCount;
     use crate::voice::Event;
 
     /// Shares the control side's places and note entries and only reads
@@ -378,7 +378,7 @@ pub(crate) mod realtime {
         /// The steps that start in `span`, each with its frame in the block.
         /// Steps count from tick 0 and stop at the last, so the pattern
         /// plays once.
-        fn steps_in(self, span: Span) -> impl Iterator<Item = (usize, Frames)> {
+        fn steps_in(self, span: Span) -> impl Iterator<Item = (usize, FrameCount)> {
             let length = span.length.0;
             let ticks = span.end.0 - span.start.0;
             let step_length = self.step_length.0;
@@ -403,7 +403,7 @@ pub(crate) mod realtime {
                 let tick = step as f64 * step_length;
                 let frame = ((tick - span.start.0) / ticks * length as f64 + 0.5).floor();
                 // Inside the block by the window, unless rounding says not.
-                (step, Frames((frame as usize).min(length - 1)))
+                (step, FrameCount((frame as usize).min(length - 1)))
             })
         }
 
@@ -442,12 +442,12 @@ pub(crate) mod realtime {
 
         /// One tick a frame, so a frame's number is its tick's distance
         /// from the block's start; steps are the default 240 ticks.
-        fn steps_in(start: f64, length: usize) -> Vec<(usize, Frames)> {
+        fn steps_in(start: f64, length: usize) -> Vec<(usize, FrameCount)> {
             let (_, patterns) = create(PatternsConfig::default());
             let span = Span {
                 start: Tick(start),
                 end: Tick(start + length as f64),
-                length: Frames(length),
+                length: FrameCount(length),
             };
             let pattern = patterns.get(0).expect("the default has 4 patterns");
             pattern.steps_in(span).collect()
@@ -456,15 +456,15 @@ pub(crate) mod realtime {
         #[test]
         fn a_block_holds_every_step_that_starts_in_it() {
             let steps = steps_in(0.0, 1000);
-            let expected: Vec<(usize, Frames)> =
-                (0..5).map(|step| (step, Frames(step * 240))).collect();
+            let expected: Vec<(usize, FrameCount)> =
+                (0..5).map(|step| (step, FrameCount(step * 240))).collect();
             assert_eq!(steps, expected);
         }
 
         #[test]
         fn a_step_on_a_block_edge_plays_in_the_later_block_only() {
             assert_eq!(steps_in(236.0, 4), []);
-            assert_eq!(steps_in(240.0, 4), [(1, Frames(0))]);
+            assert_eq!(steps_in(240.0, 4), [(1, FrameCount(0))]);
         }
 
         #[test]
@@ -472,7 +472,7 @@ pub(crate) mod realtime {
             // Tick 240 is 3.6 frames into the first block: nearer frame 4,
             // the next block's first.
             assert_eq!(steps_in(236.4, 4), []);
-            assert_eq!(steps_in(240.4, 4), [(1, Frames(0))]);
+            assert_eq!(steps_in(240.4, 4), [(1, FrameCount(0))]);
         }
 
         #[test]
