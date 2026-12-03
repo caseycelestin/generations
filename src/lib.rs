@@ -74,6 +74,8 @@ pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};
 pub use voice::{VoiceError, VoiceId, Voices};
 
+use renderer::RendererParts;
+
 /// Everything [`create`] sizes, fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
@@ -145,16 +147,16 @@ pub fn create(config: Config) -> (Control, Renderer) {
             voices_control,
             sequencer_control,
         ),
-        Renderer::new(
-            inputs_realtime,
+        Renderer::new(RendererParts {
+            inputs: inputs_realtime,
             pool,
-            recorders_realtime,
-            clock_realtime,
-            patterns_realtime,
-            voices_realtime,
-            sequencer_realtime,
+            recorders: recorders_realtime,
+            clock: clock_realtime,
+            patterns: patterns_realtime,
+            voices: voices_realtime,
+            sequencer: sequencer_realtime,
             capture_channels,
-        ),
+        }),
     )
 }
 

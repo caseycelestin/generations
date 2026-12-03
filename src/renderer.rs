@@ -34,19 +34,33 @@ pub struct Renderer {
     scratch: Box<[Frame]>,
 }
 
+/// The realtime halves `create` makes, named so none can be passed in
+/// another's place.
+pub(crate) struct RendererParts {
+    pub(crate) inputs: Inputs,
+    pub(crate) pool: AudioPool,
+    pub(crate) recorders: Recorders,
+    pub(crate) clock: Clock,
+    pub(crate) patterns: PatternPool,
+    pub(crate) voices: Voices,
+    pub(crate) sequencer: Sequencer,
+    pub(crate) capture_channels: usize,
+}
+
 impl Renderer {
     /// Allocates everything the renderer holds for its life, here, on the
     /// control side.
-    pub(crate) fn new(
-        inputs: Inputs,
-        pool: AudioPool,
-        recorders: Recorders,
-        clock: Clock,
-        patterns: PatternPool,
-        voices: Voices,
-        sequencer: Sequencer,
-        capture_channels: usize,
-    ) -> Self {
+    pub(crate) fn new(parts: RendererParts) -> Self {
+        let RendererParts {
+            inputs,
+            pool,
+            recorders,
+            clock,
+            patterns,
+            voices,
+            sequencer,
+            capture_channels,
+        } = parts;
         Self {
             capture_channels,
             inputs,
