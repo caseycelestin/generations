@@ -57,10 +57,11 @@ pub enum VoiceError {
     Full,
 }
 
-/// `events` is how many plays and stops can wait between two blocks.
-pub(crate) fn create(events: usize) -> (Voices, realtime::Voices) {
+/// `voices` for each of `audio` places; `events` is how many plays and
+/// stops can wait between two blocks.
+pub(crate) fn create(audio: usize, voices: usize, events: usize) -> (Voices, realtime::Voices) {
     let (producer, consumer) = RingBuffer::new(events);
-    let realtime = realtime::Voices::new(consumer);
+    let realtime = realtime::Voices::new(consumer, audio, voices);
     let voices = Voices {
         producer,
         played: 0,
@@ -88,11 +89,16 @@ pub(crate) mod realtime {
     #[derive(Debug)]
     pub(crate) struct Voices {
         consumer: Consumer<Event>,
+        /// Each audio place's voices in turn, `create`'s count to each.
+        slots: Box<[Option<Voice>]>,
     }
 
     impl Voices {
-        pub(super) fn new(consumer: Consumer<Event>) -> Self {
-            Self { consumer }
+        pub(super) fn new(consumer: Consumer<Event>, audio: usize, voices: usize) -> Self {
+            Self {
+                consumer,
+                slots: vec![None; audio * voices].into_boxed_slice(),
+            }
         }
     }
 }
