@@ -364,8 +364,8 @@ pub(crate) mod realtime {
     }
 
     /// A read-only view of one pattern, with the sizes every pattern
-    /// shares.
-    #[derive(Debug)]
+    /// shares. Copied, not borrowed, so its iterators outlive it.
+    #[derive(Debug, Clone, Copy)]
     pub(crate) struct Pattern<'a> {
         state: &'a PatternState,
         entries: &'a [NoteState],
@@ -374,11 +374,11 @@ pub(crate) mod realtime {
         notes_per_step: usize,
     }
 
-    impl Pattern<'_> {
+    impl<'a> Pattern<'a> {
         /// The steps that start in `span`, each with its frame in the block.
         /// Steps count from tick 0 and stop at the last, so the pattern
         /// plays once.
-        fn steps_in(&self, span: Span) -> impl Iterator<Item = (usize, Frames)> {
+        fn steps_in(self, span: Span) -> impl Iterator<Item = (usize, Frames)> {
             let length = span.length.0;
             let ticks = span.end.0 - span.start.0;
             let step_length = self.step_length.0;
@@ -407,35 +407,31 @@ pub(crate) mod realtime {
             })
         }
 
-        /// Hands `emit` a play for each note on a step that starts in
-        /// `span`.
-        pub(crate) fn notes(&self, span: Span, mut emit: impl FnMut(Event)) {
-            for (step, offset) in self.steps_in(span) {
-                for track in &self.state.tracks {
-                    let Some(audio) = track.audio() else {
-                        continue;
-                    };
-                    let first = step * self.notes_per_step;
-                    for slot in first..first + self.notes_per_step {
-                        let Some(position) = track.note(slot) else {
-                            continue;
-                        };
-                        let entry = &self.entries[position];
-                        // 0 if cleared since the position was read.
-                        let Some(velocity) = NonZeroU8::new(entry.velocity.load(Ordering::Relaxed))
-                        else {
-                            continue;
-                        };
-                        emit(Event::Play {
-                            audio,
-                            // No id names a sequenced note.
-                            number: 0,
-                            offset,
-                            velocity,
-                        });
-                    }
-                }
-            }
+        /// A play for each note on a step that starts in `span`.
+        pub(crate) fn notes(self, span: Span) -> impl Iterator<Item = Event> + 'a {
+            let entries = self.entries;
+            let notes_per_step = self.notes_per_step;
+            self.steps_in(span).flat_map(move |(step, offset)| {
+                self.state.tracks.iter().flat_map(move |track| {
+                    let first = step * notes_per_step;
+                    // A deactivated track yields no audio, so none of its
+                    // notes.
+                    track.audio().into_iter().flat_map(move |audio| {
+                        (first..first + notes_per_step).filter_map(move |slot| {
+                            let position = track.note(slot)?;
+                            // 0 if cleared since the position was read.
+                            let velocity = entries[position].velocity.load(Ordering::Relaxed);
+                            Some(Event::Play {
+                                audio,
+                                // No id names a sequenced note.
+                                number: 0,
+                                offset,
+                                velocity: NonZeroU8::new(velocity)?,
+                            })
+                        })
+                    })
+                })
+            })
         }
     }
 }

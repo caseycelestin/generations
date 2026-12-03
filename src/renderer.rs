@@ -25,10 +25,8 @@ pub struct Renderer {
     pool: AudioPool,
     recorders: Recorders,
     clock: Clock,
-    #[expect(dead_code, reason = "read once the renderer plays patterns")]
     patterns: PatternPool,
     voices: Voices,
-    #[expect(dead_code, reason = "read once the renderer plays patterns")]
     sequencer: Sequencer,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[Frame]>,
@@ -87,10 +85,17 @@ impl Renderer {
         for (out_block, capture_block) in blocks(out, capture, self.capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
-            let _span = self.clock.advance(Frames(out_block.len()));
+            let span = self.clock.advance(Frames(out_block.len()));
             self.pool.receive();
             self.pool.unload();
             self.voices.receive();
+            // After the control side's events, so a pattern's notes steal
+            // last; nothing while the clock is not running.
+            if let Some(span) = span {
+                for event in self.sequencer.notes(span, &self.patterns) {
+                    self.voices.handle(event);
+                }
+            }
             // Every voice adds into scratch.
             scratch.fill([0.0; OUTPUT_CHANNELS]);
             self.voices.render(scratch, &self.pool);

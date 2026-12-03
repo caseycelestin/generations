@@ -96,17 +96,19 @@ pub(crate) mod realtime {
             Self { state }
         }
 
-        /// Hands `emit` a play for each note of the active pattern that
-        /// starts in `span`; nothing while none is active.
-        pub(crate) fn render(&self, span: Span, patterns: &PatternPool, emit: impl FnMut(Event)) {
-            let Some(index) = self.state.active() else {
-                return;
-            };
-            // Checked against the count when set; `None` keeps a bad one from
+        /// A play for each note of the active pattern that starts in
+        /// `span`; none while no pattern is active.
+        pub(crate) fn notes<'a>(
+            &self,
+            span: Span,
+            patterns: &'a PatternPool,
+        ) -> impl Iterator<Item = Event> + use<'a> {
+            // Checked against the count when set; `get` keeps a bad one from
             // panicking here.
-            if let Some(pattern) = patterns.get(index) {
-                pattern.notes(span, emit);
-            }
+            let pattern = self.state.active().and_then(|index| patterns.get(index));
+            pattern
+                .into_iter()
+                .flat_map(move |pattern| pattern.notes(span))
         }
     }
 }
