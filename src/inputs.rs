@@ -69,7 +69,47 @@ pub struct Inputs {
     capture_channels: usize,
 }
 
-impl Inputs {}
+impl Inputs {
+    /// `None` past the last input.
+    pub fn get(&self, index: usize) -> Option<Input<'_>> {
+        let state = self.states.get(index)?;
+        Some(Input {
+            state,
+            capture_channels: self.capture_channels,
+        })
+    }
+}
+
+/// A borrowed view for setting one input, not a handle: inputs always
+/// exist, so nothing is held or freed.
+#[derive(Debug)]
+pub struct Input<'a> {
+    state: &'a InputState,
+    /// The capture device's, so channels past it are refused.
+    capture_channels: usize,
+}
+
+impl Input<'_> {
+    /// Read from the renderer's next block.
+    pub fn set_channels(&self, channels: InputChannels) -> Result<(), InputError> {
+        if channels.left.max(channels.right) >= self.capture_channels {
+            return Err(InputError::NoSuchChannel);
+        }
+        self.state.set_channels(Some(channels));
+        Ok(())
+    }
+
+    /// Silent from the renderer's next block.
+    pub fn clear_channels(&self) {
+        self.state.set_channels(None);
+    }
+
+    /// Heard through the main out from the renderer's next block, while the
+    /// input has channels.
+    pub fn set_monitoring(&self, on: bool) {
+        self.state.monitoring.store(on, Ordering::Relaxed);
+    }
+}
 
 pub(crate) fn create(count: usize, capture_channels: usize) -> (Inputs, realtime::Inputs) {
     let states: Box<[Arc<InputState>]> = (0..count).map(|_| Arc::new(InputState::new())).collect();
