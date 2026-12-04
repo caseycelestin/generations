@@ -736,6 +736,125 @@ mod tests {
     }
 
     #[test]
+    fn a_take_at_a_tick_starts_on_the_frame_it_falls_on() {
+        // At the clock's 120 BPM a tick is 25 frames, so tick 2 is frame 50,
+        // inside the first block.
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            capture_channels: 1,
+            inputs: 1,
+            recorders: 1,
+            ring_length: FrameCount(256),
+            ..Config::default()
+        });
+        control
+            .inputs()
+            .get(0)
+            .unwrap()
+            .set_channels(mono(0))
+            .unwrap();
+        control
+            .recorders()
+            .get(0)
+            .unwrap()
+            .record_at(Tap::Input(0), TickPos(2.0))
+            .unwrap();
+        control.clock().start();
+        // Each captured frame holds its own index.
+        let capture: Vec<f32> = (0..100).map(|frame| frame as f32).collect();
+        renderer.render(&capture, &mut [0.0; 100 * 2]);
+
+        let recorded: Vec<f32> = recordings
+            .drain()
+            .flat_map(|chunk| {
+                chunk
+                    .audio()
+                    .iter()
+                    .map(|frame| frame[0])
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let expected: Vec<f32> = (50..100).map(|frame| frame as f32).collect();
+        assert_eq!(recorded, expected);
+    }
+
+    #[test]
+    fn a_take_at_a_tick_already_passed_starts_at_once() {
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        control.clock().start();
+        renderer.render(&[], &mut [0.0; 100 * 2]);
+        control
+            .recorders()
+            .get(0)
+            .unwrap()
+            .record_at(Tap::MainOut, TickPos(1.0))
+            .unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
+        assert_eq!(frames, 4);
+    }
+
+    #[test]
+    fn a_take_at_a_tick_waits_for_the_clock() {
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        control
+            .recorders()
+            .get(0)
+            .unwrap()
+            .record_at(Tap::MainOut, TickPos(0.0))
+            .unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        assert_eq!(recordings.drain().count(), 0);
+
+        control.clock().start();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
+        assert_eq!(frames, 4);
+    }
+
+    #[test]
+    fn record_after_record_at_starts_at_once() {
+        // The clock is not running, so the take at a tick would still wait.
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        let recorder = control.recorders().get(0).unwrap();
+        recorder.record_at(Tap::MainOut, TickPos(1000.0)).unwrap();
+        recorder.record(Tap::MainOut).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
+        assert_eq!(frames, 4);
+    }
+
+    #[test]
     fn frames_a_full_ring_drops_are_counted_on_the_next_chunk_in() {
         // Room for one chunk.
         let Created {
