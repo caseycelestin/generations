@@ -1,4 +1,4 @@
-use std::ops::{Add, Sub};
+use std::ops::{Add, Div, Sub};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
@@ -31,6 +31,15 @@ impl Sub for TickPos {
 
     fn sub(self, earlier: Self) -> TickLength {
         TickLength(self.0 - earlier.0)
+    }
+}
+
+/// How many of `other` fit in `self`.
+impl Div for TickLength {
+    type Output = f64;
+
+    fn div(self, other: Self) -> f64 {
+        self.0 / other.0
     }
 }
 

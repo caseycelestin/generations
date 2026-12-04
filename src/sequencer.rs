@@ -112,9 +112,11 @@ pub(crate) mod realtime {
                 .state
                 .active()
                 .and_then(|index| self.patterns.get(index));
-            pattern
-                .into_iter()
-                .flat_map(move |pattern| pattern.notes(range))
+            pattern.into_iter().flat_map(move |pattern| {
+                steps_starting_in(range, pattern).map(move |(step, tick)| -> Event {
+                    todo!("the notes on step {step}, at the frame of {tick:?}")
+                })
+            })
         }
     }
 
@@ -129,9 +131,9 @@ pub(crate) mod realtime {
         // The division only narrows the search, a step either side; the
         // filter decides by comparing ticks, as `TickRange::frame_of` does,
         // so a step it keeps always has a frame.
-        let first = (range.start.0 / step_length.0).floor() as usize;
-        let last = ((range.end.0 / step_length.0).ceil() as usize + 1).min(steps);
-        (first..last)
+        let first_step = ((range.start - TickPos(0.0)) / step_length).floor() as usize;
+        let end_step = (((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1).min(steps);
+        (first_step..end_step)
             .map(move |step| (step, TickPos(0.0) + TickLength(step as f64 * step_length.0)))
             .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
     }
