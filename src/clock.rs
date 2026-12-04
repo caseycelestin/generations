@@ -10,8 +10,7 @@ use crate::format::{FrameCount, SAMPLE_RATE};
 /// tick (about 0.5 ms at 120 BPM) is finer than a press can be heard to land.
 pub const PPQN: u64 = 960;
 
-/// A position in ticks. Fractional, since a block rarely begins on a whole
-/// tick.
+/// Fractional, since a block rarely begins on a whole tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 pub struct TickPos(pub f64);
 
@@ -235,7 +234,11 @@ pub(crate) mod realtime {
             let start = self.position();
             self.since_anchor += length;
             let end = self.position();
-            Some(TickRange { start, end, length })
+            Some(TickRange {
+                start,
+                end,
+                frames: length,
+            })
         }
 
         fn position(&self) -> TickPos {
@@ -249,7 +252,7 @@ pub(crate) mod realtime {
         pub(crate) start: TickPos,
         /// The tick just past the block's last frame.
         pub(crate) end: TickPos,
-        pub(crate) length: FrameCount,
+        pub(crate) frames: FrameCount,
     }
 
     #[cfg(test)]
@@ -283,7 +286,7 @@ pub(crate) mod realtime {
             let second = clock.advance(FrameCount(64)).unwrap();
             assert_eq!(first.start, TickPos(0.0));
             assert_eq!(first.end, second.start);
-            assert_eq!(second.length, FrameCount(64));
+            assert_eq!(second.frames, FrameCount(64));
         }
 
         #[test]

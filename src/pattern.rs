@@ -379,7 +379,7 @@ pub(crate) mod realtime {
         /// Steps count from tick 0 and stop at the last, so the pattern
         /// plays once.
         fn steps_in(self, range: TickRange) -> impl Iterator<Item = (usize, FramePos)> {
-            let length = range.length.0;
+            let length = range.frames.0;
             let ticks = range.end.0 - range.start.0;
             let step_length = self.step_length.0;
             // Half a frame earlier at both ends, so a step goes to the block
@@ -449,7 +449,7 @@ pub(crate) mod realtime {
             let range = TickRange {
                 start: TickPos(start),
                 end: TickPos(start + length as f64),
-                length: FrameCount(length),
+                frames: FrameCount(length),
             };
             let pattern = patterns.get(0).expect("the default has 4 patterns");
             pattern.steps_in(range).collect()
