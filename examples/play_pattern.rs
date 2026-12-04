@@ -1,5 +1,5 @@
-//! A bar of kicks on the beat, the first accented, played once by the
-//! sequencer at 120 BPM.
+//! A bar of kicks on the beat, the first accented, looped by the sequencer
+//! at 120 BPM.
 //!
 //! Usage: `cargo run --example play_pattern`. Needs a duplex device.
 

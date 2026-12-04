@@ -37,8 +37,8 @@ impl SequencerState {
     }
 }
 
-/// Which pattern the clock plays. Every change is heard from the renderer's
-/// next block.
+/// Which pattern the clock plays. A change waits for the end of the pass
+/// playing.
 #[derive(Debug)]
 pub struct Sequencer {
     state: Arc<SequencerState>,
@@ -47,8 +47,9 @@ pub struct Sequencer {
 }
 
 impl Sequencer {
-    /// Pattern `index` loops from tick 0, so a change while the clock runs
-    /// joins it in step rather than from the first step.
+    /// Pattern `index` plays from the next pass, once the one playing
+    /// ends, and loops until another is queued. A later call before then
+    /// replaces this one; from a stop, the next pass is at tick 0.
     pub fn queue(&self, index: usize) -> Result<(), SequencerError> {
         if index >= self.pattern_count {
             return Err(SequencerError::NoSuchPattern);
@@ -57,7 +58,7 @@ impl Sequencer {
         Ok(())
     }
 
-    /// The clock plays no pattern.
+    /// Nothing plays from the next pass, once the one playing ends.
     pub fn stop_at_end(&self) {
         self.state.store_requested(None);
     }
@@ -111,8 +112,9 @@ pub(crate) mod realtime {
             }
         }
 
-        /// A play for each note of the requested pattern that starts in
-        /// `range`; none while no pattern is requested.
+        /// A play for each note of the playing pattern that starts in
+        /// `range`, the request taking over from a pass that starts in it;
+        /// none while nothing plays.
         pub(crate) fn events(&mut self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
             // Settled here, before any event, so how much of the iterator
             // the caller reads cannot change what plays next.
