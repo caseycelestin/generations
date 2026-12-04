@@ -175,8 +175,9 @@ pub struct Recorder<'a> {
 }
 
 impl Recorder<'_> {
-    /// Records `tap` from the renderer's next block; while recording, moves
-    /// the take to `tap` with no gap. Refused for an input past the last.
+    /// Records `tap` from the renderer's next block. On a recorder already
+    /// armed or recording it replaces what was set, in the same stream of
+    /// chunks with no gap. Refused for an input past the last.
     pub fn record(&self, tap: Tap) -> Result<(), RecordError> {
         self.check(tap)?;
         // Clears a start an earlier `record_at` left, before the tap
@@ -187,8 +188,9 @@ impl Recorder<'_> {
     }
 
     /// Records `tap` from the frame `start` falls on, or from the next block
-    /// once `start` has passed; waits while the clock is not running.
-    /// Refused for an input past the last.
+    /// once `start` has passed; waits while the clock is not running. On a
+    /// recorder already armed or recording it replaces what was set, and
+    /// nothing is recorded until `start`. Refused for an input past the last.
     pub fn record_at(&self, tap: Tap, start: TickPos) -> Result<(), RecordError> {
         self.check(tap)?;
         // The start first: the tap publishes it.
