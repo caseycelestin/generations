@@ -1,5 +1,5 @@
-//! A bar of kicks on the beat, the first accented, played once by the
-//! sequencer at 120 BPM.
+//! A bar of kicks on the beat, the first accented, looped by the sequencer
+//! at 120 BPM.
 //!
 //! Usage: `cargo run --example play_pattern`. Needs a duplex device.
 
@@ -49,11 +49,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         track.cell(step, 0).expect("16 steps").set(velocity)?;
     }
 
-    println!("four kicks, the first loudest, then silence");
-    control.sequencer().set_active(0)?;
+    println!("three bars of four kicks, the first of each loudest, as it loops");
+    control.sequencer().queue(0)?;
     control.clock().start();
-    // A bar at 120 BPM is two seconds; the pattern does not loop.
-    sleep(Duration::from_millis(2500));
+    // A bar at 120 BPM is two seconds; this stops before a fourth begins.
+    sleep(Duration::from_millis(5800));
 
     // The audio thread queues its complaints; this is where they are read.
     while let Some(e) = stream.error() {

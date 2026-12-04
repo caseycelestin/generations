@@ -16,6 +16,7 @@ pub struct PatternsConfig {
     /// How many patterns exist, each always there to be written.
     pub count: usize,
     pub tracks: usize,
+    /// Above zero.
     pub steps: usize,
     /// Notes each step of a track can hold at once.
     pub notes_per_step: usize,
@@ -288,6 +289,7 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
         notes,
     } = config;
     assert!(step_length.0 > 0.0, "a step needs a length above zero");
+    assert!(steps > 0, "a pattern needs a step to loop over");
     assert!(notes <= NotePool::MAX, "more notes than a slot can name");
     let entries: Arc<[NoteState]> = iter::repeat_with(NoteState::default).take(notes).collect();
     let places: Box<[Arc<PatternState>]> =
@@ -347,14 +349,20 @@ pub(crate) mod realtime {
             }
         }
 
+        pub(crate) fn step_length(&self) -> TickLength {
+            self.step_length
+        }
+
+        pub(crate) fn steps(&self) -> usize {
+            self.steps
+        }
+
         /// `None` past the last pattern.
         pub(crate) fn get(&self, index: usize) -> Option<Pattern<'_>> {
             let state = self.places.get(index)?;
             Some(Pattern {
                 state,
                 entries: &self.entries,
-                step_length: self.step_length,
-                steps: self.steps,
                 notes_per_step: self.notes_per_step,
             })
         }
@@ -368,26 +376,16 @@ pub(crate) mod realtime {
         pub(crate) velocity: NonZeroU8,
     }
 
-    /// A read-only view of one pattern, with the sizes every pattern
-    /// shares. Copied, not borrowed, so its iterators outlive it.
+    /// A read-only view of one pattern, with the notes per step every
+    /// pattern shares. Copied, not borrowed, so its iterators outlive it.
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct Pattern<'a> {
         state: &'a PatternState,
         entries: &'a [NoteState],
-        step_length: TickLength,
-        steps: usize,
         notes_per_step: usize,
     }
 
     impl<'a> Pattern<'a> {
-        pub(crate) fn step_length(self) -> TickLength {
-            self.step_length
-        }
-
-        pub(crate) fn steps(self) -> usize {
-            self.steps
-        }
-
         /// Each note on `step`, across the tracks.
         pub(crate) fn notes_on(self, step: usize) -> impl Iterator<Item = Note> + 'a {
             let entries = self.entries;

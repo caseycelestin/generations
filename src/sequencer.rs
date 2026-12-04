@@ -8,37 +8,37 @@ use crate::pattern::realtime::PatternPool;
 /// Shared by the sequencer and the renderer. Only the control side stores it.
 #[derive(Debug)]
 pub(crate) struct SequencerState {
-    /// The pattern the clock plays from tick 0, or `NONE`.
-    active: AtomicUsize,
+    /// The pattern the control side asks for, or `NONE`.
+    requested: AtomicUsize,
 }
 
 impl SequencerState {
     const NONE: usize = usize::MAX;
 
-    /// Nothing active.
+    /// Nothing requested.
     fn new() -> Self {
         Self {
-            active: AtomicUsize::new(Self::NONE),
+            requested: AtomicUsize::new(Self::NONE),
         }
     }
 
-    fn active(&self) -> Option<usize> {
+    fn requested(&self) -> Option<usize> {
         // Relaxed: nothing else is published with it.
-        let active = self.active.load(Ordering::Relaxed);
-        (active != Self::NONE).then_some(active)
+        let requested = self.requested.load(Ordering::Relaxed);
+        (requested != Self::NONE).then_some(requested)
     }
 
     /// `index` is checked against the pattern count first, so it is never
     /// `NONE`.
-    fn store_active(&self, index: Option<usize>) {
-        let active = index.unwrap_or(Self::NONE);
+    fn store_requested(&self, index: Option<usize>) {
+        let requested = index.unwrap_or(Self::NONE);
         // Relaxed: nothing else is published with it.
-        self.active.store(active, Ordering::Relaxed);
+        self.requested.store(requested, Ordering::Relaxed);
     }
 }
 
-/// Which pattern the clock plays. Every change is heard from the renderer's
-/// next block.
+/// Which pattern the clock plays. A change waits for the end of the pass
+/// playing.
 #[derive(Debug)]
 pub struct Sequencer {
     state: Arc<SequencerState>,
@@ -47,22 +47,24 @@ pub struct Sequencer {
 }
 
 impl Sequencer {
-    /// Pattern `index` plays once from tick 0.
-    pub fn set_active(&self, index: usize) -> Result<(), SequencerError> {
+    /// Pattern `index` plays from the next pass, once the one playing
+    /// ends, and loops until another is queued. A later call before then
+    /// replaces this one; from a stop, the next pass is at tick 0.
+    pub fn queue(&self, index: usize) -> Result<(), SequencerError> {
         if index >= self.pattern_count {
             return Err(SequencerError::NoSuchPattern);
         }
-        self.state.store_active(Some(index));
+        self.state.store_requested(Some(index));
         Ok(())
     }
 
-    /// The clock plays no pattern.
-    pub fn clear_active(&self) {
-        self.state.store_active(None);
+    /// Nothing plays from the next pass, once the one playing ends.
+    pub fn stop_at_end(&self) {
+        self.state.store_requested(None);
     }
 }
 
-/// Nothing changed; the active pattern is as it was.
+/// Nothing changed; the request is as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SequencerError {
     #[error("no pattern has that index")]
@@ -86,9 +88,9 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
+    use crate::clock::TickPos;
     use crate::clock::realtime::TickRange;
-    use crate::clock::{TickLength, TickPos};
-    use crate::pattern::realtime::{Pattern, PatternPool};
+    use crate::pattern::realtime::PatternPool;
     use crate::voice::Event;
 
     /// Only reads the state.
@@ -96,26 +98,48 @@ pub(crate) mod realtime {
     pub(crate) struct Sequencer {
         state: Arc<SequencerState>,
         patterns: PatternPool,
+        /// Takes the requested pattern at each loop point, so a switch lands
+        /// on the frame of the pass's first step.
+        playing: Option<usize>,
     }
 
     impl Sequencer {
         pub(super) fn new(state: Arc<SequencerState>, patterns: PatternPool) -> Self {
-            Self { state, patterns }
+            Self {
+                state,
+                patterns,
+                playing: None,
+            }
         }
 
-        /// A play for each note of the active pattern that starts in
-        /// `range`; none while no pattern is active.
-        pub(crate) fn events(&self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
-            // Checked against the count when set; `get` keeps a bad one from
-            // panicking here.
-            let pattern = self
-                .state
-                .active()
-                .and_then(|index| self.patterns.get(index));
-            pattern.into_iter().flat_map(move |pattern| {
-                steps_starting_in(range, pattern).flat_map(move |(step, tick)| {
-                    // Always one: every tick it finds is in the range.
-                    range.frame_of(tick).into_iter().flat_map(move |offset| {
+        /// A play for each note of the playing pattern that starts in
+        /// `range`, the request taking over from a pass that starts in it;
+        /// none while nothing plays.
+        pub(crate) fn events(&mut self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
+            // Settled here, before any event, so how much of the iterator
+            // the caller reads cannot change what plays next.
+            let before = self.playing;
+            let pass_start = self
+                .steps_starting_in(range)
+                .find(|&(step, _)| step == 0)
+                .map(|(_, tick)| tick);
+            if pass_start.is_some() {
+                self.playing = self.state.requested();
+            }
+            let after = self.playing;
+            let patterns = &self.patterns;
+            self.steps_starting_in(range)
+                // Always one: every tick it finds is in the range.
+                .filter_map(move |(step, tick)| Some((step, tick, range.frame_of(tick)?)))
+                .flat_map(move |(step, tick, offset)| {
+                    let index = match pass_start {
+                        Some(start) if tick >= start => after,
+                        _ => before,
+                    };
+                    // Checked against the count when set; `get` keeps a bad
+                    // one from panicking here.
+                    let pattern = index.and_then(|index| patterns.get(index));
+                    pattern.into_iter().flat_map(move |pattern| {
                         pattern.notes_on(step).map(move |note| Event::Play {
                             audio: note.audio,
                             // No id names a sequenced note.
@@ -125,31 +149,28 @@ pub(crate) mod realtime {
                         })
                     })
                 })
-            })
         }
-    }
 
-    /// Each step that starts in `range`, with its tick, counting from tick 0
-    /// and stopping at the last so a pattern plays once.
-    fn steps_starting_in(
-        range: TickRange,
-        pattern: Pattern<'_>,
-    ) -> impl Iterator<Item = (usize, TickPos)> {
-        let step_length = pattern.step_length();
-        let steps = pattern.steps();
-        // The division only narrows the search, a step either side; the
-        // filter decides by comparing ticks, as `TickRange::frame_of` does,
-        // so a step it keeps always has a frame.
-        let first_step = ((range.start - TickPos(0.0)) / step_length).floor() as usize;
-        let end_step = (((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1).min(steps);
-        (first_step..end_step)
-            .map(move |step| (step, TickPos(0.0) + TickLength(step as f64 * step_length.0)))
-            .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
+        /// Each step that starts in `range`, with its tick. Steps are
+        /// counted on from tick 0 past the last, and the count modulo the
+        /// steps is the pattern's step, so the pattern loops.
+        fn steps_starting_in(&self, range: TickRange) -> impl Iterator<Item = (usize, TickPos)> {
+            let step_length = self.patterns.step_length();
+            let steps = self.patterns.steps();
+            // The division only narrows the search, a step either side; the
+            // filter decides by comparing ticks, as `TickRange::frame_of` does,
+            // so a step it keeps always has a frame.
+            let first_step = ((range.start - TickPos(0.0)) / step_length).floor() as usize;
+            let end_step = ((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1;
+            (first_step..end_step)
+                .map(move |step| (step, TickPos(0.0) + step_length * step))
+                .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
+                .map(move |(step, tick)| (step % steps, tick))
+        }
     }
 
     #[cfg(test)]
     mod tests {
-        use super::*;
         use crate::clock::{self, Tempo};
         use crate::format::FrameCount;
         use crate::pattern::{self, PatternsConfig};
@@ -162,27 +183,32 @@ pub(crate) mod realtime {
             let ties = (5990..6010).map(|n| (720_000.0 / (n as f64 + 0.5), 1));
             let sweep = (600..=2400).map(|tenths| (tenths as f64 / 10.0, 64));
             for (bpm, block) in ties.chain(sweep) {
-                let (_, patterns) = pattern::create(PatternsConfig::default());
-                let pattern = patterns.get(0).expect("the default has 4 patterns");
+                let config = PatternsConfig::default();
+                let (_, patterns) = pattern::create(config);
+                let (_, sequencer) = super::super::create(config.count, patterns);
                 let (control, mut clock) = clock::create();
                 control.set_tempo(Tempo::new(bpm).unwrap());
                 control.start();
                 let frames_per_step = 720_000.0 / bpm;
                 let mut heard = Vec::new();
                 let mut block_start = 0;
-                // One block past the last step, so a late one would show.
-                while (block_start as f64) < 17.0 * frames_per_step {
+                // Two passes and a step, so the loop point is crossed and a
+                // late step would show.
+                while (block_start as f64) < 33.0 * frames_per_step {
                     let range = clock.advance(FrameCount(block)).unwrap();
-                    for (step, tick) in steps_starting_in(range, pattern) {
+                    for (step, tick) in sequencer.steps_starting_in(range) {
                         let offset = range.frame_of(tick).expect("found in the range");
                         heard.push((step, block_start, offset.0));
                     }
                     block_start += block;
                 }
-                let steps: Vec<usize> = heard.iter().map(|&(step, ..)| step).collect();
-                assert_eq!(steps, (0..16).collect::<Vec<_>>(), "{bpm} BPM, {block}");
-                for (step, block_start, offset) in heard {
-                    let exact = step as f64 * frames_per_step - block_start as f64;
+                let steps: Vec<usize> = heard.iter().map(|&(step, ..)| step).take(32).collect();
+                let two_passes: Vec<usize> = (0..32).map(|count| count % 16).collect();
+                assert_eq!(steps, two_passes, "{bpm} BPM, {block}");
+                // In order, so a step's place in what was heard counts it
+                // across passes.
+                for (count, (step, block_start, offset)) in heard.into_iter().take(32).enumerate() {
+                    let exact = count as f64 * frames_per_step - block_start as f64;
                     let nearest = (offset as f64 - exact).abs() <= 0.5 + 1e-6;
                     // Nearest the next block's first frame, so held on this
                     // block's last.

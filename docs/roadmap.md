@@ -18,17 +18,14 @@ crate (`cargo doc --open`); how it got this way is in git.
     `control.clock()`, that moves on each block.
   - Patterns of steps, edited through `control.patterns()`: each track
     names one loaded audio, and each step holds notes with a velocity.
-  - A sequencer that plays the active pattern, set through
-    `control.sequencer()`, once from tick 0, each note on its nearest
-    frame.
+  - A sequencer that loops a pattern from tick 0, queued through
+    `control.sequencer()` to start at the end of the pass playing, each
+    note on its nearest frame.
 - **Examples:** one per feature, over cpal, in `examples/`.
 
 ## Next
 
-1. **Looping and switching:** a pattern played again at its end, and the
-   next one queued to start there. Patterns all have one length, so their
-   ends fall on fixed ticks and need no start tick of their own. Not
-   built.
+Nothing chosen yet.
 
 ## Open questions
 
@@ -293,9 +290,9 @@ might be tried again.
   at load, and every pattern running in phase with the clock and only
   muted or unmuted, were rejected.
 - **Step length, steps and notes per step are set once, the same for
-  every pattern,** in `PatternsConfig`; only the audio thread uses the
-  step length, read from the `Pattern` view. A per-pattern or per-track length may come later as an
-  override. A count of the tracks a pattern uses was rejected: an unused
+  every pattern,** in `PatternsConfig`; the step length and count are
+  read on the audio thread from the pattern pool. A per-pattern or
+  per-track length may come later as an override. A count of the tracks a pattern uses was rejected: an unused
   track is an empty one.
 - **A pattern holds tracks, each naming one audio by its place,** or
   `NO_AUDIO` while deactivated; no place has that number, so the
@@ -322,25 +319,40 @@ might be tried again.
 
 ### The sequencer
 
-- **One active pattern at a time,** as on an SP-404 or an Elektron: a
-  pattern holds every track, and patterns are switched, not layered. The
-  active one is an index in an atomic, checked against the count when
-  set; the renderer looks it up with `get` and a bad one plays nothing.
+- **One pattern plays at a time,** as on an SP-404 or an Elektron: a
+  pattern holds every track, and patterns are switched, not layered.
   Several patterns playing at once, each with its own start, was set
   aside as a bigger design with no caller.
+- **A pattern always loops;** there is no loop flag. Steps are counted on
+  from tick 0 and the count modulo the steps is the pattern's step, so
+  the place in a pass comes from the clock alone. Playing once was
+  dropped until a use for it turns up.
+- **A change waits for the end of the pass, made on the audio thread:**
+  `queue` and `stop_at_end` store a requested index in an atomic, checked
+  against the count when set; the sequencer keeps the playing pattern
+  itself and takes the request where a pass starts in a block, so the
+  switch lands on that step's frame. A switch made on the control side
+  was rejected, as it lands wherever its write falls between blocks.
+  The playing pattern is a plain field, not shared, until something on
+  the control side reads it.
+- **The switch is settled before any event is handed out:** `events`
+  takes the request into `playing`, then returns an iterator that only
+  reads, each step playing the pattern from before the pass start or
+  from it on. Writing `playing` inside the iterator was dropped: how
+  much of it the caller read would decide what played next. The request
+  is read once a block, so passes after the first in one block share it.
 - **The sequencer hands voices the same events the control side does,**
   after the control side's, so a sequenced note steals last. It is not
   given `Voices`, so it only reads patterns and the clock.
 - **Events come out as an iterator** the renderer loops over into voices:
-  `sequencer.events(range)` reads the active pattern through a read-only
-  `Pattern` view over the pattern pool it holds. The pattern gives the
+  `sequencer.events(range)` reads the playing pattern through a
+  read-only `Pattern` view over the pattern pool it holds. The pattern gives the
   notes on a step, with no time or voice types; the sequencer makes each
   a play at its step's frame.
   A closure passed in was rejected, since it read as a hook for changing
   events; a buffer voices read, for needing a capacity at `create`.
 - **A step plays in the block whose range holds its tick,** on its
-  nearest frame, as the clock bullet says. Steps count from tick 0 and
-  stop at the last, so a pattern plays once. "Player" was dropped as a
+  nearest frame, as the clock bullet says. "Player" was dropped as a
   name, since outside the pattern module it read as anything that plays.
 
 ### Process
@@ -381,6 +393,9 @@ Not planned yet; kept so they are not forgotten.
   drain, through a frame count the renderer keeps.
 - A voice's progress for a UI: `voices.get(id)` returning a snapshot,
   `None` once ended, from a number and playhead the renderer publishes.
+- The playing pattern read by the control side, for a UI showing it
+  beside the queued one: the sequencer's field made a shared atomic.
+- A pattern switched at once, mid-pass, as a verb beside `queue`.
 
 **Storage**
 - The project on disk, removed for now and in git: WAVs under a manifest,
