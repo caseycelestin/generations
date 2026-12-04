@@ -69,7 +69,7 @@ pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
 pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
-pub use recording::{ArmError, Drain, Recorder, Recorders};
+pub use recording::{Chunk, Drain, Recorder, Recorders};
 pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};
 pub use voice::{VoiceError, VoiceId, Voices};

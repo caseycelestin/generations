@@ -12,7 +12,7 @@ use crate::voice::realtime::Voices;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
-const BLOCK_LENGTH: FrameCount = FrameCount(64);
+pub(crate) const BLOCK_LENGTH: FrameCount = FrameCount(64);
 
 /// A stream drops the callback that owns it, so to survive a stream
 /// restart the callback must hand the renderer back when dropped.
