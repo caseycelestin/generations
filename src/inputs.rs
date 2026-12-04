@@ -10,9 +10,6 @@ pub struct InputChannels {
     pub right: usize,
 }
 
-/// No pair packs to it, since no capture device has `u32::MAX` channels.
-const NO_CHANNELS: u64 = u64::MAX;
-
 #[derive(Debug)]
 pub(crate) struct InputState {
     /// Left in the high half, right in the low, so a change is one store
@@ -24,9 +21,12 @@ pub(crate) struct InputState {
 }
 
 impl InputState {
+    /// No pair packs to it, since no capture device has `u32::MAX` channels.
+    const NO_CHANNELS: u64 = u64::MAX;
+
     fn new() -> Self {
         Self {
-            channels: AtomicU64::new(NO_CHANNELS),
+            channels: AtomicU64::new(Self::NO_CHANNELS),
             monitoring: AtomicBool::new(false),
         }
     }
@@ -36,7 +36,7 @@ impl InputState {
     fn set_channels(&self, channels: Option<InputChannels>) {
         let packed = match channels {
             Some(channels) => (channels.left as u64) << 32 | channels.right as u64,
-            None => NO_CHANNELS,
+            None => Self::NO_CHANNELS,
         };
         // Relaxed: the pair is one value, and nothing else is published with it.
         self.channels.store(packed, Ordering::Relaxed);
@@ -44,7 +44,7 @@ impl InputState {
 
     fn channels(&self) -> Option<InputChannels> {
         let packed = self.channels.load(Ordering::Relaxed);
-        if packed == NO_CHANNELS {
+        if packed == Self::NO_CHANNELS {
             return None;
         }
         Some(InputChannels {
@@ -52,14 +52,6 @@ impl InputState {
             right: (packed & u64::from(u32::MAX)) as usize,
         })
     }
-}
-
-/// Nothing was set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum InputError {
-    /// Past the capture device's channels.
-    #[error("no such channel")]
-    NoSuchChannel,
 }
 
 #[derive(Debug)]
@@ -111,6 +103,14 @@ impl Input<'_> {
     }
 }
 
+/// Nothing was set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum InputError {
+    /// Past the capture device's channels.
+    #[error("no such channel")]
+    NoSuchChannel,
+}
+
 pub(crate) fn create(count: usize, capture_channels: usize) -> (Inputs, realtime::Inputs) {
     let states: Box<[Arc<InputState>]> = (0..count).map(|_| Arc::new(InputState::new())).collect();
     let realtime = realtime::Inputs::new(states.clone(), capture_channels);
@@ -127,6 +127,28 @@ pub(crate) mod realtime {
 
     use super::InputState;
     use crate::format::StereoSample;
+
+    #[derive(Debug)]
+    pub(crate) struct Inputs {
+        inputs: Box<[Input]>,
+    }
+
+    impl Inputs {
+        pub(crate) fn new(states: Box<[Arc<InputState>]>, capture_channels: usize) -> Self {
+            let inputs = states
+                .into_iter()
+                .map(|state| Input {
+                    state,
+                    capture_channels,
+                })
+                .collect();
+            Self { inputs }
+        }
+
+        pub(crate) fn iter(&self) -> impl Iterator<Item = &Input> {
+            self.inputs.iter()
+        }
+    }
 
     #[derive(Debug)]
     pub(crate) struct Input {
@@ -152,28 +174,6 @@ pub(crate) mod realtime {
 
         pub(crate) fn monitoring(&self) -> bool {
             self.state.monitoring.load(Ordering::Relaxed)
-        }
-    }
-
-    #[derive(Debug)]
-    pub(crate) struct Inputs {
-        inputs: Box<[Input]>,
-    }
-
-    impl Inputs {
-        pub(crate) fn new(states: Box<[Arc<InputState>]>, capture_channels: usize) -> Self {
-            let inputs = states
-                .into_iter()
-                .map(|state| Input {
-                    state,
-                    capture_channels,
-                })
-                .collect();
-            Self { inputs }
-        }
-
-        pub(crate) fn iter(&self) -> impl Iterator<Item = &Input> {
-            self.inputs.iter()
         }
     }
 }
