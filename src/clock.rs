@@ -1,4 +1,4 @@
-use std::ops::{Add, AddAssign};
+use std::ops::{Add, Sub};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
@@ -15,23 +15,25 @@ pub const PPQN: u64 = 960;
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 pub struct TickPos(pub f64);
 
-impl Add for TickPos {
-    type Output = Self;
-
-    fn add(self, other: Self) -> Self {
-        Self(self.0 + other.0)
-    }
-}
-
-impl AddAssign for TickPos {
-    fn add_assign(&mut self, other: Self) {
-        self.0 += other.0;
-    }
-}
-
 /// Fractional, since a block rarely covers a whole number of ticks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 pub struct TickLength(pub f64);
+
+impl Add<TickLength> for TickPos {
+    type Output = Self;
+
+    fn add(self, length: TickLength) -> Self {
+        Self(self.0 + length.0)
+    }
+}
+
+impl Sub for TickPos {
+    type Output = TickLength;
+
+    fn sub(self, earlier: Self) -> TickLength {
+        TickLength(self.0 - earlier.0)
+    }
+}
 
 /// Caps the ticks one block covers, so the renderer's work per block stays
 /// bounded however fast the tempo.
@@ -54,9 +56,9 @@ impl Tempo {
     }
 
     /// The ticks `length` covers at this tempo.
-    fn ticks_in(self, length: FrameCount) -> TickPos {
+    fn ticks_in(self, length: FrameCount) -> TickLength {
         let per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
-        TickPos(length.0 as f64 * per_frame)
+        TickLength(length.0 as f64 * per_frame)
     }
 }
 
