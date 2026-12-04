@@ -88,8 +88,8 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
-    use crate::clock::ClockPos;
     use crate::clock::realtime::TickRange;
+    use crate::clock::{ClockDuration, ClockPos, TickPos};
     use crate::pattern::realtime::PatternPool;
     use crate::voice::Event;
 
@@ -130,7 +130,7 @@ pub(crate) mod realtime {
             let patterns = &self.patterns;
             self.steps_starting_in(range)
                 // Always one: every tick it finds is in the range.
-                .filter_map(move |(step, tick)| Some((step, tick, range.frame_of(tick)?)))
+                .filter_map(move |(step, tick)| Some((step, tick, range.frame_of(tick.into())?)))
                 .flat_map(move |(step, tick, offset)| {
                     let index = match pass_start {
                         Some(start) if tick >= start => after,
@@ -154,17 +154,21 @@ pub(crate) mod realtime {
         /// Each step that starts in `range`, with its tick. Steps are
         /// counted on from tick 0 past the last, and the count modulo the
         /// steps is the pattern's step, so the pattern loops.
-        fn steps_starting_in(&self, range: TickRange) -> impl Iterator<Item = (usize, ClockPos)> {
+        fn steps_starting_in(&self, range: TickRange) -> impl Iterator<Item = (usize, TickPos)> {
             let step_length = self.patterns.step_length();
             let step_count = self.patterns.step_count();
             // The division only narrows the search, a step either side; the
             // filter decides by comparing ticks, as `TickRange::frame_of` does,
             // so a step it keeps always has a frame.
-            let first_step = ((range.start - ClockPos(0.0)) / step_length).floor() as usize;
-            let end_step = ((range.end - ClockPos(0.0)) / step_length).ceil() as usize + 1;
+            let clock_step = ClockDuration::from(step_length);
+            let first_step = ((range.start - ClockPos(0.0)) / clock_step).floor() as usize;
+            let end_step = ((range.end - ClockPos(0.0)) / clock_step).ceil() as usize + 1;
             (first_step..end_step)
-                .map(move |step| (step, ClockPos(0.0) + step_length * step))
-                .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
+                .map(move |step| (step, TickPos(0) + step_length * step as u32))
+                .filter(move |&(_, tick)| {
+                    let tick = ClockPos::from(tick);
+                    range.start <= tick && tick < range.end
+                })
                 .map(move |(step, tick)| (step % step_count, tick))
         }
     }
@@ -197,7 +201,7 @@ pub(crate) mod realtime {
                 while (block_start as f64) < 33.0 * frames_per_step {
                     let range = clock.advance(FrameCount(block)).unwrap();
                     for (step, tick) in sequencer.steps_starting_in(range) {
-                        let offset = range.frame_of(tick).expect("found in the range");
+                        let offset = range.frame_of(tick.into()).expect("found in the range");
                         heard.push((step, block_start, offset.0));
                     }
                     block_start += block;

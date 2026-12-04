@@ -27,10 +27,7 @@ crate (`cargo doc --open`); how it got this way is in git.
 
 ## Next
 
-- **Pattern steps on the grid:** a step's tick as a `TickPos`, and
-  `step_length` as a whole `TickCount`, the grid's length type, so
-  patterns schedule addresses as `record_at` does. Decided, not built; a
-  step length must then be whole ticks, ruling out septuplets at 960.
+Nothing chosen yet.
 
 ## Open questions
 
@@ -275,9 +272,9 @@ might be tried again.
 - **Time has a type for a moment and one for a length,** in each kind:
   `FramePos` and `FrameCount` for audio time, in the format; in music
   time, in the clock, `ClockPos` and `ClockDuration` for where the clock
-  is, an `f64` that falls between ticks, and `TickPos` for a place on
-  the grid named ahead, a whole `u32`, whose type is its limit: about 26
-  days in at 120 BPM, 3 at `MAX_BPM`. A wider tick behind a checked
+  is, an `f64` that falls between ticks, and `TickPos` and `TickCount`
+  for a place and a length on the grid named ahead, a whole `u32`, whose
+  type is its limit: about 26 days in at 120 BPM, 3 at `MAX_BPM`. A wider tick behind a checked
   constructor, as `Tempo` has, and a `u48` crate were rejected: a longer
   reach no session needs, at the cost of a check on every tick. One
   `TickPos` for both was split when a recorder's start had to fit a
@@ -339,8 +336,8 @@ might be tried again.
   0 on each block it sees stopped. A stop count the renderer compares was
   rejected: its only gain is catching a stop and start inside one block,
   which no press makes; a restart can get its own verb if needed.
-- **`ClockPos`, `ClockDuration`, `TickPos` and `PPQN` are public,** so a
-  caller can write a step length or a start in ticks.
+- **`ClockPos`, `ClockDuration`, `TickPos`, `TickCount` and `PPQN` are
+  public,** so a caller can write a step length or a start in ticks.
 - **A `Tempo` is validated when made:** above zero and at most `MAX_BPM`
   (999), which bounds the ticks one block covers; there is no minimum. A
   bad tempo is an error, not clamped. The clock starts at 120 BPM rather
@@ -358,7 +355,10 @@ might be tried again.
   muted or unmuted, were rejected.
 - **Step length, steps and notes per step are set once, the same for
   every pattern,** in `PatternsConfig`; the step length and count are
-  read on the audio thread from the pattern pool. A per-pattern or
+  read on the audio thread from the pattern pool. The step length is a
+  whole `TickCount` and each step's tick a `TickPos`, scheduled on the
+  grid as a recorder's start is, so a length between ticks, such as a
+  septuplet at 960, cannot be set. A per-pattern or
   per-track length may come later as an override. A count of the tracks a pattern uses was rejected: an unused
   track is an empty one.
 - **A pattern holds tracks, each naming one audio by its place,** or
