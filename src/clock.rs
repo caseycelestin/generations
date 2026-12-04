@@ -19,6 +19,13 @@ pub struct ClockPos(pub f64);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TickPos(pub u64);
 
+/// Exact below 2^53 ticks, past any tick a recorder can hold.
+impl From<TickPos> for ClockPos {
+    fn from(tick: TickPos) -> Self {
+        Self(tick.0 as f64)
+    }
+}
+
 /// Fractional, since a block rarely covers a whole number of ticks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 pub struct ClockDuration(pub f64);

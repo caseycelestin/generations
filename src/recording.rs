@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rtrb::{Consumer, RingBuffer};
 use thiserror::Error;
 
-use crate::clock::ClockPos;
+use crate::clock::TickPos;
 use crate::format::{FrameCount, StereoSample};
 use crate::renderer::BLOCK_LENGTH;
 
@@ -21,22 +21,19 @@ pub enum Tap {
 
 #[derive(Debug)]
 pub(crate) struct RecordingState {
-    /// The `Option<Tap>` it records from, as one word so a change is one
-    /// store: the kind in the top `KIND_BITS`, the index below. No tap at
-    /// `create`. Read at each tap point, so a change lands on a block
-    /// boundary; only a start tick falls inside a block.
-    tap: AtomicU64,
-    /// The tick a take starts at, as `ClockPos` bits, since there is no
-    /// atomic float. Negative infinity unless scheduled: before every
-    /// tick, so a take starts as soon as its tap is set, clock running or
-    /// not.
-    start: AtomicU64,
+    /// What it records and from when, packed by `set` so a change is one
+    /// store and a block never reads half of one. Not recording at
+    /// `create`.
+    recording: AtomicU64,
 }
 
 impl RecordingState {
-    /// Room for 256 kinds of tap, each indexing far past any count we size.
-    const KIND_BITS: u32 = 8;
-    const INDEX_BITS: u32 = u64::BITS - Self::KIND_BITS;
+    /// Low to high: the start tick, the input index, the tap kind.
+    const TICK_BITS: u32 = 48;
+    const INPUT_BITS: u32 = 12;
+    const KIND_SHIFT: u32 = Self::TICK_BITS + Self::INPUT_BITS;
+    /// A start of all ones is none, so `record` starts at once.
+    const NO_START: u64 = (1 << Self::TICK_BITS) - 1;
 
     /// Kinds; not recording is zero, so a fresh word is no tap.
     const NO_TAP: u64 = 0;
@@ -45,73 +42,46 @@ impl RecordingState {
 
     fn new() -> Self {
         Self {
-            tap: AtomicU64::new(Self::NO_TAP << Self::INDEX_BITS),
-            start: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
+            recording: AtomicU64::new(Self::NO_TAP << Self::KIND_SHIFT),
         }
     }
 
-    /// `None` stops recording. An index is checked against its count first,
-    /// so it fits `INDEX_BITS`.
-    fn set_tap(&self, tap: Option<Tap>) {
-        let (kind, index) = match tap {
-            None => (Self::NO_TAP, 0),
-            Some(Tap::MainOut) => (Self::MAIN_OUT, 0),
-            Some(Tap::Input(index)) => (Self::INPUT, index as u64),
-        };
-        // Release: the start is set first, so a renderer that sees the new
-        // tap sees its start too.
-        self.tap
-            .store(kind << Self::INDEX_BITS | index, Ordering::Release);
-    }
-
-    fn tap(&self) -> Option<Tap> {
-        // Acquire: pairs with `set_tap`.
-        let packed = self.tap.load(Ordering::Acquire);
-        let kind = packed >> Self::INDEX_BITS;
-        let index = (packed & ((1 << Self::INDEX_BITS) - 1)) as usize;
-        match kind {
-            Self::NO_TAP => None,
-            Self::MAIN_OUT => Some(Tap::MainOut),
-            Self::INPUT => Some(Tap::Input(index)),
-            _ => unreachable!("only `set_tap` stores a tap"),
-        }
-    }
-
-    /// `None` starts as soon as the tap is set, clock running or not.
-    fn set_start(&self, start: Option<ClockPos>) {
-        let bits = start.map_or(f64::NEG_INFINITY, |start| start.0).to_bits();
-        self.start.store(bits, Ordering::Relaxed);
-    }
-
-    /// `None` when not scheduled on the clock.
-    fn start(&self) -> Option<ClockPos> {
-        // Acquire: so a tap read after it is not read before it.
-        let start = f64::from_bits(self.start.load(Ordering::Acquire));
-        if start == f64::NEG_INFINITY {
-            return None;
-        }
-        Some(ClockPos(start))
-    }
-
-    /// The tap and its start as control set them together; `None` when not
-    /// recording. The tap is read on both sides of the start, so a start
-    /// read while control changes both is never paired with the other tap.
-    fn snapshot(&self) -> Option<(Tap, Option<ClockPos>)> {
-        // Two tries, so a control side changing the tap nonstop cannot hold
-        // the renderer here.
-        for _ in 0..2 {
-            let tap = self.tap();
-            let start = self.start();
-            if self.tap() != tap {
-                continue;
+    /// `None` stops recording; a tap with no start records at once. The
+    /// index and tick are checked against their limits first.
+    fn set(&self, recording: Option<(Tap, Option<TickPos>)>) {
+        let packed = match recording {
+            None => Self::NO_TAP << Self::KIND_SHIFT,
+            Some((tap, start)) => {
+                let (kind, index) = match tap {
+                    Tap::MainOut => (Self::MAIN_OUT, 0),
+                    Tap::Input(index) => (Self::INPUT, index as u64),
+                };
+                debug_assert!(index < 1 << Self::INPUT_BITS, "input index past its bits");
+                if let Some(start) = start {
+                    debug_assert!(start.0 < Self::NO_START, "start tick past its bits");
+                }
+                let tick = start.map_or(Self::NO_START, |start| start.0);
+                kind << Self::KIND_SHIFT | index << Self::TICK_BITS | tick
             }
-            // Not recording.
-            let tap = tap?;
-            return Some((tap, start));
-        }
-        // Still changing, so control is between takes: the old one is over,
-        // and the next block finds the new one.
-        None
+        };
+        // Relaxed: the word is the whole change, and the ring publishes the
+        // frames.
+        self.recording.store(packed, Ordering::Relaxed);
+    }
+
+    fn get(&self) -> Option<(Tap, Option<TickPos>)> {
+        let packed = self.recording.load(Ordering::Relaxed);
+        let kind = packed >> Self::KIND_SHIFT;
+        let index = (packed >> Self::TICK_BITS & ((1 << Self::INPUT_BITS) - 1)) as usize;
+        let tick = packed & Self::NO_START;
+        let tap = match kind {
+            Self::NO_TAP => return None,
+            Self::MAIN_OUT => Tap::MainOut,
+            Self::INPUT => Tap::Input(index),
+            _ => unreachable!("only `set` stores a kind"),
+        };
+        let start = (tick != Self::NO_START).then_some(TickPos(tick));
+        Some((tap, start))
     }
 }
 
@@ -181,10 +151,7 @@ impl Recorder<'_> {
     /// chunks with no gap. Refused for an input past the last.
     pub fn record(&self, tap: Tap) -> Result<(), RecordError> {
         self.check(tap)?;
-        // Clears a start an earlier `record_at` left, before the tap
-        // publishes it.
-        self.state.set_start(None);
-        self.state.set_tap(Some(tap));
+        self.state.set(Some((tap, None)));
         Ok(())
     }
 
@@ -192,17 +159,15 @@ impl Recorder<'_> {
     /// once `start` has passed; waits while the clock is not running. On a
     /// recorder already armed or recording it replaces what was set, and
     /// nothing is recorded until `start`. Refused for an input past the last.
-    pub fn record_at(&self, tap: Tap, start: ClockPos) -> Result<(), RecordError> {
+    pub fn record_at(&self, tap: Tap, start: TickPos) -> Result<(), RecordError> {
         self.check(tap)?;
-        // The start first: the tap publishes it.
-        self.state.set_start(Some(start));
-        self.state.set_tap(Some(tap));
+        self.state.set(Some((tap, Some(start))));
         Ok(())
     }
 
     /// Not recorded from the renderer's next block.
     pub fn stop(&self) {
-        self.state.set_tap(None);
+        self.state.set(None);
     }
 
     /// Refuses an input past the last.
@@ -297,6 +262,7 @@ pub(crate) mod realtime {
     use rtrb::Producer;
 
     use super::{Chunk, RecordingState, Tap};
+    use crate::clock::ClockPos;
     use crate::clock::realtime::TickRange;
     use crate::format::{FrameCount, FramePos, StereoSample};
     use crate::renderer::BLOCK_LENGTH;
@@ -345,7 +311,7 @@ pub(crate) mod realtime {
             range: Option<TickRange>,
         ) {
             for (index, recorder) in self.recorders.iter_mut().enumerate() {
-                let Some((tap_recorded, start)) = recorder.state.snapshot() else {
+                let Some((tap_recorded, start)) = recorder.state.get() else {
                     // Stopped with frames lost: a chunk of no audio carries
                     // the count, so it is not put on the recorder's next take.
                     if recorder.lost > FrameCount(0) {
@@ -364,6 +330,7 @@ pub(crate) mod realtime {
                 if tap_recorded != tap {
                     continue;
                 }
+                let start = start.map(ClockPos::from);
                 let offset = match (range, start) {
                     (_, None) => FramePos(0),
                     // Scheduled on a clock not running: waits for it.
