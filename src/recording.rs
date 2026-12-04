@@ -23,7 +23,8 @@ pub enum Tap {
 pub(crate) struct RecordingState {
     /// The `Option<Tap>` it records from, as one word so a change is one
     /// store: the kind in the top `KIND_BITS`, the index below. No tap at
-    /// `create`. Read once per block, so a change lands on a block boundary.
+    /// `create`. Read at each tap point, so a change lands on a block
+    /// boundary; only a start tick falls inside a block.
     tap: AtomicU64,
     /// The tick a take starts at, as `TickPos` bits, since there is no
     /// atomic float. Negative infinity unless scheduled: before every
@@ -334,9 +335,9 @@ pub(crate) mod realtime {
         }
 
         /// Called at every tap point every block, so a `record` or `stop`
-        /// lands on a block boundary. One chunk per recorder recording
-        /// `tap`; a chunk that does not fit is added to its recorder's
-        /// `lost` instead.
+        /// lands on a block boundary and a start tick on its own frame.
+        /// One chunk per recorder recording `tap`; a chunk that does not
+        /// fit is added to its recorder's `lost` instead.
         pub(crate) fn record(
             &mut self,
             tap: Tap,

@@ -14,7 +14,8 @@ crate (`cargo doc --open`); how it got this way is in git.
   - Inputs set to capture channels through `control.inputs()`, each
     heard through the main out when monitored.
   - Recording the main out or any input, each recorder from its own tap,
-    streamed as chunks to one `Recordings` the caller drains.
+    started at once or at a tick, streamed as chunks to one `Recordings`
+    the caller drains.
   - A sequencer clock, started, paused, stopped and set to a tempo through
     `control.clock()`, that moves on each block.
   - Patterns of steps, edited through `control.patterns()`: each track
@@ -200,8 +201,9 @@ might be tried again.
   it was.
 - **Recorders are places made at `create` that always exist,** as inputs
   are: `control.recorders().get(i)` hands out a borrowed view whose
-  `record(tap)` and `stop` store one atomic. What a recorder records is
-  its tap, and no tap is not recording, so there is no separate flag.
+  `record(tap)`, `record_at(tap, tick)` and `stop` store atomics. What a
+  recorder records is its tap, and no tap is not recording, so there is
+  no separate flag.
   The `Option<Tap>` is packed as a kind in the top byte and an index
   below, so a change is one store and more kinds of tap fit. Rejected:
   `arm` handing out an owned `Recorder` and `Drain` with a six-state
@@ -214,8 +216,9 @@ might be tried again.
   and each recorder takes only its own. One call per block with the main
   out was rejected, as was gathering every source into its own buffer
   first. `record` refuses an input past the last; an input with no
-  channels records silence; recording a new tap mid-take moves the take
-  with no gap.
+  channels records silence. `record` or `record_at` on a recorder already
+  armed or recording replaces what was set, in the same stream with no
+  gap; refusing until stopped was rejected as the app's call to make.
 - **Every recorder's audio goes through one ring of chunks.** A chunk is
   up to a block of one recorder's stereo pairs, labelled with its
   recorder and the frames lost before it, so a stopped recorder writes
@@ -238,11 +241,27 @@ might be tried again.
   next record, the count lands on the new take.
 - **The engine reports no timing; the app does the arithmetic.** Loop
   takes, a buffer always recording, and keeping the last pass are the
-  app's, cutting by frame count from the pattern's length. They need a
-  take to start on a known frame: `record` and `stop` at a clock position
-  (`record_at(tick)`), started mid-block on the realtime side. Not built;
-  until then a take starts on a block boundary, and two takes on one
-  recorder with no gap read as one.
+  app's, cutting by frame count from the pattern's length: a take starts
+  on a known frame through `record_at`, and the app stops late and trims
+  to the length it wants. A take length in the engine was left out as
+  convenience only. Two takes on one recorder with no gap still read as
+  one: chunks carry no take boundary yet.
+- **`record_at(tap, tick)` starts a take on the frame its tick falls
+  on,** the frame a note at that tick would play on; a tick already passed
+  starts at the next block, and a tick waits while the clock is not
+  running. `record` stores no start, held as negative infinity, so it
+  starts at once with or without the clock; tick 0 could not mean "now",
+  since arming for bar 1 then pressing play needs it to wait. A
+  `Start` enum with an optional length, a function per combination, a
+  builder and a struct of start and length were rejected for one
+  argument and the `_at` suffix std and tokio use.
+- **The tap and start are two atomics read as a pair.** Control stores
+  the start, then the tap with Release; the renderer's `snapshot` reads
+  the tap on both sides of the start and tries twice, a still-moving tap
+  counting as stopped for that block. A status apart from the tap with a
+  take number, packing both into one word (the tick is an `f64`), and
+  messages to a renderer-owned recorder were rejected as more change than
+  the race needs.
 - **A count beside a collection says it is one:** `input_count`,
   `voices_per_audio`, `step_count`. Sizes in `Config` and
   `PatternsConfig` keep plain plurals, since everything there is a
@@ -428,6 +447,8 @@ Not planned yet; kept so they are not forgotten.
   nothing.
 - A level meter and progress on a recording; saving one straight into
   loaded audio.
+- A take length in the engine beside `record_at`, ending on its frame
+  even across a tempo change.
 - A recording that starts itself at a threshold, or keeps pre-roll from
   before the press.
 - `Recordings` dropped by the caller: the renderer still fills its ring;
