@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::thread::{self, sleep};
 use std::time::Duration;
 
-use generations::{ChannelLayout, ClockPos, PPQN, PatternsConfig, SAMPLE_RATE, Tap};
+use generations::{ChannelLayout, PPQN, PatternsConfig, SAMPLE_RATE, Tap, TickPos};
 
 mod device;
 use device::Device;
@@ -97,7 +97,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     // Armed before the clock starts; the second bar begins 4 beats in.
-    let second_bar = ClockPos(4.0 * PPQN as f64);
+    let second_bar = TickPos(4 * PPQN);
     control
         .recorders()
         .get(0)

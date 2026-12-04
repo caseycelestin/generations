@@ -358,3 +358,28 @@ pub(crate) mod realtime {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_recorder_is_set_to_comes_back_as_it_went_in() {
+        let highest_input = (1 << RecordingState::INPUT_BITS) - 1;
+        let highest_tick = TickPos(RecordingState::NO_START - 1);
+        let cases = [
+            None,
+            Some((Tap::MainOut, None)),
+            Some((Tap::MainOut, Some(TickPos(0)))),
+            Some((Tap::Input(0), Some(TickPos(3840)))),
+            Some((Tap::Input(highest_input), None)),
+            Some((Tap::Input(highest_input), Some(highest_tick))),
+        ];
+        let state = RecordingState::new();
+        assert_eq!(state.get(), None);
+        for recording in cases {
+            state.set(recording);
+            assert_eq!(state.get(), recording);
+        }
+    }
+}
