@@ -125,7 +125,7 @@ pub(crate) mod realtime {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use super::{InputState, Lifecycle};
+    use super::InputState;
     use crate::format::StereoSample;
 
     #[derive(Debug)]
@@ -136,36 +136,17 @@ pub(crate) mod realtime {
     }
 
     impl Input {
-        /// True if the block is rendered.
-        fn advance_lifecycle(&self) -> bool {
-            let lifecycle = &self.state.lifecycle;
-            // Acquire takes the channels `open` wrote.
-            match Lifecycle::from_u8(lifecycle.load(Ordering::Acquire)) {
-                Lifecycle::Open => true,
-                // A plain store: only the renderer moves a state out of
-                // `CloseRequested`. Release: the channels are no longer
-                // read, so `open` may rewrite them.
-                Lifecycle::CloseRequested => {
-                    lifecycle.store(Lifecycle::Idle as u8, Ordering::Release);
-                    false
-                }
-                Lifecycle::Idle => false,
-            }
-        }
-
-        /// Called every block, so opens and closes land on block boundaries.
-        /// Silence unless open, so a stale `scratch` is never heard.
+        /// Called every block, so a change of channels lands on a block
+        /// boundary. Silence while it has none, so a stale `scratch` is
+        /// never heard.
         pub(crate) fn render(&self, capture: &[f32], scratch: &mut [StereoSample]) {
-            if !self.advance_lifecycle() {
+            let Some(channels) = self.state.channels() else {
                 scratch.fill([0.0; 2]);
                 return;
-            }
-            // Relaxed: `advance_lifecycle`'s Acquire already took them.
-            let left = self.state.left.load(Ordering::Relaxed);
-            let right = self.state.right.load(Ordering::Relaxed);
+            };
             let frames = capture.chunks_exact(self.capture_channels);
             for (into, frame) in scratch.iter_mut().zip(frames) {
-                *into = [frame[left], frame[right]];
+                *into = [frame[channels.left], frame[channels.right]];
             }
         }
 
