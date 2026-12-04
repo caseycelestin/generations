@@ -111,8 +111,8 @@ pub(crate) mod realtime {
             }
         }
 
-        /// A play for each note of the active pattern that starts in
-        /// `range`; none while no pattern is active.
+        /// A play for each note of the requested pattern that starts in
+        /// `range`; none while no pattern is requested.
         pub(crate) fn events(&self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
             // Checked against the count when set; `get` keeps a bad one from
             // panicking here.
