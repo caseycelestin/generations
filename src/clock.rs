@@ -59,6 +59,12 @@ impl From<TickPos> for ClockPos {
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 pub struct ClockDuration(pub f64);
 
+impl From<TickCount> for ClockDuration {
+    fn from(count: TickCount) -> Self {
+        Self(f64::from(count.0))
+    }
+}
+
 impl Add<ClockDuration> for ClockPos {
     type Output = Self;
 

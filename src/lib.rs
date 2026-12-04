@@ -63,7 +63,9 @@ mod sequencer;
 mod voice;
 
 pub use audio::{Audio, AudioPool, LoadError};
-pub use clock::{Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickPos};
+pub use clock::{
+    Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
+};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs, MAX_INPUTS};
@@ -361,7 +363,7 @@ mod tests {
             ..
         } = create(Config {
             patterns: PatternsConfig {
-                step_length: ClockDuration(4.0),
+                step_length: TickCount(4),
                 ..PatternsConfig::default()
             },
             ..Config::default()
@@ -402,7 +404,7 @@ mod tests {
             ..
         } = create(Config {
             patterns: PatternsConfig {
-                step_length: ClockDuration(4.0),
+                step_length: TickCount(4),
                 ..PatternsConfig::default()
             },
             ..Config::default()
