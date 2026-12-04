@@ -124,7 +124,12 @@ impl PatternPool {
     ///
     /// use generations::ChannelLayout;
     ///
-    /// let (mut control, _renderer) = generations::create(generations::Config::default());
+    /// let generations::Created {
+    ///     mut control,
+    ///     renderer: _renderer,
+    ///     ..
+    /// } =
+    ///     generations::create(generations::Config::default());
     /// // Loaded first: a view borrows `control` until it is dropped.
     /// let kick = control
     ///     .audio()
@@ -328,7 +333,7 @@ pub(crate) mod realtime {
         entries: Arc<[NoteState]>,
         /// The ticks from one step's start to the next.
         step_length: TickLength,
-        steps: usize,
+        step_count: usize,
         notes_per_step: usize,
     }
 
@@ -337,14 +342,14 @@ pub(crate) mod realtime {
             places: Box<[Arc<PatternState>]>,
             entries: Arc<[NoteState]>,
             step_length: TickLength,
-            steps: usize,
+            step_count: usize,
             notes_per_step: usize,
         ) -> Self {
             Self {
                 places,
                 entries,
                 step_length,
-                steps,
+                step_count,
                 notes_per_step,
             }
         }
@@ -353,8 +358,8 @@ pub(crate) mod realtime {
             self.step_length
         }
 
-        pub(crate) fn steps(&self) -> usize {
-            self.steps
+        pub(crate) fn step_count(&self) -> usize {
+            self.step_count
         }
 
         /// `None` past the last pattern.

@@ -9,7 +9,7 @@ use std::thread::{self, sleep};
 use std::time::Duration;
 
 use generations::ChannelLayout;
-use generations::SAMPLE_RATE;
+use generations::{SAMPLE_RATE, Tap};
 
 mod device;
 use device::Device;
@@ -19,7 +19,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Room for the three plucks and the recording played back, and one
     // recorder whose ring holds half a second.
     let ring_length = generations::FrameCount(SAMPLE_RATE as usize / 2);
-    let (mut control, mut renderer) = generations::create(generations::Config {
+    let generations::Created {
+        mut control,
+        mut renderer,
+        mut recordings,
+    } = generations::create(generations::Config {
         capture_channels: device.capture_channels(),
         audio: 4,
         recorders: 1,
@@ -41,17 +45,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         plucks.push(control.audio().load(pluck, ChannelLayout::Mono)?);
     }
 
-    let (recorder, mut drain) = control.recorders().arm()?;
-
-    // The drain empties the ring every 10 ms, well inside the half second
-    // it holds, until told the recording is over.
+    // Empties the ring every 10 ms, well inside the half second it holds,
+    // until told the recording is over. One recorder, so every chunk is
+    // its; frames a full ring lost are padded so the take keeps its length.
     let (finished, finish) = mpsc::channel::<()>();
     let collector = thread::spawn(move || {
         let mut recording = Vec::new();
         loop {
-            drain.drain_into(&mut recording);
-            if finish.try_recv().is_ok() {
-                drain.drain_into(&mut recording);
+            // Read before the check, so chunks that came in before the
+            // stop are taken by the drain below.
+            let finished = finish.try_recv().is_ok();
+            for chunk in recordings.drain() {
+                recording.resize(recording.len() + chunk.lost.0 * 2, 0.0);
+                recording.extend_from_slice(chunk.audio().as_flattened());
+            }
+            if finished {
                 return recording;
             }
             sleep(Duration::from_millis(10));
@@ -59,13 +67,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     println!("recording the plucks");
-    recorder.record();
+    let recorder = control.recorders().get(0).expect("one recorder");
+    recorder.record(Tap::MainOut)?;
     for pluck in &plucks {
         control.voices().play(pluck)?;
         sleep(Duration::from_millis(400));
     }
     sleep(Duration::from_millis(800));
-    recorder.stop();
+    control.recorders().get(0).expect("one recorder").stop();
     // A few periods for the renderer to push its last frames.
     sleep(Duration::from_millis(100));
     finished.send(())?;

@@ -7,13 +7,14 @@ crate (`cargo doc --open`); how it got this way is in git.
 ## Built
 
 - **The engine:** a duplex `Renderer` driven by the caller's device, and a
-  `Control` that loads audio, sets inputs, arms recorders and edits
-  patterns.
+  `Control` that loads audio, sets inputs, starts and stops recorders and
+  edits patterns.
   - Loaded audio, played and stopped through `control.voices()`, each
     audio with voices of its own, mixed in blocks to a stereo main out.
   - Inputs set to capture channels through `control.inputs()`, each
     heard through the main out when monitored.
-  - Recording the main out, streamed to a drain the caller runs.
+  - Recording the main out or any input, each recorder from its own tap,
+    streamed as chunks to one `Recordings` the caller drains.
   - A sequencer clock, started, paused, stopped and set to a tempo through
     `control.clock()`, that moves on each block.
   - Patterns of steps, edited through `control.patterns()`: each track
@@ -29,27 +30,31 @@ Nothing chosen yet.
 
 ## Open questions
 
-- **How a take records an input.** Inputs are now places named by index,
-  so a tap can be plain data naming one, and a cleared input is silence
-  to it. Open: whether the tap is chosen at `arm` or at each `record`, and
-  whether a take whose input is cleared records silence or ends.
-  Recording an input waits on this.
 - **What else lives on the audio thread.** Loaded audio, the clock,
   patterns and voices now do, and a press is an event sent to it. Open:
   whether mixer and effect settings follow, the control side editing that
   state and supplying its memory.
-- **Handles or places changed by verbs.** `Audio` and `Recorder` are
-  owned handles that give their place back on drop; inputs, patterns and
-  the clock are places that always exist, changed by verbs
-  through a borrow, and a voice is named by a `Copy` id. With `play` off
+- **Handles or places changed by verbs.** `Audio` is an owned handle that
+  gives its place back on drop; inputs, recorders, patterns and the clock
+  are places that always exist, changed by verbs through a borrow, and a
+  voice is named by a `Copy` id. With `play` off
   `Audio`, its handle only proves the audio is loaded, names this load
   rather than its place, and unloads on drop. A generational `AudioId`
   would keep the first two as runtime checks, give tracks a name that
   cannot go stale on a reload, and make unloading explicit. A track names
   its audio by place while `Audio` hides its place, so the crate reads it
   from the handle as a bridge. Open: whether that makes the caller's life
-  easier or is a better design. `Drain` stays owned either way, since it
-  moves to another thread.
+  easier or is a better design. `Recordings` stays owned either way, since
+  it moves to another thread.
+- **Views borrowed from `&mut Control`.** `control.inputs()` and
+  `control.recorders()` take `&mut self`, so a view cannot be held across
+  another call on `Control`; an example fetches a recorder again to stop
+  it. Open: whether they become shared borrows, as the views only store
+  atomics.
+- **How `Config` is grouped.** Patterns nest as `PatternsConfig`; the
+  rest is one flat list. Open: a struct per feature (inputs, audio and
+  voices, recording) handed whole to its module's `create`, or the flat
+  list ordered by feature; the first costs nesting at every call site.
 - **A clock shared with the device.** A live press lands at the next
   block: measured at 2 to 5 ms on 64-frame periods, so not needed for
   pads. A device timestamp published by the renderer would let a MIDI
@@ -145,8 +150,8 @@ might be tried again.
   never the last, `Control`'s drop is to leak the pool's clones while the
   renderer exists; handing the pool over on one more ring would avoid
   the leak. Not built.
-- **A verb lives on the thing it acts on.** Handles (`Audio`, `Recorder`,
-  `Drain`) carry their own verbs and errors and never hold a
+- **A verb lives on the thing it acts on.** Handles and views (`Audio`,
+  `Input`, `Recorder`) carry their own verbs and errors and never hold a
   `Control`; every check comes before anything is sent. Dropping one ends
   what it holds, so each is `must_use`. `play` and `stop` live on
   `Voices`, which holds the voice ring's one producer: the ring is
@@ -190,33 +195,58 @@ might be tried again.
 - **Inputs name capture channels and own none,** always a left and a
   right; a mono source names one channel twice. `Mono` and `Stereo` were
   dropped: they render the same. Every input with channels renders each
-  block whether heard or not, so it can be recorded unmonitored once input
-  taps return. A change lands on a block boundary. Monitoring is off at
+  block whether heard or not, so it can be recorded unmonitored. A change lands on a block boundary. Monitoring is off at
   `create` and its own setting: changing or clearing channels leaves it as
   it was.
-- **Recording streams.** `create` makes `recorders`, each a state and a
-  ring of `ring_length` that both sides hold for the whole run; the
-  renderer pushes the main out after the clip, and the caller drains it.
-  Rejected: a take allocated by the caller and handed back whole, and a
-  ring made per recording, whose producer would die or allocate.
-- **Arming hands out two halves:** a `Recorder` that records and stops
-  from a control thread, and a `Drain` that owns the ring's consumer on
-  its own thread, so neither needs a lock (`Arc<Mutex>` was rejected). A
-  recorder records many times per arming; it is free once both halves are
-  gone, the `Drain` sending its consumer home over a channel between
-  control threads.
-- **A recorder's lifecycle is one atomic moved by compare-exchange:**
-  idle, armed, start requested, recording, stop requested, releasing.
-  Separate flags were rejected: a dropped `Recorder` with a pending start
-  could be re-armed while the renderer started it.
-- **Requests take effect at block boundaries.** A start records the whole
-  next block; a stop ends before the next. A record during a stop is
-  ignored, and a start cannot be cancelled.
-- **A full ring keeps its oldest frames.** Lost frames are not counted
-  yet, and a drain does not yet report where one recording ends.
-- **Arming is on the control side;** a recording that starts itself at a
-  threshold, on a beat, or with pre-roll kept from before the press would
-  be the renderer moving an armed recorder on. Not built.
+- **Recorders are places made at `create` that always exist,** as inputs
+  are: `control.recorders().get(i)` hands out a borrowed view whose
+  `record(tap)` and `stop` store one atomic. What a recorder records is
+  its tap, and no tap is not recording, so there is no separate flag.
+  The `Option<Tap>` is packed as a kind in the top byte and an index
+  below, so a change is one store and more kinds of tap fit. Rejected:
+  `arm` handing out an owned `Recorder` and `Drain` with a six-state
+  lifecycle; a bool beside the tap, which a block could read half
+  changed; and reserved values for the kinds without an index, which
+  leave no room for a second indexed kind.
+- **A tap is a point in the render:** `MainOut` after the clip, or
+  `Input(i)` after that input renders, monitored or not, before the next
+  input overwrites the scratch. The renderer records at each tap point,
+  and each recorder takes only its own. One call per block with the main
+  out was rejected, as was gathering every source into its own buffer
+  first. `record` refuses an input past the last; an input with no
+  channels records silence; recording a new tap mid-take moves the take
+  with no gap.
+- **Every recorder's audio goes through one ring of chunks.** A chunk is
+  up to a block of one recorder's stereo pairs, labelled with its
+  recorder and the frames lost before it, so a stopped recorder writes
+  nothing and the ring holds no filler. It is sized for every recorder
+  recording at once, `ring_length` frames each. Rejected: a ring and a
+  drain per recorder, handed out and sent home; interleaved frames with
+  a presence mask, which cannot start mid-block; a label on every pair,
+  half again the size; and a ring of labels beside the audio.
+- **One `Recordings` reads the ring,** owned by the caller on a thread of
+  its own or on the control side. `drain()` is an iterator of chunks,
+  the ones not read staying for the next call; a closure and copying into
+  a buffer per recorder were rejected. `create` returns it in `Created`
+  with the `Control` and `Renderer`; a three-tuple, a take from `Control`
+  or the renderer, and a ring end the caller makes and passes in were
+  rejected.
+- **A full ring drops whole chunks, newest first,** and the frames lost
+  ride on the recorder's next chunk in, so the app pads them and its
+  frame count stays right; a recorder stopped while owing a count sends
+  it on a chunk of no audio. If the ring stays full from a stop to the
+  next record, the count lands on the new take.
+- **The engine reports no timing; the app does the arithmetic.** Loop
+  takes, a buffer always recording, and keeping the last pass are the
+  app's, cutting by frame count from the pattern's length. They need a
+  take to start on a known frame: `record` and `stop` at a clock position
+  (`record_at(tick)`), started mid-block on the realtime side. Not built;
+  until then a take starts on a block boundary, and two takes on one
+  recorder with no gap read as one.
+- **A count beside a collection says it is one:** `input_count`,
+  `voices_per_audio`, `step_count`. Sizes in `Config` and
+  `PatternsConfig` keep plain plurals, since everything there is a
+  size.
 - **One file per feature.** A feature's data, handle and audio-thread part
   sit together; the audio-thread part in a `mod realtime`. The format is
   one file too, and the crate is the engine, flat under `src/`.
@@ -375,7 +405,7 @@ might be tried again.
   code. Refusals and edge cases belong in tests; a new feature also gets a
   `no_run` doc example on its API.
 - **Tests wait for a design to settle;** until then a feature is checked
-  by ear on its example. The recorder has no tests yet.
+  by ear on its example.
 - **cpal is pinned to master** for duplex streams, back to a release when
   0.19 ships.
 
@@ -398,8 +428,10 @@ Not planned yet; kept so they are not forgotten.
   nothing.
 - A level meter and progress on a recording; saving one straight into
   loaded audio.
-- Lost frames counted, and where one recording ends reported by its
-  drain, through a frame count the renderer keeps.
+- A recording that starts itself at a threshold, or keeps pre-roll from
+  before the press.
+- `Recordings` dropped by the caller: the renderer still fills its ring;
+  it could check rtrb's `is_abandoned` and stop.
 - A voice's progress for a UI: `voices.get(id)` returning a snapshot,
   `None` once ended, from a number and playhead the renderer publishes.
 - The playing pattern read by the control side, for a UI showing it

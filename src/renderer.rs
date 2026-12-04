@@ -6,13 +6,14 @@ use crate::clock::realtime::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
+use crate::recording::Tap;
 use crate::recording::realtime::Recorders;
 use crate::sequencer::realtime::Sequencer;
 use crate::voice::realtime::Voices;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
-const BLOCK_LENGTH: FrameCount = FrameCount(64);
+pub(crate) const BLOCK_LENGTH: FrameCount = FrameCount(64);
 
 /// A stream drops the callback that owns it, so to survive a stream
 /// restart the callback must hand the renderer back when dropped.
@@ -95,16 +96,16 @@ impl Renderer {
             scratch.fill([0.0; OUTPUT_CHANNELS]);
             self.voices.render(scratch, &self.pool);
             add(out_block, scratch);
-            for input in self.inputs.iter() {
+            for (index, input) in self.inputs.iter().enumerate() {
                 input.render(capture_block, scratch);
+                // Here, before the next input overwrites scratch.
+                self.recorders.record(Tap::Input(index), scratch);
                 if input.monitoring() {
                     add(out_block, scratch);
                 }
             }
             hard_clip(out_block);
-            for recorder in self.recorders.iter_mut() {
-                recorder.render(out_block);
-            }
+            self.recorders.record(Tap::MainOut, out_block);
         }
     }
 }
@@ -132,16 +133,19 @@ mod tests {
     use crate::audio::Audio;
     use crate::format::ChannelLayout;
     use crate::voice::VoiceId;
-    use crate::{Config, Control, create};
+    use crate::{Config, Control, Created, create};
 
     /// A renderer with room for `places` loaded audio of one voice each,
     /// made by `create` so it keeps up with what the renderer holds.
     fn renderer(places: usize) -> (Control, Renderer) {
-        create(Config {
+        let Created {
+            control, renderer, ..
+        } = create(Config {
             audio: places,
             voices: 1,
             ..Config::default()
-        })
+        });
+        (control, renderer)
     }
 
     /// Loads mono `samples`, then plays them.

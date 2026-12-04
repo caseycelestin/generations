@@ -1,6 +1,6 @@
 //! The engine behind the generations sampler: real-time audio and the code
-//! that controls it. There is no `Engine` type: [`create`] returns the two
-//! sides.
+//! that controls it. There is no `Engine` type: [`create`] returns one
+//! part for each thread that owns it.
 //!
 //! Audio moves forward by printing: committing a change to a sample as a
 //! new generation of it, with the previous one kept. Nothing prints yet
@@ -13,7 +13,7 @@
 //! format           the one fixed format: 48 kHz f32, mono or stereo, in
 //!                  RAM and on the render path alike
 //! audio, inputs,   one file per feature: its shared state, its
-//! recording        handles, and its real-time part; voices belong to
+//! recording        handles or views, and its real-time part; voices belong to
 //!                  loaded audio
 //! renderer, math   the audio thread
 //! (the caller)     owns the audio device and hands it the renderer to
@@ -42,8 +42,7 @@
 //!
 //! Places are made at `create` and both sides keep a clone of each, so
 //! nothing the renderer holds is freed there; a place is reused only once
-//! the clones made at `create` are all that is left. Nothing comes home to the renderer's side; a recorder's consumer
-//! comes home between control threads.
+//! the clones made at `create` are all that is left. Nothing comes home.
 //!
 //! # Where to start
 //!
@@ -69,7 +68,7 @@ pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
 pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
-pub use recording::{ArmError, Drain, Recorder, Recorders};
+pub use recording::{Chunk, RecordError, Recorder, Recorders, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};
 pub use voice::{VoiceError, VoiceId, Voices};
@@ -90,9 +89,11 @@ pub struct Config {
     pub voices: usize,
     /// Plays and stops that can wait between two blocks.
     pub voice_events: usize,
-    /// How many recorders can be armed at once.
+    /// How many recorders there are, each recording one tap at a time.
     pub recorders: usize,
-    /// Frames each recorder holds that its drain has yet to take.
+    /// Frames each recorder holds that [`Recordings`] has yet to hand out.
+    /// Fewer with periods shorter than a block, since each chunk then
+    /// carries only a period.
     pub ring_length: FrameCount,
     pub patterns: PatternsConfig,
 }
@@ -114,13 +115,25 @@ impl Default for Config {
     }
 }
 
-/// The [`Renderer`] goes to the audio thread; the [`Control`] stays.
+/// What [`create`] makes, each part for the thread that owns it.
+#[derive(Debug)]
+pub struct Created {
+    /// Stays on the control side.
+    pub control: Control,
+    /// Goes to the audio thread.
+    pub renderer: Renderer,
+    /// Goes wherever recordings are taken: a thread of its own, or the
+    /// control side's.
+    pub recordings: Recordings,
+}
+
+/// Sizes everything from `config`, fixed for the run.
 ///
 /// # Panics
 ///
 /// If `config.voices` is zero, or `config.patterns` has a step length or
 /// a step count not above zero, or more notes than 65,535.
-pub fn create(config: Config) -> (Control, Renderer) {
+pub fn create(config: Config) -> Created {
     let Config {
         capture_channels,
         inputs,
@@ -131,7 +144,8 @@ pub fn create(config: Config) -> (Control, Renderer) {
         ring_length,
         patterns,
     } = config;
-    let (recorders_control, recorders_realtime) = recording::create(recorders, ring_length);
+    let (recorders_control, recorders_realtime, recordings) =
+        recording::create(recorders, ring_length, inputs);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (pool_control, pool) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
@@ -139,8 +153,8 @@ pub fn create(config: Config) -> (Control, Renderer) {
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     let (sequencer_control, sequencer_realtime) =
         sequencer::create(patterns.count, patterns_realtime);
-    (
-        Control::new(
+    Created {
+        control: Control::new(
             inputs_control,
             pool_control,
             recorders_control,
@@ -149,7 +163,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
             voices_control,
             sequencer_control,
         ),
-        Renderer::new(RendererParts {
+        renderer: Renderer::new(RendererParts {
             inputs: inputs_realtime,
             pool,
             recorders: recorders_realtime,
@@ -158,7 +172,8 @@ pub fn create(config: Config) -> (Control, Renderer) {
             sequencer: sequencer_realtime,
             capture_channels,
         }),
-    )
+        recordings,
+    }
 }
 
 #[cfg(test)]
@@ -181,7 +196,11 @@ mod tests {
 
     #[test]
     fn a_loaded_audio_plays_to_its_end() {
-        let (mut control, mut renderer) = create(Config::default());
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
         let audio = control
             .audio()
             .load(vec![0.5; 2], ChannelLayout::Mono)
@@ -194,7 +213,11 @@ mod tests {
 
     #[test]
     fn a_stopped_voice_falls_silent() {
-        let (mut control, mut renderer) = create(Config::default());
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
         let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -211,7 +234,11 @@ mod tests {
 
     #[test]
     fn a_stop_sent_with_its_play_means_it_never_sounds() {
-        let (mut control, mut renderer) = create(Config::default());
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
         let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -227,7 +254,11 @@ mod tests {
 
     #[test]
     fn a_stale_id_stops_nothing() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             voices: 1,
             ..Config::default()
         });
@@ -250,7 +281,11 @@ mod tests {
 
     #[test]
     fn a_play_takes_a_free_voice_before_cutting_one() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             voices: 2,
             ..Config::default()
         });
@@ -273,7 +308,11 @@ mod tests {
 
     #[test]
     fn a_play_with_every_voice_busy_cuts_the_oldest() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             voices: 1,
             ..Config::default()
         });
@@ -293,7 +332,11 @@ mod tests {
 
     #[test]
     fn an_unloaded_audio_falls_silent() {
-        let (mut control, mut renderer) = create(Config::default());
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
         let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -311,7 +354,11 @@ mod tests {
     #[test]
     fn a_pattern_loops_each_note_on_its_frame() {
         // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             patterns: PatternsConfig {
                 step_length: TickLength(4.0),
                 ..PatternsConfig::default()
@@ -348,7 +395,11 @@ mod tests {
     fn a_change_waits_for_the_end_of_the_pass() {
         // At the clock's 120 BPM a tick is 25 frames, so a step is 100 and
         // a pass 1600.
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             patterns: PatternsConfig {
                 step_length: TickLength(4.0),
                 ..PatternsConfig::default()
@@ -394,7 +445,11 @@ mod tests {
 
     #[test]
     fn load_refuses_part_of_a_frame_and_hands_the_samples_back() {
-        let (mut control, _renderer) = create(Config::default());
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config::default());
         let error = control
             .audio()
             .load(vec![0.5; 3], ChannelLayout::Stereo)
@@ -405,7 +460,11 @@ mod tests {
 
     #[test]
     fn load_refuses_while_every_place_is_held() {
-        let (mut control, _renderer) = create(Config {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
             audio: 1,
             ..Config::default()
         });
@@ -423,7 +482,11 @@ mod tests {
 
     #[test]
     fn an_unloaded_place_is_free_again() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             audio: 1,
             ..Config::default()
         });
@@ -443,7 +506,11 @@ mod tests {
 
     #[test]
     fn there_is_no_input_past_the_last() {
-        let (mut control, _renderer) = create(Config {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
             inputs: 1,
             ..Config::default()
         });
@@ -453,7 +520,11 @@ mod tests {
 
     #[test]
     fn without_capture_channels_every_set_is_refused() {
-        let (mut control, _renderer) = create(Config {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
             inputs: 1,
             ..Config::default()
         });
@@ -463,7 +534,11 @@ mod tests {
 
     #[test]
     fn a_channel_past_the_device_is_refused() {
-        let (mut control, _renderer) = create(Config {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
             capture_channels: 2,
             inputs: 1,
             ..Config::default()
@@ -479,7 +554,11 @@ mod tests {
 
     #[test]
     fn inputs_switch_from_two_stereo_to_four_mono_on_one_device() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             capture_channels: 4,
             inputs: 4,
             ..Config::default()
@@ -509,7 +588,11 @@ mod tests {
 
     #[test]
     fn a_cleared_input_is_silent() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             capture_channels: 1,
             inputs: 1,
             ..Config::default()
@@ -528,7 +611,11 @@ mod tests {
 
     #[test]
     fn an_input_is_heard_only_once_monitored() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             capture_channels: 1,
             inputs: 1,
             ..Config::default()
@@ -543,5 +630,167 @@ mod tests {
         renderer.render(&[0.5; 4], &mut out);
 
         assert_eq!(out, [0.5; 4 * 2]);
+    }
+
+    #[test]
+    fn there_is_no_recorder_past_the_last() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
+            recorders: 1,
+            ..Config::default()
+        });
+        assert!(control.recorders().get(0).is_some());
+        assert!(control.recorders().get(1).is_none());
+    }
+
+    #[test]
+    fn recording_an_input_past_the_last_is_refused() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
+            inputs: 1,
+            recorders: 1,
+            ..Config::default()
+        });
+        let recorder = control.recorders().get(0).unwrap();
+        assert_eq!(
+            recorder.record(Tap::Input(1)),
+            Err(RecordError::NoSuchInput)
+        );
+        assert_eq!(recorder.record(Tap::Input(0)), Ok(()));
+        assert_eq!(recorder.record(Tap::MainOut), Ok(()));
+    }
+
+    #[test]
+    fn nothing_is_recorded_until_asked() {
+        let Created {
+            mut renderer,
+            mut recordings,
+            ..
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        assert_eq!(recordings.drain().count(), 0);
+    }
+
+    #[test]
+    fn each_recorder_takes_only_its_tap() {
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            capture_channels: 1,
+            inputs: 1,
+            recorders: 2,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        // Not monitored, so the input is recorded but the main out is silent.
+        control
+            .inputs()
+            .get(0)
+            .unwrap()
+            .set_channels(mono(0))
+            .unwrap();
+        let recorders = control.recorders();
+        recorders.get(0).unwrap().record(Tap::Input(0)).unwrap();
+        recorders.get(1).unwrap().record(Tap::MainOut).unwrap();
+        renderer.render(&[0.5; 4], &mut [0.0; 4 * 2]);
+
+        let chunks: Vec<Chunk> = recordings.drain().collect();
+        assert_eq!(chunks.len(), 2);
+        let input = chunks.iter().find(|chunk| chunk.recorder == 0).unwrap();
+        let main_out = chunks.iter().find(|chunk| chunk.recorder == 1).unwrap();
+        assert_eq!(input.audio(), [[0.5; 2]; 4]);
+        assert_eq!(main_out.audio(), [[0.0; 2]; 4]);
+    }
+
+    #[test]
+    fn a_stopped_recorder_records_nothing_more() {
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        let recorder = control.recorders().get(0).unwrap();
+        recorder.record(Tap::MainOut).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        recorder.stop();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
+        assert_eq!(frames, 4);
+    }
+
+    #[test]
+    fn frames_a_full_ring_drops_are_counted_on_the_next_chunk_in() {
+        // Room for one chunk.
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        control
+            .recorders()
+            .get(0)
+            .unwrap()
+            .record(Tap::MainOut)
+            .unwrap();
+        for _ in 0..3 {
+            renderer.render(&[], &mut [0.0; 4 * 2]);
+        }
+        let first: Vec<Chunk> = recordings.drain().collect();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].lost, FrameCount(0));
+
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        let next: Vec<Chunk> = recordings.drain().collect();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].lost, FrameCount(8));
+        assert_eq!(next[0].audio().len(), 4);
+    }
+
+    #[test]
+    fn frames_lost_at_a_takes_end_come_on_a_chunk_of_no_audio() {
+        // Room for one chunk.
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        let recorder = control.recorders().get(0).unwrap();
+        recorder.record(Tap::MainOut).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        recorder.stop();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        assert_eq!(recordings.drain().count(), 1);
+
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        let end: Vec<Chunk> = recordings.drain().collect();
+        assert_eq!(end.len(), 1);
+        assert_eq!(end[0].lost, FrameCount(4));
+        assert!(end[0].audio().is_empty());
     }
 }
