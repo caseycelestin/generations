@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rtrb::{Consumer, RingBuffer};
 use thiserror::Error;
 
+use crate::clock::TickPos;
 use crate::format::{FrameCount, StereoSample};
+use crate::inputs::MAX_INPUTS;
 use crate::renderer::BLOCK_LENGTH;
 
 /// Where in the render a recorder takes its audio.
@@ -20,16 +22,20 @@ pub enum Tap {
 
 #[derive(Debug)]
 pub(crate) struct RecordingState {
-    /// The `Option<Tap>` it records from, as one word so a change is one
-    /// store: the kind in the top `KIND_BITS`, the index below. No tap at
-    /// `create`. Read once per block, so a change lands on a block boundary.
-    tap: AtomicU64,
+    /// What it records and from when, packed by `set` so a change is one
+    /// store and a block never reads half of one. Not recording at
+    /// `create`.
+    recording: AtomicU64,
 }
 
 impl RecordingState {
-    /// Room for 256 kinds of tap, each indexing far past any count we size.
-    const KIND_BITS: u32 = 8;
-    const INDEX_BITS: u32 = u64::BITS - Self::KIND_BITS;
+    /// Low to high: the start tick, the input index, the tap kind in the top
+    /// 4. The tick has a bit past a `u32`, so its all ones is no tick.
+    const TICK_BITS: u32 = 33;
+    const INPUT_BITS: u32 = 27;
+    const KIND_SHIFT: u32 = Self::TICK_BITS + Self::INPUT_BITS;
+    /// A start of all ones is none, so `record` starts at once.
+    const NO_START: u64 = (1 << Self::TICK_BITS) - 1;
 
     /// Kinds; not recording is zero, so a fresh word is no tap.
     const NO_TAP: u64 = 0;
@@ -38,35 +44,50 @@ impl RecordingState {
 
     fn new() -> Self {
         Self {
-            tap: AtomicU64::new(Self::NO_TAP << Self::INDEX_BITS),
+            recording: AtomicU64::new(Self::NO_TAP << Self::KIND_SHIFT),
         }
     }
 
-    /// `None` stops recording. An index is checked against its count first,
-    /// so it fits `INDEX_BITS`.
-    fn set_tap(&self, tap: Option<Tap>) {
-        let (kind, index) = match tap {
-            None => (Self::NO_TAP, 0),
-            Some(Tap::MainOut) => (Self::MAIN_OUT, 0),
-            Some(Tap::Input(index)) => (Self::INPUT, index as u64),
+    /// `None` stops recording; a tap with no start records at once. The
+    /// index is checked against `MAX_INPUTS` first.
+    fn set(&self, recording: Option<(Tap, Option<TickPos>)>) {
+        let packed = match recording {
+            None => Self::NO_TAP << Self::KIND_SHIFT,
+            Some((tap, start)) => {
+                let (kind, index) = match tap {
+                    Tap::MainOut => (Self::MAIN_OUT, 0),
+                    Tap::Input(index) => (Self::INPUT, index as u64),
+                };
+                debug_assert!(index < 1 << Self::INPUT_BITS, "input index past its bits");
+                let tick = start.map_or(Self::NO_START, |start| u64::from(start.0));
+                kind << Self::KIND_SHIFT | index << Self::TICK_BITS | tick
+            }
         };
-        // Relaxed: the tap is one value, and the ring publishes the frames.
-        self.tap
-            .store(kind << Self::INDEX_BITS | index, Ordering::Relaxed);
+        // Relaxed: the word is the whole change, and the ring publishes the
+        // frames.
+        self.recording.store(packed, Ordering::Relaxed);
     }
 
-    fn tap(&self) -> Option<Tap> {
-        let packed = self.tap.load(Ordering::Relaxed);
-        let kind = packed >> Self::INDEX_BITS;
-        let index = (packed & ((1 << Self::INDEX_BITS) - 1)) as usize;
-        match kind {
-            Self::NO_TAP => None,
-            Self::MAIN_OUT => Some(Tap::MainOut),
-            Self::INPUT => Some(Tap::Input(index)),
-            _ => unreachable!("only `set_tap` stores a tap"),
-        }
+    fn get(&self) -> Option<(Tap, Option<TickPos>)> {
+        let packed = self.recording.load(Ordering::Relaxed);
+        let kind = packed >> Self::KIND_SHIFT;
+        let index = (packed >> Self::TICK_BITS & ((1 << Self::INPUT_BITS) - 1)) as usize;
+        let tick = packed & Self::NO_START;
+        let tap = match kind {
+            Self::NO_TAP => return None,
+            Self::MAIN_OUT => Tap::MainOut,
+            Self::INPUT => Tap::Input(index),
+            _ => unreachable!("only `set` stores a kind"),
+        };
+        // `set` stores only a `u32` or `NO_START`, so the cast keeps it all.
+        let start = (tick != Self::NO_START).then_some(TickPos(tick as u32));
+        Some((tap, start))
     }
 }
+
+// The public limits are the promise; the packing must hold them.
+const _: () = assert!(MAX_INPUTS <= 1 << RecordingState::INPUT_BITS);
+const _: () = assert!((TickPos::MAX.0 as u64) < RecordingState::NO_START);
 
 #[derive(Debug)]
 pub struct Recorders {
@@ -129,21 +150,38 @@ pub struct Recorder<'a> {
 }
 
 impl Recorder<'_> {
-    /// Records `tap` from the renderer's next block; while recording, moves
-    /// the take to `tap` with no gap. Refused for an input past the last.
+    /// Records `tap` from the renderer's next block. On a recorder already
+    /// armed or recording it replaces what was set, in the same stream of
+    /// chunks with no gap. Refused for an input past the last.
     pub fn record(&self, tap: Tap) -> Result<(), RecordError> {
-        if let Tap::Input(index) = tap
-            && index >= self.input_count
-        {
-            return Err(RecordError::NoSuchInput);
-        }
-        self.state.set_tap(Some(tap));
+        self.check(tap)?;
+        self.state.set(Some((tap, None)));
+        Ok(())
+    }
+
+    /// Records `tap` from the frame `start` falls on, or from the next block
+    /// once `start` has passed; waits while the clock is not running. On a
+    /// recorder already armed or recording it replaces what was set, and
+    /// nothing is recorded until `start`. Refused for an input past the last.
+    pub fn record_at(&self, tap: Tap, start: TickPos) -> Result<(), RecordError> {
+        self.check(tap)?;
+        self.state.set(Some((tap, Some(start))));
         Ok(())
     }
 
     /// Not recorded from the renderer's next block.
     pub fn stop(&self) {
-        self.state.set_tap(None);
+        self.state.set(None);
+    }
+
+    /// Refuses an input past the last.
+    fn check(&self, tap: Tap) -> Result<(), RecordError> {
+        if let Tap::Input(index) = tap
+            && index >= self.input_count
+        {
+            return Err(RecordError::NoSuchInput);
+        }
+        Ok(())
     }
 }
 
@@ -228,7 +266,9 @@ pub(crate) mod realtime {
     use rtrb::Producer;
 
     use super::{Chunk, RecordingState, Tap};
-    use crate::format::{FrameCount, StereoSample};
+    use crate::clock::ClockPos;
+    use crate::clock::realtime::TickRange;
+    use crate::format::{FrameCount, FramePos, StereoSample};
     use crate::renderer::BLOCK_LENGTH;
 
     #[derive(Debug)]
@@ -265,42 +305,85 @@ pub(crate) mod realtime {
         }
 
         /// Called at every tap point every block, so a `record` or `stop`
-        /// lands on a block boundary. One chunk per recorder recording
-        /// `tap`; a chunk that does not fit is added to its recorder's
-        /// `lost` instead.
-        pub(crate) fn record(&mut self, tap: Tap, block: &[StereoSample]) {
+        /// lands on a block boundary and a start tick on its own frame.
+        /// One chunk per recorder recording `tap`; a chunk that does not
+        /// fit is added to its recorder's `lost` instead.
+        pub(crate) fn record(
+            &mut self,
+            tap: Tap,
+            block: &[StereoSample],
+            range: Option<TickRange>,
+        ) {
             for (index, recorder) in self.recorders.iter_mut().enumerate() {
-                let recording = recorder.state.tap();
-                // Stopped with frames lost: a chunk of no audio carries the
-                // count, so it is not put on the recorder's next take.
-                if recording.is_none() && recorder.lost.0 > 0 {
-                    let chunk = Chunk {
-                        recorder: index,
-                        lost: recorder.lost,
-                        frames: FrameCount(0),
-                        samples: [[0.0; 2]; BLOCK_LENGTH.0],
-                    };
-                    if self.producer.push(chunk).is_ok() {
-                        recorder.lost = FrameCount(0);
+                let Some((tap_recorded, start)) = recorder.state.get() else {
+                    // Stopped with frames lost: a chunk of no audio carries
+                    // the count, so it is not put on the recorder's next take.
+                    if recorder.lost > FrameCount(0) {
+                        let chunk = Chunk {
+                            recorder: index,
+                            lost: recorder.lost,
+                            frames: FrameCount(0),
+                            samples: [[0.0; 2]; BLOCK_LENGTH.0],
+                        };
+                        if self.producer.push(chunk).is_ok() {
+                            recorder.lost = FrameCount(0);
+                        }
                     }
                     continue;
-                }
-                if recording != Some(tap) {
+                };
+                if tap_recorded != tap {
                     continue;
                 }
+                let start = start.map(ClockPos::from);
+                let offset = match (range, start) {
+                    (_, None) => FramePos(0),
+                    // Scheduled on a clock not running: waits for it.
+                    (None, Some(_)) => continue,
+                    (Some(range), Some(start)) if start < range.start => FramePos(0),
+                    (Some(range), Some(start)) => match range.frame_of(start) {
+                        Some(frame) => frame,
+                        None => continue,
+                    },
+                };
+                let audio = &block[offset.0..];
                 let mut samples = [[0.0; 2]; BLOCK_LENGTH.0];
-                samples[..block.len()].copy_from_slice(block);
+                samples[..audio.len()].copy_from_slice(audio);
                 let chunk = Chunk {
                     recorder: index,
                     lost: recorder.lost,
-                    frames: FrameCount(block.len()),
+                    frames: FrameCount(audio.len()),
                     samples,
                 };
                 match self.producer.push(chunk) {
                     Ok(()) => recorder.lost = FrameCount(0),
-                    Err(_) => recorder.lost.0 += block.len(),
+                    Err(_) => recorder.lost += FrameCount(audio.len()),
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_recorder_is_set_to_comes_back_as_it_went_in() {
+        let highest_input = (1 << RecordingState::INPUT_BITS) - 1;
+        let highest_tick = TickPos::MAX;
+        let cases = [
+            None,
+            Some((Tap::MainOut, None)),
+            Some((Tap::MainOut, Some(TickPos(0)))),
+            Some((Tap::Input(0), Some(TickPos(3840)))),
+            Some((Tap::Input(highest_input), None)),
+            Some((Tap::Input(highest_input), Some(highest_tick))),
+        ];
+        let state = RecordingState::new();
+        assert_eq!(state.get(), None);
+        for recording in cases {
+            state.set(recording);
+            assert_eq!(state.get(), recording);
         }
     }
 }

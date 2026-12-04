@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 use thiserror::Error;
 
 use crate::audio::Audio;
-use crate::clock::{PPQN, TickLength};
+use crate::clock::{ClockDuration, PPQN};
 
 /// The same for every pattern, fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct PatternsConfig {
     /// The ticks from one step's start to the next. Above zero.
-    pub step_length: TickLength,
+    pub step_length: ClockDuration,
     /// How many patterns exist, each always there to be written.
     pub count: usize,
     pub tracks: usize,
@@ -28,7 +28,7 @@ pub struct PatternsConfig {
 impl Default for PatternsConfig {
     fn default() -> Self {
         Self {
-            step_length: TickLength(PPQN as f64 / 4.0),
+            step_length: ClockDuration(PPQN as f64 / 4.0),
             count: 4,
             tracks: 4,
             steps: 16,
@@ -322,7 +322,7 @@ pub(crate) mod realtime {
     use std::sync::atomic::Ordering;
 
     use super::{NoteState, PatternState};
-    use crate::clock::TickLength;
+    use crate::clock::ClockDuration;
 
     /// Shares the control side's places and note entries and only reads
     /// them. The rest is set once at `create` and the same for every
@@ -332,7 +332,7 @@ pub(crate) mod realtime {
         places: Box<[Arc<PatternState>]>,
         entries: Arc<[NoteState]>,
         /// The ticks from one step's start to the next.
-        step_length: TickLength,
+        step_length: ClockDuration,
         step_count: usize,
         notes_per_step: usize,
     }
@@ -341,7 +341,7 @@ pub(crate) mod realtime {
         pub(super) fn new(
             places: Box<[Arc<PatternState>]>,
             entries: Arc<[NoteState]>,
-            step_length: TickLength,
+            step_length: ClockDuration,
             step_count: usize,
             notes_per_step: usize,
         ) -> Self {
@@ -354,7 +354,7 @@ pub(crate) mod realtime {
             }
         }
 
-        pub(crate) fn step_length(&self) -> TickLength {
+        pub(crate) fn step_length(&self) -> ClockDuration {
             self.step_length
         }
 

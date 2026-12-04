@@ -99,13 +99,13 @@ impl Renderer {
             for (index, input) in self.inputs.iter().enumerate() {
                 input.render(capture_block, scratch);
                 // Here, before the next input overwrites scratch.
-                self.recorders.record(Tap::Input(index), scratch);
+                self.recorders.record(Tap::Input(index), scratch, range);
                 if input.monitoring() {
                     add(out_block, scratch);
                 }
             }
             hard_clip(out_block);
-            self.recorders.record(Tap::MainOut, out_block);
+            self.recorders.record(Tap::MainOut, out_block, range);
         }
     }
 }

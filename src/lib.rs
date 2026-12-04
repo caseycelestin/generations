@@ -63,10 +63,10 @@ mod sequencer;
 mod voice;
 
 pub use audio::{Audio, AudioPool, LoadError};
-pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, TickLength, TickPos};
+pub use clock::{Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickPos};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
-pub use inputs::{Input, InputChannels, InputError, Inputs};
+pub use inputs::{Input, InputChannels, InputError, Inputs, MAX_INPUTS};
 pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
 pub use recording::{Chunk, RecordError, Recorder, Recorders, Recordings, Tap};
 pub use renderer::Renderer;
@@ -81,7 +81,7 @@ pub struct Config {
     /// The width of the capture `render` is handed each period, zero without
     /// an input device.
     pub capture_channels: usize,
-    /// How many inputs can be open at once.
+    /// How many inputs can be open at once; at most [`MAX_INPUTS`].
     pub inputs: usize,
     /// How many audio can be loaded at once.
     pub audio: usize,
@@ -131,8 +131,9 @@ pub struct Created {
 ///
 /// # Panics
 ///
-/// If `config.voices` is zero, or `config.patterns` has a step length or
-/// a step count not above zero, or more notes than 65,535.
+/// If `config.inputs` is above [`MAX_INPUTS`], `config.voices` is zero, or
+/// `config.patterns` has a step length or a step count not above zero, or
+/// more notes than 65,535.
 pub fn create(config: Config) -> Created {
     let Config {
         capture_channels,
@@ -360,7 +361,7 @@ mod tests {
             ..
         } = create(Config {
             patterns: PatternsConfig {
-                step_length: TickLength(4.0),
+                step_length: ClockDuration(4.0),
                 ..PatternsConfig::default()
             },
             ..Config::default()
@@ -401,7 +402,7 @@ mod tests {
             ..
         } = create(Config {
             patterns: PatternsConfig {
-                step_length: TickLength(4.0),
+                step_length: ClockDuration(4.0),
                 ..PatternsConfig::default()
             },
             ..Config::default()
@@ -729,6 +730,125 @@ mod tests {
         recorder.record(Tap::MainOut).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
         recorder.stop();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
+        assert_eq!(frames, 4);
+    }
+
+    #[test]
+    fn a_take_at_a_tick_starts_on_the_frame_it_falls_on() {
+        // At the clock's 120 BPM a tick is 25 frames, so tick 2 is frame 50,
+        // inside the first block.
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            capture_channels: 1,
+            inputs: 1,
+            recorders: 1,
+            ring_length: FrameCount(256),
+            ..Config::default()
+        });
+        control
+            .inputs()
+            .get(0)
+            .unwrap()
+            .set_channels(mono(0))
+            .unwrap();
+        control
+            .recorders()
+            .get(0)
+            .unwrap()
+            .record_at(Tap::Input(0), TickPos(2))
+            .unwrap();
+        control.clock().start();
+        // Each captured frame holds its own index.
+        let capture: Vec<f32> = (0..100).map(|frame| frame as f32).collect();
+        renderer.render(&capture, &mut [0.0; 100 * 2]);
+
+        let recorded: Vec<f32> = recordings
+            .drain()
+            .flat_map(|chunk| {
+                chunk
+                    .audio()
+                    .iter()
+                    .map(|frame| frame[0])
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let expected: Vec<f32> = (50..100).map(|frame| frame as f32).collect();
+        assert_eq!(recorded, expected);
+    }
+
+    #[test]
+    fn a_take_at_a_tick_already_passed_starts_at_once() {
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        control.clock().start();
+        renderer.render(&[], &mut [0.0; 100 * 2]);
+        control
+            .recorders()
+            .get(0)
+            .unwrap()
+            .record_at(Tap::MainOut, TickPos(1))
+            .unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
+        assert_eq!(frames, 4);
+    }
+
+    #[test]
+    fn a_take_at_a_tick_waits_for_the_clock() {
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        control
+            .recorders()
+            .get(0)
+            .unwrap()
+            .record_at(Tap::MainOut, TickPos(0))
+            .unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        assert_eq!(recordings.drain().count(), 0);
+
+        control.clock().start();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
+        assert_eq!(frames, 4);
+    }
+
+    #[test]
+    fn record_after_record_at_starts_at_once() {
+        // The clock is not running, so the take at a tick would still wait.
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        let recorder = control.recorders().get(0).unwrap();
+        recorder.record_at(Tap::MainOut, TickPos(1000)).unwrap();
+        recorder.record(Tap::MainOut).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();

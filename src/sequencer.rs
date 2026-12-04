@@ -88,7 +88,7 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
-    use crate::clock::TickPos;
+    use crate::clock::ClockPos;
     use crate::clock::realtime::TickRange;
     use crate::pattern::realtime::PatternPool;
     use crate::voice::Event;
@@ -154,16 +154,16 @@ pub(crate) mod realtime {
         /// Each step that starts in `range`, with its tick. Steps are
         /// counted on from tick 0 past the last, and the count modulo the
         /// steps is the pattern's step, so the pattern loops.
-        fn steps_starting_in(&self, range: TickRange) -> impl Iterator<Item = (usize, TickPos)> {
+        fn steps_starting_in(&self, range: TickRange) -> impl Iterator<Item = (usize, ClockPos)> {
             let step_length = self.patterns.step_length();
             let step_count = self.patterns.step_count();
             // The division only narrows the search, a step either side; the
             // filter decides by comparing ticks, as `TickRange::frame_of` does,
             // so a step it keeps always has a frame.
-            let first_step = ((range.start - TickPos(0.0)) / step_length).floor() as usize;
-            let end_step = ((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1;
+            let first_step = ((range.start - ClockPos(0.0)) / step_length).floor() as usize;
+            let end_step = ((range.end - ClockPos(0.0)) / step_length).ceil() as usize + 1;
             (first_step..end_step)
-                .map(move |step| (step, TickPos(0.0) + step_length * step))
+                .map(move |step| (step, ClockPos(0.0) + step_length * step))
                 .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
                 .map(move |(step, tick)| (step % step_count, tick))
         }

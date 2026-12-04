@@ -12,29 +12,46 @@ pub const PPQN: u64 = 960;
 
 /// Fractional, since a block rarely begins on a whole tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-pub struct TickPos(pub f64);
+pub struct ClockPos(pub f64);
+
+/// A place on the grid of `PPQN` ticks, named ahead for the clock to pass;
+/// whole, since nothing is scheduled between ticks. A `u32`, so the type
+/// alone keeps it in range.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TickPos(pub u32);
+
+impl TickPos {
+    /// About 26 days in at 120 BPM, 3 at `MAX_BPM`.
+    pub const MAX: Self = Self(u32::MAX);
+}
+
+impl From<TickPos> for ClockPos {
+    fn from(tick: TickPos) -> Self {
+        Self(f64::from(tick.0))
+    }
+}
 
 /// Fractional, since a block rarely covers a whole number of ticks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-pub struct TickLength(pub f64);
+pub struct ClockDuration(pub f64);
 
-impl Add<TickLength> for TickPos {
+impl Add<ClockDuration> for ClockPos {
     type Output = Self;
 
-    fn add(self, length: TickLength) -> Self {
+    fn add(self, length: ClockDuration) -> Self {
         Self(self.0 + length.0)
     }
 }
 
-impl Sub for TickPos {
-    type Output = TickLength;
+impl Sub for ClockPos {
+    type Output = ClockDuration;
 
-    fn sub(self, earlier: Self) -> TickLength {
-        TickLength(self.0 - earlier.0)
+    fn sub(self, earlier: Self) -> ClockDuration {
+        ClockDuration(self.0 - earlier.0)
     }
 }
 
-impl Mul<usize> for TickLength {
+impl Mul<usize> for ClockDuration {
     type Output = Self;
 
     fn mul(self, count: usize) -> Self {
@@ -43,7 +60,7 @@ impl Mul<usize> for TickLength {
 }
 
 /// How many of `other` fit in `self`.
-impl Div for TickLength {
+impl Div for ClockDuration {
     type Output = f64;
 
     fn div(self, other: Self) -> f64 {
@@ -72,14 +89,14 @@ impl Tempo {
     }
 
     /// The ticks `length` covers at this tempo.
-    fn ticks_in(self, length: FrameCount) -> TickLength {
+    fn ticks_in(self, length: FrameCount) -> ClockDuration {
         let per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
-        TickLength(length.0 as f64 * per_frame)
+        ClockDuration(length.0 as f64 * per_frame)
     }
 
     /// The whole frames nearest to `length` at this tempo; 0 for a negative
     /// length.
-    fn frames_in(self, length: TickLength) -> FrameCount {
+    fn frames_in(self, length: ClockDuration) -> FrameCount {
         let ticks_per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
         // A negative result saturates to 0 in the cast.
         FrameCount((length.0 / ticks_per_frame).round() as usize)
@@ -212,7 +229,7 @@ pub(crate) mod realtime {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use super::{ClockState, Lifecycle, Tempo, TickPos};
+    use super::{ClockPos, ClockState, Lifecycle, Tempo};
     use crate::format::{FrameCount, FramePos};
 
     #[derive(Debug)]
@@ -221,7 +238,7 @@ pub(crate) mod realtime {
         /// The tick where the current tempo began, or 0 after a stop. The
         /// position is worked out from it each block rather than added to,
         /// so rounding never builds up between tempo changes.
-        tempo_start: TickPos,
+        tempo_start: ClockPos,
         /// Frames run since `tempo_start`; still while paused.
         frames_at_tempo: FrameCount,
         /// Compared with the state's each block so a change is noticed.
@@ -234,7 +251,7 @@ pub(crate) mod realtime {
             let tempo = state.tempo();
             Self {
                 state,
-                tempo_start: TickPos(0.0),
+                tempo_start: ClockPos(0.0),
                 frames_at_tempo: FrameCount(0),
                 tempo,
             }
@@ -248,7 +265,7 @@ pub(crate) mod realtime {
                 Lifecycle::Running => {}
                 Lifecycle::Paused => return None,
                 Lifecycle::Stopped => {
-                    self.tempo_start = TickPos(0.0);
+                    self.tempo_start = ClockPos(0.0);
                     self.frames_at_tempo = FrameCount(0);
                     return None;
                 }
@@ -271,7 +288,7 @@ pub(crate) mod realtime {
             })
         }
 
-        fn position(&self) -> TickPos {
+        fn position(&self) -> ClockPos {
             self.tempo_start + self.tempo.ticks_in(self.frames_at_tempo)
         }
     }
@@ -281,9 +298,9 @@ pub(crate) mod realtime {
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct TickRange {
         /// The tick at the first frame advanced.
-        pub(crate) start: TickPos,
+        pub(crate) start: ClockPos,
         /// The tick just past the last frame advanced.
-        pub(crate) end: TickPos,
+        pub(crate) end: ClockPos,
         pub(crate) frames: FrameCount,
         /// The tempo across the whole range, since a change waits for the
         /// next `advance`.
@@ -294,7 +311,7 @@ pub(crate) mod realtime {
         /// The frame nearest `tick`, counted from the range's first frame;
         /// `None` outside the range. Kept below `frames`, since a tick in
         /// the range's last half frame is nearest the next range's first.
-        pub(crate) fn frame_of(self, tick: TickPos) -> Option<FramePos> {
+        pub(crate) fn frame_of(self, tick: ClockPos) -> Option<FramePos> {
             if tick < self.start || tick >= self.end {
                 return None;
             }
@@ -313,7 +330,7 @@ pub(crate) mod realtime {
         const SECOND: FrameCount = FrameCount(SAMPLE_RATE as usize);
 
         /// Ticks are summed in floats, so equal to within rounding.
-        fn assert_near(tick: TickPos, expected: f64) {
+        fn assert_near(tick: ClockPos, expected: f64) {
             assert!(
                 (tick.0 - expected).abs() < 1e-9,
                 "{} is not {expected}",
@@ -333,7 +350,7 @@ pub(crate) mod realtime {
             control.start();
             let first = clock.advance(FrameCount(64)).unwrap();
             let second = clock.advance(FrameCount(64)).unwrap();
-            assert_eq!(first.start, TickPos(0.0));
+            assert_eq!(first.start, ClockPos(0.0));
             assert_eq!(first.end, second.start);
             assert_eq!(second.frames, FrameCount(64));
         }
@@ -382,19 +399,19 @@ pub(crate) mod realtime {
         fn a_tick_falls_on_its_nearest_frame_within_the_range() {
             // At 120 BPM a frame is 0.04 ticks, so these 100 frames are 4.
             let range = TickRange {
-                start: TickPos(10.0),
-                end: TickPos(14.0),
+                start: ClockPos(10.0),
+                end: ClockPos(14.0),
                 frames: FrameCount(100),
                 tempo: Tempo::new(120.0).unwrap(),
             };
-            assert_eq!(range.frame_of(TickPos(10.0)), Some(FramePos(0)));
+            assert_eq!(range.frame_of(ClockPos(10.0)), Some(FramePos(0)));
             // 25.25 and 25.75 frames in.
-            assert_eq!(range.frame_of(TickPos(11.01)), Some(FramePos(25)));
-            assert_eq!(range.frame_of(TickPos(11.03)), Some(FramePos(26)));
+            assert_eq!(range.frame_of(ClockPos(11.01)), Some(FramePos(25)));
+            assert_eq!(range.frame_of(ClockPos(11.03)), Some(FramePos(26)));
             // 99.75 frames in, nearest the next range's first.
-            assert_eq!(range.frame_of(TickPos(13.99)), Some(FramePos(99)));
-            assert_eq!(range.frame_of(TickPos(9.99)), None);
-            assert_eq!(range.frame_of(TickPos(14.0)), None);
+            assert_eq!(range.frame_of(ClockPos(13.99)), Some(FramePos(99)));
+            assert_eq!(range.frame_of(ClockPos(9.99)), None);
+            assert_eq!(range.frame_of(ClockPos(14.0)), None);
         }
     }
 }
