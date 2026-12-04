@@ -178,11 +178,7 @@ impl Recorder<'_> {
     /// Records `tap` from the renderer's next block; while recording, moves
     /// the take to `tap` with no gap. Refused for an input past the last.
     pub fn record(&self, tap: Tap) -> Result<(), RecordError> {
-        if let Tap::Input(index) = tap
-            && index >= self.input_count
-        {
-            return Err(RecordError::NoSuchInput);
-        }
+        self.check(tap)?;
         // Clears a start an earlier `record_at` left, before the tap
         // publishes it.
         self.state.set_start(None);
@@ -194,11 +190,7 @@ impl Recorder<'_> {
     /// once `start` has passed; waits while the clock is not running.
     /// Refused for an input past the last.
     pub fn record_at(&self, tap: Tap, start: TickPos) -> Result<(), RecordError> {
-        if let Tap::Input(index) = tap
-            && index >= self.input_count
-        {
-            return Err(RecordError::NoSuchInput);
-        }
+        self.check(tap)?;
         // The start first: the tap publishes it.
         self.state.set_start(Some(start));
         self.state.set_tap(Some(tap));
@@ -208,6 +200,16 @@ impl Recorder<'_> {
     /// Not recorded from the renderer's next block.
     pub fn stop(&self) {
         self.state.set_tap(None);
+    }
+
+    /// Refuses an input past the last.
+    fn check(&self, tap: Tap) -> Result<(), RecordError> {
+        if let Tap::Input(index) = tap
+            && index >= self.input_count
+        {
+            return Err(RecordError::NoSuchInput);
+        }
+        Ok(())
     }
 }
 
