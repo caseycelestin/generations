@@ -127,7 +127,8 @@ pub enum RecordError {
 pub struct Chunk {
     pub recorder: usize,
     /// Dropped by a full ring since this recorder's last chunk, so the app
-    /// can pad the gap and keep counting.
+    /// can pad the gap and keep counting. Frames lost at a take's end come
+    /// on a chunk of no audio.
     pub lost: FrameCount,
     /// How many of `samples` are audio; fewer than a block only at a take's
     /// edges and in short blocks.
@@ -233,7 +234,22 @@ pub(crate) mod realtime {
         /// `lost` instead.
         pub(crate) fn record(&mut self, tap: Tap, block: &[StereoSample]) {
             for (index, recorder) in self.recorders.iter_mut().enumerate() {
-                if recorder.state.tap() != Some(tap) {
+                let recording = recorder.state.tap();
+                // Stopped with frames lost: a chunk of no audio carries the
+                // count, so it is not put on the recorder's next take.
+                if recording.is_none() && recorder.lost.0 > 0 {
+                    let chunk = Chunk {
+                        recorder: index,
+                        lost: recorder.lost,
+                        frames: FrameCount(0),
+                        samples: [[0.0; 2]; BLOCK_LENGTH.0],
+                    };
+                    if self.producer.push(chunk).is_ok() {
+                        recorder.lost = FrameCount(0);
+                    }
+                    continue;
+                }
+                if recording != Some(tap) {
                     continue;
                 }
                 let mut samples = [[0.0; 2]; BLOCK_LENGTH.0];
