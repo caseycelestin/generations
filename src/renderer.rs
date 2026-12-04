@@ -87,7 +87,7 @@ impl Renderer {
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.
             if let Some(range) = range {
-                for event in self.sequencer.notes(range) {
+                for event in self.sequencer.events(range) {
                     self.voices.handle(event);
                 }
             }

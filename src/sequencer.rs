@@ -105,7 +105,7 @@ pub(crate) mod realtime {
 
         /// A play for each note of the active pattern that starts in
         /// `range`; none while no pattern is active.
-        pub(crate) fn notes(&self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
+        pub(crate) fn events(&self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
             // Checked against the count when set; `get` keeps a bad one from
             // panicking here.
             let pattern = self
@@ -113,8 +113,17 @@ pub(crate) mod realtime {
                 .active()
                 .and_then(|index| self.patterns.get(index));
             pattern.into_iter().flat_map(move |pattern| {
-                steps_starting_in(range, pattern).map(move |(step, tick)| -> Event {
-                    todo!("the notes on step {step}, at the frame of {tick:?}")
+                steps_starting_in(range, pattern).flat_map(move |(step, tick)| {
+                    // Always one: every tick it finds is in the range.
+                    range.frame_of(tick).into_iter().flat_map(move |offset| {
+                        pattern.notes_on(step).map(move |note| Event::Play {
+                            audio: note.audio,
+                            // No id names a sequenced note.
+                            number: 0,
+                            offset,
+                            velocity: note.velocity,
+                        })
+                    })
                 })
             })
         }
