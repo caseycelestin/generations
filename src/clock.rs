@@ -25,6 +25,10 @@ impl TickPos {
     pub const MAX: Self = Self(u32::MAX);
 }
 
+/// A whole number of ticks on the grid, such as a step's length.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TickCount(pub u32);
+
 impl From<TickPos> for ClockPos {
     fn from(tick: TickPos) -> Self {
         Self(f64::from(tick.0))
