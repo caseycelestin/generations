@@ -328,7 +328,7 @@ mod tests {
         for step in [0, 1, 15] {
             track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
         }
-        control.sequencer().set_active(0).unwrap();
+        control.sequencer().queue(0).unwrap();
         control.clock().start();
 
         let mut out = vec![0.0; 1700 * 2];

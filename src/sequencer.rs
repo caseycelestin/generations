@@ -8,32 +8,32 @@ use crate::pattern::realtime::PatternPool;
 /// Shared by the sequencer and the renderer. Only the control side stores it.
 #[derive(Debug)]
 pub(crate) struct SequencerState {
-    /// The pattern the clock plays from tick 0, or `NONE`.
-    active: AtomicUsize,
+    /// The pattern the control side asks for, or `NONE`.
+    requested: AtomicUsize,
 }
 
 impl SequencerState {
     const NONE: usize = usize::MAX;
 
-    /// Nothing active.
+    /// Nothing requested.
     fn new() -> Self {
         Self {
-            active: AtomicUsize::new(Self::NONE),
+            requested: AtomicUsize::new(Self::NONE),
         }
     }
 
-    fn active(&self) -> Option<usize> {
+    fn requested(&self) -> Option<usize> {
         // Relaxed: nothing else is published with it.
-        let active = self.active.load(Ordering::Relaxed);
-        (active != Self::NONE).then_some(active)
+        let requested = self.requested.load(Ordering::Relaxed);
+        (requested != Self::NONE).then_some(requested)
     }
 
     /// `index` is checked against the pattern count first, so it is never
     /// `NONE`.
-    fn store_active(&self, index: Option<usize>) {
-        let active = index.unwrap_or(Self::NONE);
+    fn store_requested(&self, index: Option<usize>) {
+        let requested = index.unwrap_or(Self::NONE);
         // Relaxed: nothing else is published with it.
-        self.active.store(active, Ordering::Relaxed);
+        self.requested.store(requested, Ordering::Relaxed);
     }
 }
 
@@ -49,21 +49,21 @@ pub struct Sequencer {
 impl Sequencer {
     /// Pattern `index` loops from tick 0, so a change while the clock runs
     /// joins it in step rather than from the first step.
-    pub fn set_active(&self, index: usize) -> Result<(), SequencerError> {
+    pub fn queue(&self, index: usize) -> Result<(), SequencerError> {
         if index >= self.pattern_count {
             return Err(SequencerError::NoSuchPattern);
         }
-        self.state.store_active(Some(index));
+        self.state.store_requested(Some(index));
         Ok(())
     }
 
     /// The clock plays no pattern.
-    pub fn clear_active(&self) {
-        self.state.store_active(None);
+    pub fn stop_at_end(&self) {
+        self.state.store_requested(None);
     }
 }
 
-/// Nothing changed; the active pattern is as it was.
+/// Nothing changed; the request is as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SequencerError {
     #[error("no pattern has that index")]
@@ -97,11 +97,18 @@ pub(crate) mod realtime {
     pub(crate) struct Sequencer {
         state: Arc<SequencerState>,
         patterns: PatternPool,
+        /// Takes the requested pattern at each loop point, so a switch lands
+        /// on the frame of the pass's first step.
+        playing: Option<usize>,
     }
 
     impl Sequencer {
         pub(super) fn new(state: Arc<SequencerState>, patterns: PatternPool) -> Self {
-            Self { state, patterns }
+            Self {
+                state,
+                patterns,
+                playing: None,
+            }
         }
 
         /// A play for each note of the active pattern that starts in
@@ -111,7 +118,7 @@ pub(crate) mod realtime {
             // panicking here.
             let pattern = self
                 .state
-                .active()
+                .requested()
                 .and_then(|index| self.patterns.get(index));
             pattern.into_iter().flat_map(move |pattern| {
                 steps_starting_in(range, pattern).flat_map(move |(step, tick)| {

@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     println!("four kicks, the first loudest, then the first again as it loops");
-    control.sequencer().set_active(0)?;
+    control.sequencer().queue(0)?;
     control.clock().start();
     // A bar at 120 BPM is two seconds, so this stops just after the loop.
     sleep(Duration::from_millis(2500));
