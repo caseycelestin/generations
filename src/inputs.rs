@@ -54,37 +54,12 @@ impl InputState {
     }
 }
 
-#[derive(Debug)]
-#[must_use = "dropping it closes the input"]
-pub struct Input {
-    state: Arc<InputState>,
-}
-
-impl Input {
-    /// Takes effect from the renderer's next block.
-    pub fn set_monitoring(&mut self, on: bool) {
-        self.state.monitoring.store(on, Ordering::Relaxed);
-    }
-}
-
-impl Drop for Input {
-    fn drop(&mut self) {
-        // A plain store: only the handle moves a state out of `Open`.
-        self.state
-            .lifecycle
-            .store(Lifecycle::CloseRequested as u8, Ordering::Release);
-    }
-}
-
 /// Nothing was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum InputError {
     /// Past the capture device's channels.
     #[error("no such channel")]
     NoSuchChannel,
-    /// A closed input gives its place back at the renderer's next block.
-    #[error("every input is open")]
-    Full,
 }
 
 #[derive(Debug)]
@@ -94,55 +69,7 @@ pub struct Inputs {
     capture_channels: usize,
 }
 
-impl Inputs {
-    /// Inputs may read the same channels; each gets its own copy.
-    ///
-    /// ```no_run
-    /// use generations::InputChannels;
-    ///
-    /// // A mono device, with one input.
-    /// let (mut control, mut renderer) = generations::create(generations::Config {
-    ///     capture_channels: 1,
-    ///     inputs: 1,
-    ///     ..generations::Config::default()
-    /// });
-    /// // Mono: the same channel on both sides.
-    /// let mut input = control.inputs().open(InputChannels { left: 0, right: 0 })?;
-    /// // Heard through the main out until closed.
-    /// input.set_monitoring(true);
-    ///
-    /// // A duplex callback would own the renderer: a period of capture in,
-    /// // the same frames out.
-    /// renderer.render(&[0.0; 512], &mut [0.0; 512 * 2]);
-    ///
-    /// // Silent, and its place free, from the renderer's next block.
-    /// drop(input);
-    /// renderer.render(&[0.0; 512], &mut [0.0; 512 * 2]);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    ///
-    /// A state is free while only the two sides' clones hold it.
-    pub fn open(&mut self, channels: InputChannels) -> Result<Input, InputError> {
-        if channels.left.max(channels.right) >= self.capture_channels {
-            return Err(InputError::NoSuchChannel);
-        }
-        let free = self.states.iter().find(|state| {
-            // Acquire: pairs with the store that closes the input.
-            state.lifecycle.load(Ordering::Acquire) == Lifecycle::Idle as u8
-                && Arc::strong_count(state) == 2
-        });
-        let free = free.ok_or(InputError::Full)?;
-        // Relaxed: the store that opens the input must publish these.
-        free.left.store(channels.left, Ordering::Relaxed);
-        free.right.store(channels.right, Ordering::Relaxed);
-        free.monitoring.store(false, Ordering::Relaxed);
-        free.lifecycle
-            .store(Lifecycle::Open as u8, Ordering::Release);
-        Ok(Input {
-            state: Arc::clone(free),
-        })
-    }
-}
+impl Inputs {}
 
 pub(crate) fn create(count: usize, capture_channels: usize) -> (Inputs, realtime::Inputs) {
     let states: Box<[Arc<InputState>]> = (0..count).map(|_| Arc::new(InputState::new())).collect();
