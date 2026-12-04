@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rtrb::{Consumer, RingBuffer};
+use thiserror::Error;
 
 use crate::format::{FrameCount, StereoSample};
 use crate::renderer::BLOCK_LENGTH;
@@ -66,6 +67,19 @@ impl RecordingState {
     }
 }
 
+#[derive(Debug)]
+pub struct Recorders {
+    states: Box<[Arc<RecordingState>]>,
+}
+
+impl Recorders {
+    /// `None` past the last recorder.
+    pub fn get(&self, index: usize) -> Option<Recorder<'_>> {
+        let state = self.states.get(index)?;
+        Some(Recorder { state })
+    }
+}
+
 /// A borrowed view for starting and stopping one recorder, not a handle:
 /// recorders always exist, so nothing is held or freed.
 #[derive(Debug)]
@@ -84,6 +98,14 @@ impl Recorder<'_> {
     pub fn stop(&self) {
         self.state.set_tap(None);
     }
+}
+
+/// Nothing was recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum RecordError {
+    /// Past the last input.
+    #[error("no such input")]
+    NoSuchInput,
 }
 
 /// One recorder's audio as one ring entry, at most a block, the most the
@@ -123,19 +145,6 @@ impl Recordings {
             .read_chunk(available)
             .expect("reads no more than are available");
         chunks.into_iter()
-    }
-}
-
-#[derive(Debug)]
-pub struct Recorders {
-    states: Box<[Arc<RecordingState>]>,
-}
-
-impl Recorders {
-    /// `None` past the last recorder.
-    pub fn get(&self, index: usize) -> Option<Recorder<'_>> {
-        let state = self.states.get(index)?;
-        Some(Recorder { state })
     }
 }
 
