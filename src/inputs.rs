@@ -63,6 +63,30 @@ pub struct Inputs {
 
 impl Inputs {
     /// `None` past the last input.
+    ///
+    /// ```no_run
+    /// use generations::InputChannels;
+    ///
+    /// // A mono device, with one input.
+    /// let (mut control, mut renderer) = generations::create(generations::Config {
+    ///     capture_channels: 1,
+    ///     inputs: 1,
+    ///     ..generations::Config::default()
+    /// });
+    /// let input = control.inputs().get(0).expect("one input");
+    /// // Mono: the same channel on both sides.
+    /// input.set_channels(InputChannels { left: 0, right: 0 })?;
+    /// input.set_monitoring(true);
+    ///
+    /// // A duplex callback would own the renderer: a period of capture in,
+    /// // the same frames out.
+    /// renderer.render(&[0.0; 512], &mut [0.0; 512 * 2]);
+    ///
+    /// // Silent from the renderer's next block; monitoring stays on.
+    /// input.clear_channels();
+    /// renderer.render(&[0.0; 512], &mut [0.0; 512 * 2]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn get(&self, index: usize) -> Option<Input<'_>> {
         let state = self.states.get(index)?;
         Some(Input {
