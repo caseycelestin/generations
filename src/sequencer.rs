@@ -192,8 +192,9 @@ pub(crate) mod realtime {
                 let frames_per_step = 720_000.0 / bpm;
                 let mut heard = Vec::new();
                 let mut block_start = 0;
-                // One block past the last step, so a late one would show.
-                while (block_start as f64) < 17.0 * frames_per_step {
+                // Two passes and a step, so the loop point is crossed and a
+                // late step would show.
+                while (block_start as f64) < 33.0 * frames_per_step {
                     let range = clock.advance(FrameCount(block)).unwrap();
                     for (step, tick) in sequencer.steps_starting_in(range) {
                         let offset = range.frame_of(tick).expect("found in the range");
@@ -201,10 +202,13 @@ pub(crate) mod realtime {
                     }
                     block_start += block;
                 }
-                let steps: Vec<usize> = heard.iter().map(|&(step, ..)| step).collect();
-                assert_eq!(steps, (0..16).collect::<Vec<_>>(), "{bpm} BPM, {block}");
-                for (step, block_start, offset) in heard {
-                    let exact = step as f64 * frames_per_step - block_start as f64;
+                let steps: Vec<usize> = heard.iter().map(|&(step, ..)| step).take(32).collect();
+                let two_passes: Vec<usize> = (0..32).map(|count| count % 16).collect();
+                assert_eq!(steps, two_passes, "{bpm} BPM, {block}");
+                // In order, so a step's place in what was heard counts it
+                // across passes.
+                for (count, (step, block_start, offset)) in heard.into_iter().take(32).enumerate() {
+                    let exact = count as f64 * frames_per_step - block_start as f64;
                     let nearest = (offset as f64 - exact).abs() <= 0.5 + 1e-6;
                     // Nearest the next block's first frame, so held on this
                     // block's last.

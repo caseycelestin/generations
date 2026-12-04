@@ -345,6 +345,54 @@ mod tests {
     }
 
     #[test]
+    fn a_change_waits_for_the_end_of_the_pass() {
+        // At the clock's 120 BPM a tick is 25 frames, so a step is 100 and
+        // a pass 1600.
+        let (mut control, mut renderer) = create(Config {
+            patterns: PatternsConfig {
+                step_length: TickLength(4.0),
+                ..PatternsConfig::default()
+            },
+            ..Config::default()
+        });
+        let click = control
+            .audio()
+            .load(vec![0.5], ChannelLayout::Mono)
+            .unwrap();
+        // A clicks on step 0, B on step 8, so each is told apart by when.
+        for (index, step) in [(0, 0), (1, 8)] {
+            let mut pattern = control.patterns().get(index).unwrap();
+            let mut track = pattern.track(0).unwrap();
+            track.set_audio(&click);
+            track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
+        }
+        let mut heard = Vec::new();
+        let mut rendered = 0;
+        let mut render = |frames: usize| {
+            let mut out = vec![0.0; frames * 2];
+            renderer.render(&[], &mut out);
+            let clicks = out
+                .chunks(2)
+                .enumerate()
+                .filter(|(_, frame)| frame[0] != 0.0);
+            heard.extend(clicks.map(|(index, _)| rendered + index));
+            rendered += frames;
+        };
+
+        control.sequencer().queue(0).unwrap();
+        control.clock().start();
+        render(800);
+        // Had B started at once, its step 8 would be heard at 800.
+        control.sequencer().queue(1).unwrap();
+        render(1200);
+        // B's step 8 at 2400 is still heard; its next, at 4000, is not.
+        control.sequencer().stop_at_end();
+        render(2100);
+
+        assert_eq!(heard, [0, 2400]);
+    }
+
+    #[test]
     fn load_refuses_part_of_a_frame_and_hands_the_samples_back() {
         let (mut control, _renderer) = create(Config::default());
         let error = control
