@@ -349,6 +349,14 @@ pub(crate) mod realtime {
             }
         }
 
+        pub(crate) fn step_length(&self) -> TickLength {
+            self.step_length
+        }
+
+        pub(crate) fn steps(&self) -> usize {
+            self.steps
+        }
+
         /// `None` past the last pattern.
         pub(crate) fn get(&self, index: usize) -> Option<Pattern<'_>> {
             let state = self.places.get(index)?;

@@ -89,7 +89,7 @@ pub(crate) mod realtime {
     use super::SequencerState;
     use crate::clock::TickPos;
     use crate::clock::realtime::TickRange;
-    use crate::pattern::realtime::{Pattern, PatternPool};
+    use crate::pattern::realtime::PatternPool;
     use crate::voice::Event;
 
     /// Only reads the state.
@@ -121,7 +121,7 @@ pub(crate) mod realtime {
                 .requested()
                 .and_then(|index| self.patterns.get(index));
             pattern.into_iter().flat_map(move |pattern| {
-                steps_starting_in(range, pattern).flat_map(move |(step, tick)| {
+                self.steps_starting_in(range).flat_map(move |(step, tick)| {
                     // Always one: every tick it finds is in the range.
                     range.frame_of(tick).into_iter().flat_map(move |offset| {
                         pattern.notes_on(step).map(move |note| Event::Play {
@@ -135,31 +135,27 @@ pub(crate) mod realtime {
                 })
             })
         }
-    }
 
-    /// Each step that starts in `range`, with its tick. Steps are counted on
-    /// from tick 0 past the last, and the count modulo the steps is the
-    /// pattern's step, so the pattern loops.
-    fn steps_starting_in(
-        range: TickRange,
-        pattern: Pattern<'_>,
-    ) -> impl Iterator<Item = (usize, TickPos)> {
-        let step_length = pattern.step_length();
-        let steps = pattern.steps();
-        // The division only narrows the search, a step either side; the
-        // filter decides by comparing ticks, as `TickRange::frame_of` does,
-        // so a step it keeps always has a frame.
-        let first_step = ((range.start - TickPos(0.0)) / step_length).floor() as usize;
-        let end_step = ((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1;
-        (first_step..end_step)
-            .map(move |step| (step, TickPos(0.0) + step_length * step))
-            .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
-            .map(move |(step, tick)| (step % steps, tick))
+        /// Each step that starts in `range`, with its tick. Steps are
+        /// counted on from tick 0 past the last, and the count modulo the
+        /// steps is the pattern's step, so the pattern loops.
+        fn steps_starting_in(&self, range: TickRange) -> impl Iterator<Item = (usize, TickPos)> {
+            let step_length = self.patterns.step_length();
+            let steps = self.patterns.steps();
+            // The division only narrows the search, a step either side; the
+            // filter decides by comparing ticks, as `TickRange::frame_of` does,
+            // so a step it keeps always has a frame.
+            let first_step = ((range.start - TickPos(0.0)) / step_length).floor() as usize;
+            let end_step = ((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1;
+            (first_step..end_step)
+                .map(move |step| (step, TickPos(0.0) + step_length * step))
+                .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
+                .map(move |(step, tick)| (step % steps, tick))
+        }
     }
 
     #[cfg(test)]
     mod tests {
-        use super::*;
         use crate::clock::{self, Tempo};
         use crate::format::FrameCount;
         use crate::pattern::{self, PatternsConfig};
@@ -172,8 +168,9 @@ pub(crate) mod realtime {
             let ties = (5990..6010).map(|n| (720_000.0 / (n as f64 + 0.5), 1));
             let sweep = (600..=2400).map(|tenths| (tenths as f64 / 10.0, 64));
             for (bpm, block) in ties.chain(sweep) {
-                let (_, patterns) = pattern::create(PatternsConfig::default());
-                let pattern = patterns.get(0).expect("the default has 4 patterns");
+                let config = PatternsConfig::default();
+                let (_, patterns) = pattern::create(config);
+                let (_, sequencer) = super::super::create(config.count, patterns);
                 let (control, mut clock) = clock::create();
                 control.set_tempo(Tempo::new(bpm).unwrap());
                 control.start();
@@ -183,7 +180,7 @@ pub(crate) mod realtime {
                 // One block past the last step, so a late one would show.
                 while (block_start as f64) < 17.0 * frames_per_step {
                     let range = clock.advance(FrameCount(block)).unwrap();
-                    for (step, tick) in steps_starting_in(range, pattern) {
+                    for (step, tick) in sequencer.steps_starting_in(range) {
                         let offset = range.frame_of(tick).expect("found in the range");
                         heard.push((step, block_start, offset.0));
                     }
