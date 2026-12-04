@@ -246,6 +246,8 @@ pub(crate) mod realtime {
         }
     }
 
+    /// Half-open, and each block's `end` is exactly the next one's `start`,
+    /// so every tick falls in one block's range.
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct TickRange {
         /// The tick at the block's first frame.
