@@ -4,7 +4,7 @@ use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
 use crate::audio::Audio;
-use crate::format::FrameCount;
+use crate::format::FramePos;
 
 /// One play, never reused, so a stale id names no voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,8 +23,8 @@ pub(crate) enum Event {
         audio: usize,
         /// 0 for a voice no id names, so no stop matches it.
         number: u32,
-        /// FrameCount into the block before it sounds.
-        offset: FrameCount,
+        /// From the block's first frame.
+        offset: FramePos,
         velocity: NonZeroU8,
     },
     Stop(VoiceId),
@@ -49,7 +49,7 @@ impl Voices {
         let event = Event::Play {
             audio: audio.place,
             number,
-            offset: FrameCount(0),
+            offset: FramePos(0),
             velocity: NonZeroU8::MAX,
         };
         self.producer.push(event).map_err(|_| VoiceError::Full)?;
@@ -95,7 +95,7 @@ pub(crate) mod realtime {
     use super::Event;
     use crate::audio::AudioBuffer;
     use crate::audio::realtime::AudioPool;
-    use crate::format::{ChannelLayout, FrameCount, StereoSample};
+    use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 
     /// A sounding voice; a free slot holds none.
     #[derive(Debug, Clone, Copy)]
@@ -106,7 +106,7 @@ pub(crate) mod realtime {
         /// steal.
         started: u64,
         playhead: FrameCount,
-        /// FrameCount of the next block to stay silent for before it sounds; 0
+        /// Frames of the next block to stay silent for before it sounds; 0
         /// once it has.
         wait: FrameCount,
         velocity: NonZeroU8,
@@ -199,7 +199,7 @@ pub(crate) mod realtime {
                         number,
                         started: self.started,
                         playhead: FrameCount(0),
-                        wait: offset,
+                        wait: offset - FramePos(0),
                         velocity,
                     });
                     self.started += 1;

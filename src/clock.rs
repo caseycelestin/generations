@@ -188,7 +188,7 @@ pub(crate) mod realtime {
         /// from it each block rather than added to, so rounding never builds
         /// up between tempo changes.
         anchor: Tick,
-        /// FrameCount run since `anchor`; still while paused.
+        /// Frames run since `anchor`; still while paused.
         since_anchor: FrameCount,
         /// Compared with the state's each block so a change is noticed.
         anchor_tempo: Tempo,
@@ -221,7 +221,7 @@ pub(crate) mod realtime {
             }
             let tempo = self.state.tempo();
             if tempo != self.anchor_tempo {
-                // FrameCount so far ran at the old tempo, so the anchor moves first.
+                // Frames so far ran at the old tempo, so the anchor moves first.
                 self.anchor = self.position();
                 self.since_anchor = FrameCount(0);
                 self.anchor_tempo = tempo;

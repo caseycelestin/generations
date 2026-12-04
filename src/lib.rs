@@ -92,7 +92,7 @@ pub struct Config {
     pub voice_events: usize,
     /// How many recorders can be armed at once.
     pub recorders: usize,
-    /// FrameCount each recorder holds that its drain has yet to take.
+    /// Frames each recorder holds that its drain has yet to take.
     pub ring_length: FrameCount,
     pub patterns: PatternsConfig,
 }
