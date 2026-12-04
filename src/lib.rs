@@ -66,7 +66,7 @@ pub use audio::{Audio, AudioPool, LoadError};
 pub use clock::{Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickPos};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
-pub use inputs::{Input, InputChannels, InputError, Inputs};
+pub use inputs::{Input, InputChannels, InputError, Inputs, MAX_INPUTS};
 pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
 pub use recording::{Chunk, RecordError, Recorder, Recorders, Recordings, Tap};
 pub use renderer::Renderer;
@@ -81,7 +81,7 @@ pub struct Config {
     /// The width of the capture `render` is handed each period, zero without
     /// an input device.
     pub capture_channels: usize,
-    /// How many inputs can be open at once.
+    /// How many inputs can be open at once; at most [`MAX_INPUTS`].
     pub inputs: usize,
     /// How many audio can be loaded at once.
     pub audio: usize,
@@ -131,8 +131,9 @@ pub struct Created {
 ///
 /// # Panics
 ///
-/// If `config.voices` is zero, or `config.patterns` has a step length or
-/// a step count not above zero, or more notes than 65,535.
+/// If `config.inputs` is above [`MAX_INPUTS`], `config.voices` is zero, or
+/// `config.patterns` has a step length or a step count not above zero, or
+/// more notes than 65,535.
 pub fn create(config: Config) -> Created {
     let Config {
         capture_channels,

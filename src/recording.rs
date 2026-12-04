@@ -6,6 +6,7 @@ use thiserror::Error;
 
 use crate::clock::TickPos;
 use crate::format::{FrameCount, StereoSample};
+use crate::inputs::MAX_INPUTS;
 use crate::renderer::BLOCK_LENGTH;
 
 /// Where in the render a recorder takes its audio.
@@ -84,6 +85,10 @@ impl RecordingState {
         Some((tap, start))
     }
 }
+
+// The public limits are the promise; the packing must hold them.
+const _: () = assert!(MAX_INPUTS <= 1 << RecordingState::INPUT_BITS);
+const _: () = assert!(TickPos::MAX.0 < RecordingState::NO_START);
 
 #[derive(Debug)]
 pub struct Recorders {

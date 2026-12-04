@@ -19,6 +19,12 @@ pub struct ClockPos(pub f64);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TickPos(pub u64);
 
+impl TickPos {
+    /// The last tick a recorder's start can hold in its 48 bits, all ones
+    /// being no start; 558 years away at `MAX_BPM`.
+    pub const MAX: Self = Self((1 << 48) - 2);
+}
+
 /// Exact below 2^53 ticks, past any tick a recorder can hold.
 impl From<TickPos> for ClockPos {
     fn from(tick: TickPos) -> Self {
