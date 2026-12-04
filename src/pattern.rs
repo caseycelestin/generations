@@ -363,6 +363,14 @@ pub(crate) mod realtime {
         }
     }
 
+    /// One note on a step, which gives it its time.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Note {
+        /// The place of the audio it plays, its track's.
+        pub(crate) audio: usize,
+        pub(crate) velocity: NonZeroU8,
+    }
+
     /// A read-only view of one pattern, with the sizes every pattern
     /// shares. Copied, not borrowed, so its iterators outlive it.
     #[derive(Debug, Clone, Copy)]
@@ -381,6 +389,27 @@ pub(crate) mod realtime {
 
         pub(crate) fn steps(self) -> usize {
             self.steps
+        }
+
+        /// Each note on `step`, across the tracks.
+        pub(crate) fn notes_on(self, step: usize) -> impl Iterator<Item = Note> + 'a {
+            let entries = self.entries;
+            let notes_per_step = self.notes_per_step;
+            let step_start = step * notes_per_step;
+            self.state.tracks.iter().flat_map(move |track| {
+                // A deactivated track yields no audio, so none of its notes.
+                track.audio().into_iter().flat_map(move |audio| {
+                    (step_start..step_start + notes_per_step).filter_map(move |slot| {
+                        let position = track.note(slot)?;
+                        // 0 if cleared since the position was read.
+                        let velocity = entries[position].velocity.load(Ordering::Relaxed);
+                        Some(Note {
+                            audio,
+                            velocity: NonZeroU8::new(velocity)?,
+                        })
+                    })
+                })
+            })
         }
 
         /// The steps that start in `range`, each with its frame in the block.
