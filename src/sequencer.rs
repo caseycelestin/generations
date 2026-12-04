@@ -114,19 +114,25 @@ pub(crate) mod realtime {
         /// A play for each note of the requested pattern that starts in
         /// `range`; none while no pattern is requested.
         pub(crate) fn events(&mut self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
-            // Checked against the count when set; `get` keeps a bad one from
-            // panicking here.
-            let pattern = self
-                .state
-                .requested()
-                .and_then(|index| self.patterns.get(index));
-            self.steps_starting_in(range).flat_map(move |(step, tick)| {
+            let steps = self.steps_starting_in(range);
+            let Self {
+                state,
+                patterns,
+                playing,
+            } = self;
+            // Only `playing` is written; the closures share the rest.
+            let (state, patterns) = (&**state, &*patterns);
+            steps
                 // Always one: every tick it finds is in the range.
-                let offset = range.frame_of(tick);
-                pattern
-                    .zip(offset)
-                    .into_iter()
-                    .flat_map(move |(pattern, offset)| {
+                .filter_map(move |(step, tick)| Some((step, range.frame_of(tick)?)))
+                .flat_map(move |(step, offset)| {
+                    if step == 0 {
+                        *playing = state.requested();
+                    }
+                    // Checked against the count when set; `get` keeps a bad
+                    // one from panicking here.
+                    let pattern = playing.and_then(|index| patterns.get(index));
+                    pattern.into_iter().flat_map(move |pattern| {
                         pattern.notes_on(step).map(move |note| Event::Play {
                             audio: note.audio,
                             // No id names a sequenced note.
@@ -135,13 +141,16 @@ pub(crate) mod realtime {
                             velocity: note.velocity,
                         })
                     })
-            })
+                })
         }
 
         /// Each step that starts in `range`, with its tick. Steps are
         /// counted on from tick 0 past the last, and the count modulo the
         /// steps is the pattern's step, so the pattern loops.
-        fn steps_starting_in(&self, range: TickRange) -> impl Iterator<Item = (usize, TickPos)> {
+        fn steps_starting_in(
+            &self,
+            range: TickRange,
+        ) -> impl Iterator<Item = (usize, TickPos)> + use<> {
             let step_length = self.patterns.step_length();
             let steps = self.patterns.steps();
             // The division only narrows the search, a step either side; the
