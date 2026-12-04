@@ -63,7 +63,7 @@ mod sequencer;
 mod voice;
 
 pub use audio::{Audio, AudioPool, LoadError};
-pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, TickLength, TickPos};
+pub use clock::{Clock, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickLength};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
@@ -760,7 +760,7 @@ mod tests {
             .recorders()
             .get(0)
             .unwrap()
-            .record_at(Tap::Input(0), TickPos(2.0))
+            .record_at(Tap::Input(0), ClockPos(2.0))
             .unwrap();
         control.clock().start();
         // Each captured frame holds its own index.
@@ -798,7 +798,7 @@ mod tests {
             .recorders()
             .get(0)
             .unwrap()
-            .record_at(Tap::MainOut, TickPos(1.0))
+            .record_at(Tap::MainOut, ClockPos(1.0))
             .unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
@@ -821,7 +821,7 @@ mod tests {
             .recorders()
             .get(0)
             .unwrap()
-            .record_at(Tap::MainOut, TickPos(0.0))
+            .record_at(Tap::MainOut, ClockPos(0.0))
             .unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
         assert_eq!(recordings.drain().count(), 0);
@@ -846,7 +846,7 @@ mod tests {
             ..Config::default()
         });
         let recorder = control.recorders().get(0).unwrap();
-        recorder.record_at(Tap::MainOut, TickPos(1000.0)).unwrap();
+        recorder.record_at(Tap::MainOut, ClockPos(1000.0)).unwrap();
         recorder.record(Tap::MainOut).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 

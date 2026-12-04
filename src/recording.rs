@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rtrb::{Consumer, RingBuffer};
 use thiserror::Error;
 
-use crate::clock::TickPos;
+use crate::clock::ClockPos;
 use crate::format::{FrameCount, StereoSample};
 use crate::renderer::BLOCK_LENGTH;
 
@@ -26,7 +26,7 @@ pub(crate) struct RecordingState {
     /// `create`. Read at each tap point, so a change lands on a block
     /// boundary; only a start tick falls inside a block.
     tap: AtomicU64,
-    /// The tick a take starts at, as `TickPos` bits, since there is no
+    /// The tick a take starts at, as `ClockPos` bits, since there is no
     /// atomic float. Negative infinity unless scheduled: before every
     /// tick, so a take starts as soon as its tap is set, clock running or
     /// not.
@@ -78,25 +78,25 @@ impl RecordingState {
     }
 
     /// `None` starts as soon as the tap is set, clock running or not.
-    fn set_start(&self, start: Option<TickPos>) {
+    fn set_start(&self, start: Option<ClockPos>) {
         let bits = start.map_or(f64::NEG_INFINITY, |start| start.0).to_bits();
         self.start.store(bits, Ordering::Relaxed);
     }
 
     /// `None` when not scheduled on the clock.
-    fn start(&self) -> Option<TickPos> {
+    fn start(&self) -> Option<ClockPos> {
         // Acquire: so a tap read after it is not read before it.
         let start = f64::from_bits(self.start.load(Ordering::Acquire));
         if start == f64::NEG_INFINITY {
             return None;
         }
-        Some(TickPos(start))
+        Some(ClockPos(start))
     }
 
     /// The tap and its start as control set them together; `None` when not
     /// recording. The tap is read on both sides of the start, so a start
     /// read while control changes both is never paired with the other tap.
-    fn snapshot(&self) -> Option<(Tap, Option<TickPos>)> {
+    fn snapshot(&self) -> Option<(Tap, Option<ClockPos>)> {
         // Two tries, so a control side changing the tap nonstop cannot hold
         // the renderer here.
         for _ in 0..2 {
@@ -192,7 +192,7 @@ impl Recorder<'_> {
     /// once `start` has passed; waits while the clock is not running. On a
     /// recorder already armed or recording it replaces what was set, and
     /// nothing is recorded until `start`. Refused for an input past the last.
-    pub fn record_at(&self, tap: Tap, start: TickPos) -> Result<(), RecordError> {
+    pub fn record_at(&self, tap: Tap, start: ClockPos) -> Result<(), RecordError> {
         self.check(tap)?;
         // The start first: the tap publishes it.
         self.state.set_start(Some(start));
