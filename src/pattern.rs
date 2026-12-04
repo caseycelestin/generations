@@ -375,6 +375,14 @@ pub(crate) mod realtime {
     }
 
     impl<'a> Pattern<'a> {
+        pub(crate) fn step_length(self) -> TickLength {
+            self.step_length
+        }
+
+        pub(crate) fn steps(self) -> usize {
+            self.steps
+        }
+
         /// The steps that start in `range`, each with its frame in the block.
         /// Steps count from tick 0 and stop at the last, so the pattern
         /// plays once.

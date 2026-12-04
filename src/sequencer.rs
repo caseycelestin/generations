@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use thiserror::Error;
 
+use crate::pattern::realtime::PatternPool;
+
 /// Shared by the sequencer and the renderer. Only the control side stores it.
 #[derive(Debug)]
 pub(crate) struct SequencerState {
@@ -67,9 +69,12 @@ pub enum SequencerError {
     NoSuchPattern,
 }
 
-pub(crate) fn create(pattern_count: usize) -> (Sequencer, realtime::Sequencer) {
+pub(crate) fn create(
+    pattern_count: usize,
+    patterns: PatternPool,
+) -> (Sequencer, realtime::Sequencer) {
     let state = Arc::new(SequencerState::new());
-    let realtime = realtime::Sequencer::new(Arc::clone(&state));
+    let realtime = realtime::Sequencer::new(Arc::clone(&state), patterns);
     let sequencer = Sequencer {
         state,
         pattern_count,
@@ -82,33 +87,52 @@ pub(crate) mod realtime {
 
     use super::SequencerState;
     use crate::clock::realtime::TickRange;
-    use crate::pattern::realtime::PatternPool;
+    use crate::clock::{TickLength, TickPos};
+    use crate::pattern::realtime::{Pattern, PatternPool};
     use crate::voice::Event;
 
     /// Only reads the state.
     #[derive(Debug)]
     pub(crate) struct Sequencer {
         state: Arc<SequencerState>,
+        patterns: PatternPool,
     }
 
     impl Sequencer {
-        pub(super) fn new(state: Arc<SequencerState>) -> Self {
-            Self { state }
+        pub(super) fn new(state: Arc<SequencerState>, patterns: PatternPool) -> Self {
+            Self { state, patterns }
         }
 
         /// A play for each note of the active pattern that starts in
         /// `range`; none while no pattern is active.
-        pub(crate) fn notes<'a>(
-            &self,
-            range: TickRange,
-            patterns: &'a PatternPool,
-        ) -> impl Iterator<Item = Event> + use<'a> {
+        pub(crate) fn notes(&self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
             // Checked against the count when set; `get` keeps a bad one from
             // panicking here.
-            let pattern = self.state.active().and_then(|index| patterns.get(index));
+            let pattern = self
+                .state
+                .active()
+                .and_then(|index| self.patterns.get(index));
             pattern
                 .into_iter()
                 .flat_map(move |pattern| pattern.notes(range))
         }
+    }
+
+    /// Each step that starts in `range`, with its tick, counting from tick 0
+    /// and stopping at the last so a pattern plays once.
+    fn steps_starting_in(
+        range: TickRange,
+        pattern: Pattern<'_>,
+    ) -> impl Iterator<Item = (usize, TickPos)> {
+        let step_length = pattern.step_length();
+        let steps = pattern.steps();
+        // The division only narrows the search, a step either side; the
+        // filter decides by comparing ticks, as `TickRange::frame_of` does,
+        // so a step it keeps always has a frame.
+        let first = (range.start.0 / step_length.0).floor() as usize;
+        let last = ((range.end.0 / step_length.0).ceil() as usize + 1).min(steps);
+        (first..last)
+            .map(move |step| (step, TickPos(0.0) + TickLength(step as f64 * step_length.0)))
+            .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
     }
 }
