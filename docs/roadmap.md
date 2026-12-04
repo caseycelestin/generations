@@ -25,13 +25,10 @@ crate (`cargo doc --open`); how it got this way is in git.
 
 ## Next
 
-1. **Steps found in music time:** the clock turns a tick back into a
-   frame of the block, the sequencer finds the steps in a `TickRange`
-   using ticks alone, and `TickRange` drops its frame count. Fixes a
-   step on a half-frame tie playing twice or not at all. Not built.
-2. **Looping and switching:** a pattern played again at its end, and the
+1. **Looping and switching:** a pattern played again at its end, and the
    next one queued to start there. Patterns all have one length, so their
-   ends fall on fixed ticks and need no anchor. Not built.
+   ends fall on fixed ticks and need no start tick of their own. Not
+   built.
 
 ## Open questions
 
@@ -250,17 +247,22 @@ might be tried again.
   plug-in its transport. It is half-open, and each block's end is stored
   as the next one's start, so every tick falls in exactly one block; a
   start and a length were rejected, since the sum can miss the next
-  start by a rounding. It still carries the block's frame count until the
-  clock converts ticks back to frames.
-- **Only the clock converts between audio and music time,** frames to
-  ticks each block and a tick back to a frame of the block; the sequencer
-  works in ticks alone. A step goes to the block whose range holds its
-  tick and lands on the frame at or before it, up to a frame early. The
-  step search today shifts each block half a frame to land a step on its
-  nearest frame, and the shift worked out per block lets a step on a tie
-  play twice or not at all; rounding down needs no shift. Not built.
-- **The position is worked out from an anchor,** the tick where the
-  current tempo began plus the frames since, so rounding never builds up
+  start by a rounding. It also carries the block's frame count and
+  tempo, so a tick in it converts to a frame from the range alone;
+  converting from the clock's own position was tried and dropped as
+  hidden state.
+- **Only the clock module converts between audio and music time:** the
+  clock turns frames to ticks each block, and `TickRange::frame_of` a
+  tick back to the nearest frame of the block. The sequencer finds steps
+  by comparing ticks and passes the frame on. Which block a step plays in
+  is decided by its tick alone, so it plays exactly once; only its frame
+  is rounded. A tick in a block's last half frame is held on that block's
+  last frame, at most a frame early. Shifting each block's window half a
+  frame was dropped: worked out per block, the windows did not meet, and
+  a step on a tie played twice or not at all. Rounding down was dropped
+  too: float error put a step exactly on a frame one frame early.
+- **The position is worked out from where the tempo last changed:** the
+  tick where the current tempo began plus the frames since, so rounding never builds up
   between tempo changes. Adding each block's ticks was rejected for
   drift.
 - **One clock, a state made at `create` that both sides hold,** with
@@ -291,8 +293,8 @@ might be tried again.
   at load, and every pattern running in phase with the clock and only
   muted or unmuted, were rejected.
 - **Step length, steps and notes per step are set once, the same for
-  every pattern,** in `PatternsConfig`; only the renderer keeps the step
-  length. A per-pattern or per-track length may come later as an
+  every pattern,** in `PatternsConfig`; only the audio thread uses the
+  step length, read from the `Pattern` view. A per-pattern or per-track length may come later as an
   override. A count of the tracks a pattern uses was rejected: an unused
   track is an empty one.
 - **A pattern holds tracks, each naming one audio by its place,** or
@@ -329,13 +331,15 @@ might be tried again.
 - **The sequencer hands voices the same events the control side does,**
   after the control side's, so a sequenced note steals last. It is not
   given `Voices`, so it only reads patterns and the clock.
-- **Notes come out as an iterator** the renderer loops over into voices:
-  `sequencer.notes(range, &patterns)` reads a read-only `Pattern` view.
+- **Events come out as an iterator** the renderer loops over into voices:
+  `sequencer.events(range)` reads the active pattern through a read-only
+  `Pattern` view over the pattern pool it holds. The pattern gives the
+  notes on a step, with no time or voice types; the sequencer makes each
+  a play at its step's frame.
   A closure passed in was rejected, since it read as a hook for changing
   events; a buffer voices read, for needing a capacity at `create`.
-- **A step lands on its nearest frame, in exactly one block:** each
-  block's window of ticks is shifted half a frame earlier at both ends,
-  and the step's offset rounded within it. Steps count from tick 0 and
+- **A step plays in the block whose range holds its tick,** on its
+  nearest frame, as the clock bullet says. Steps count from tick 0 and
   stop at the last, so a pattern plays once. "Player" was dropped as a
   name, since outside the pattern module it read as anything that plays.
 
