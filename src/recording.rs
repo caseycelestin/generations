@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rtrb::{Consumer, RingBuffer};
 use thiserror::Error;
 
+use crate::clock::TickPos;
 use crate::format::{FrameCount, StereoSample};
 use crate::renderer::BLOCK_LENGTH;
 
@@ -24,6 +25,11 @@ pub(crate) struct RecordingState {
     /// store: the kind in the top `KIND_BITS`, the index below. No tap at
     /// `create`. Read once per block, so a change lands on a block boundary.
     tap: AtomicU64,
+    /// The tick a take starts at, as `TickPos` bits, since there is no
+    /// atomic float. Negative infinity unless scheduled: before every
+    /// tick, so a take starts as soon as its tap is set, clock running or
+    /// not.
+    start: AtomicU64,
 }
 
 impl RecordingState {
@@ -39,6 +45,7 @@ impl RecordingState {
     fn new() -> Self {
         Self {
             tap: AtomicU64::new(Self::NO_TAP << Self::INDEX_BITS),
+            start: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
         }
     }
 
@@ -65,6 +72,15 @@ impl RecordingState {
             Self::INPUT => Some(Tap::Input(index)),
             _ => unreachable!("only `set_tap` stores a tap"),
         }
+    }
+
+    /// `None` when not scheduled on the clock.
+    fn start(&self) -> Option<TickPos> {
+        let start = f64::from_bits(self.start.load(Ordering::Relaxed));
+        if start == f64::NEG_INFINITY {
+            return None;
+        }
+        Some(TickPos(start))
     }
 }
 
@@ -228,7 +244,8 @@ pub(crate) mod realtime {
     use rtrb::Producer;
 
     use super::{Chunk, RecordingState, Tap};
-    use crate::format::{FrameCount, StereoSample};
+    use crate::clock::realtime::TickRange;
+    use crate::format::{FrameCount, FramePos, StereoSample};
     use crate::renderer::BLOCK_LENGTH;
 
     #[derive(Debug)]
@@ -268,12 +285,17 @@ pub(crate) mod realtime {
         /// lands on a block boundary. One chunk per recorder recording
         /// `tap`; a chunk that does not fit is added to its recorder's
         /// `lost` instead.
-        pub(crate) fn record(&mut self, tap: Tap, block: &[StereoSample]) {
+        pub(crate) fn record(
+            &mut self,
+            tap: Tap,
+            block: &[StereoSample],
+            range: Option<TickRange>,
+        ) {
             for (index, recorder) in self.recorders.iter_mut().enumerate() {
                 let recording = recorder.state.tap();
                 // Stopped with frames lost: a chunk of no audio carries the
                 // count, so it is not put on the recorder's next take.
-                if recording.is_none() && recorder.lost.0 > 0 {
+                if recording.is_none() && recorder.lost > FrameCount(0) {
                     let chunk = Chunk {
                         recorder: index,
                         lost: recorder.lost,
@@ -288,17 +310,28 @@ pub(crate) mod realtime {
                 if recording != Some(tap) {
                     continue;
                 }
+                let offset = match (range, recorder.state.start()) {
+                    (_, None) => FramePos(0),
+                    // Scheduled on a clock not running: waits for it.
+                    (None, Some(_)) => continue,
+                    (Some(range), Some(start)) if start < range.start => FramePos(0),
+                    (Some(range), Some(start)) => match range.frame_of(start) {
+                        Some(frame) => frame,
+                        None => continue,
+                    },
+                };
+                let audio = &block[offset.0..];
                 let mut samples = [[0.0; 2]; BLOCK_LENGTH.0];
-                samples[..block.len()].copy_from_slice(block);
+                samples[..audio.len()].copy_from_slice(audio);
                 let chunk = Chunk {
                     recorder: index,
                     lost: recorder.lost,
-                    frames: FrameCount(block.len()),
+                    frames: FrameCount(audio.len()),
                     samples,
                 };
                 match self.producer.push(chunk) {
                     Ok(()) => recorder.lost = FrameCount(0),
-                    Err(_) => recorder.lost.0 += block.len(),
+                    Err(_) => recorder.lost += FrameCount(audio.len()),
                 }
             }
         }
