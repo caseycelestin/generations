@@ -276,7 +276,7 @@ pub(crate) mod realtime {
         }
 
         #[test]
-        fn a_started_clock_begins_at_zero_and_its_spans_meet() {
+        fn a_started_clock_begins_at_zero_and_its_ranges_meet() {
             let (control, mut clock) = create();
             control.start();
             let first = clock.advance(FrameCount(64)).unwrap();
@@ -290,8 +290,8 @@ pub(crate) mod realtime {
         fn a_second_at_120_bpm_covers_two_beats() {
             let (control, mut clock) = create();
             control.start();
-            let span = clock.advance(SECOND).unwrap();
-            assert_near(span.end, 2.0 * 960.0);
+            let range = clock.advance(SECOND).unwrap();
+            assert_near(range.end, 2.0 * 960.0);
         }
 
         #[test]
@@ -322,8 +322,8 @@ pub(crate) mod realtime {
             let (control, mut clock) = create();
             control.set_tempo(Tempo::new(60.0).unwrap());
             control.start();
-            let span = clock.advance(SECOND).unwrap();
-            assert_near(span.end, 960.0);
+            let range = clock.advance(SECOND).unwrap();
+            assert_near(range.end, 960.0);
         }
     }
 }

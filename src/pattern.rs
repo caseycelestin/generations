@@ -375,12 +375,12 @@ pub(crate) mod realtime {
     }
 
     impl<'a> Pattern<'a> {
-        /// The steps that start in `span`, each with its frame in the block.
+        /// The steps that start in `range`, each with its frame in the block.
         /// Steps count from tick 0 and stop at the last, so the pattern
         /// plays once.
-        fn steps_in(self, span: TickRange) -> impl Iterator<Item = (usize, FramePos)> {
-            let length = span.length.0;
-            let ticks = span.end.0 - span.start.0;
+        fn steps_in(self, range: TickRange) -> impl Iterator<Item = (usize, FramePos)> {
+            let length = range.length.0;
+            let ticks = range.end.0 - range.start.0;
             let step_length = self.step_length.0;
             // Half a frame earlier at both ends, so a step goes to the block
             // holding its nearest frame, and to no other.
@@ -389,8 +389,8 @@ pub(crate) mod realtime {
             } else {
                 ticks / length as f64 / 2.0
             };
-            let window_start = span.start.0 - half_frame;
-            let window_end = span.end.0 - half_frame;
+            let window_start = range.start.0 - half_frame;
+            let window_end = range.end.0 - half_frame;
             let first = (window_start / step_length).ceil().max(0.0) as usize;
             let last = ((window_end / step_length).ceil().max(0.0) as usize).min(self.steps);
             // Empty when the clock did not move.
@@ -401,17 +401,17 @@ pub(crate) mod realtime {
             };
             steps.map(move |step| {
                 let tick = step as f64 * step_length;
-                let frame = ((tick - span.start.0) / ticks * length as f64 + 0.5).floor();
+                let frame = ((tick - range.start.0) / ticks * length as f64 + 0.5).floor();
                 // Inside the block by the window, unless rounding says not.
                 (step, FramePos((frame as usize).min(length - 1)))
             })
         }
 
-        /// A play for each note on a step that starts in `span`.
-        pub(crate) fn notes(self, span: TickRange) -> impl Iterator<Item = Event> + 'a {
+        /// A play for each note on a step that starts in `range`.
+        pub(crate) fn notes(self, range: TickRange) -> impl Iterator<Item = Event> + 'a {
             let entries = self.entries;
             let notes_per_step = self.notes_per_step;
-            self.steps_in(span).flat_map(move |(step, offset)| {
+            self.steps_in(range).flat_map(move |(step, offset)| {
                 self.state.tracks.iter().flat_map(move |track| {
                     let first = step * notes_per_step;
                     // A deactivated track yields no audio, so none of its
@@ -446,13 +446,13 @@ pub(crate) mod realtime {
         /// from the block's start; steps are the default 240 ticks.
         fn steps_in(start: f64, length: usize) -> Vec<(usize, FramePos)> {
             let (_, patterns) = create(PatternsConfig::default());
-            let span = TickRange {
+            let range = TickRange {
                 start: TickPos(start),
                 end: TickPos(start + length as f64),
                 length: FrameCount(length),
             };
             let pattern = patterns.get(0).expect("the default has 4 patterns");
-            pattern.steps_in(span).collect()
+            pattern.steps_in(range).collect()
         }
 
         #[test]

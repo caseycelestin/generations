@@ -85,14 +85,14 @@ impl Renderer {
         for (out_block, capture_block) in blocks(out, capture, self.capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
-            let span = self.clock.advance(FrameCount(out_block.len()));
+            let range = self.clock.advance(FrameCount(out_block.len()));
             self.pool.receive();
             self.pool.unload();
             self.voices.receive();
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.
-            if let Some(span) = span {
-                for event in self.sequencer.notes(span, &self.patterns) {
+            if let Some(range) = range {
+                for event in self.sequencer.notes(range, &self.patterns) {
                     self.voices.handle(event);
                 }
             }
