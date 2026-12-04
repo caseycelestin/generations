@@ -309,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pattern_plays_once_each_note_on_its_frame() {
+    fn a_pattern_loops_each_note_on_its_frame() {
         // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
         let (mut control, mut renderer) = create(Config {
             patterns: PatternsConfig {
@@ -334,14 +334,14 @@ mod tests {
         let mut out = vec![0.0; 1700 * 2];
         renderer.render(&[], &mut out);
 
-        // Step 16 would be frame 1600, were the pattern to loop.
+        // The second pass starts at frame 1600, step 0 again.
         let heard: Vec<usize> = out
             .chunks(2)
             .enumerate()
             .filter(|(_, frame)| frame[0] != 0.0)
             .map(|(index, _)| index)
             .collect();
-        assert_eq!(heard, [0, 100, 1500]);
+        assert_eq!(heard, [0, 100, 1500, 1600]);
     }
 
     #[test]
