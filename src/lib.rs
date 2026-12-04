@@ -632,4 +632,166 @@ mod tests {
 
         assert_eq!(out, [0.5; 4 * 2]);
     }
+
+    #[test]
+    fn there_is_no_recorder_past_the_last() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
+            recorders: 1,
+            ..Config::default()
+        });
+        assert!(control.recorders().get(0).is_some());
+        assert!(control.recorders().get(1).is_none());
+    }
+
+    #[test]
+    fn recording_an_input_past_the_last_is_refused() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
+            inputs: 1,
+            recorders: 1,
+            ..Config::default()
+        });
+        let recorder = control.recorders().get(0).unwrap();
+        assert_eq!(
+            recorder.record(Tap::Input(1)),
+            Err(RecordError::NoSuchInput)
+        );
+        assert_eq!(recorder.record(Tap::Input(0)), Ok(()));
+        assert_eq!(recorder.record(Tap::MainOut), Ok(()));
+    }
+
+    #[test]
+    fn nothing_is_recorded_until_asked() {
+        let Created {
+            mut renderer,
+            mut recordings,
+            ..
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        assert_eq!(recordings.drain().count(), 0);
+    }
+
+    #[test]
+    fn each_recorder_takes_only_its_tap() {
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            capture_channels: 1,
+            inputs: 1,
+            recorders: 2,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        // Not monitored, so the input is recorded but the main out is silent.
+        control
+            .inputs()
+            .get(0)
+            .unwrap()
+            .set_channels(mono(0))
+            .unwrap();
+        let recorders = control.recorders();
+        recorders.get(0).unwrap().record(Tap::Input(0)).unwrap();
+        recorders.get(1).unwrap().record(Tap::MainOut).unwrap();
+        renderer.render(&[0.5; 4], &mut [0.0; 4 * 2]);
+
+        let chunks: Vec<Chunk> = recordings.drain().collect();
+        assert_eq!(chunks.len(), 2);
+        let input = chunks.iter().find(|chunk| chunk.recorder == 0).unwrap();
+        let main_out = chunks.iter().find(|chunk| chunk.recorder == 1).unwrap();
+        assert_eq!(input.audio(), [[0.5; 2]; 4]);
+        assert_eq!(main_out.audio(), [[0.0; 2]; 4]);
+    }
+
+    #[test]
+    fn a_stopped_recorder_records_nothing_more() {
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        let recorder = control.recorders().get(0).unwrap();
+        recorder.record(Tap::MainOut).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        recorder.stop();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
+        assert_eq!(frames, 4);
+    }
+
+    #[test]
+    fn frames_a_full_ring_drops_are_counted_on_the_next_chunk_in() {
+        // Room for one chunk.
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        control
+            .recorders()
+            .get(0)
+            .unwrap()
+            .record(Tap::MainOut)
+            .unwrap();
+        for _ in 0..3 {
+            renderer.render(&[], &mut [0.0; 4 * 2]);
+        }
+        let first: Vec<Chunk> = recordings.drain().collect();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].lost, FrameCount(0));
+
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        let next: Vec<Chunk> = recordings.drain().collect();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].lost, FrameCount(8));
+        assert_eq!(next[0].audio().len(), 4);
+    }
+
+    #[test]
+    fn frames_lost_at_a_takes_end_come_on_a_chunk_of_no_audio() {
+        // Room for one chunk.
+        let Created {
+            mut control,
+            mut renderer,
+            mut recordings,
+        } = create(Config {
+            recorders: 1,
+            ring_length: FrameCount(64),
+            ..Config::default()
+        });
+        let recorder = control.recorders().get(0).unwrap();
+        recorder.record(Tap::MainOut).unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        recorder.stop();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        assert_eq!(recordings.drain().count(), 1);
+
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        let end: Vec<Chunk> = recordings.drain().collect();
+        assert_eq!(end.len(), 1);
+        assert_eq!(end[0].lost, FrameCount(4));
+        assert!(end[0].audio().is_empty());
+    }
 }
