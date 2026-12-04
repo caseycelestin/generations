@@ -442,47 +442,39 @@ mod tests {
     }
 
     #[test]
-    fn an_open_is_refused_while_every_input_is_open() {
+    fn there_is_no_input_past_the_last() {
         let (mut control, _renderer) = create(Config {
-            capture_channels: 1,
             inputs: 1,
             ..Config::default()
         });
-        let _open = control.inputs().open(mono(0)).unwrap();
-        assert!(matches!(
-            control.inputs().open(mono(0)),
-            Err(InputError::Full)
-        ));
+        assert!(control.inputs().get(0).is_some());
+        assert!(control.inputs().get(1).is_none());
     }
 
     #[test]
-    fn without_capture_channels_every_open_is_refused() {
+    fn without_capture_channels_every_set_is_refused() {
         let (mut control, _renderer) = create(Config {
             inputs: 1,
             ..Config::default()
         });
-        assert!(matches!(
-            control.inputs().open(mono(0)),
-            Err(InputError::NoSuchChannel)
-        ));
+        let input = control.inputs().get(0).unwrap();
+        assert_eq!(input.set_channels(mono(0)), Err(InputError::NoSuchChannel));
     }
 
     #[test]
     fn a_channel_past_the_device_is_refused() {
         let (mut control, _renderer) = create(Config {
             capture_channels: 2,
-            inputs: 2,
+            inputs: 1,
             ..Config::default()
         });
-        assert!(matches!(
-            control.inputs().open(mono(2)),
+        let input = control.inputs().get(0).unwrap();
+        assert_eq!(input.set_channels(mono(2)), Err(InputError::NoSuchChannel));
+        assert_eq!(
+            input.set_channels(stereo(0, 2)),
             Err(InputError::NoSuchChannel)
-        ));
-        assert!(matches!(
-            control.inputs().open(stereo(0, 2)),
-            Err(InputError::NoSuchChannel)
-        ));
-        assert!(control.inputs().open(mono(1)).is_ok());
+        );
+        assert_eq!(input.set_channels(mono(1)), Ok(()));
     }
 
     #[test]
@@ -492,34 +484,46 @@ mod tests {
             inputs: 4,
             ..Config::default()
         });
-        let stereo = [
-            control.inputs().open(stereo(0, 1)).unwrap(),
-            control.inputs().open(stereo(2, 3)).unwrap(),
-        ];
-        renderer.render(&[0.0; 4 * 4], &mut [0.0; 4 * 2]);
-
-        for input in stereo {
-            drop(input);
+        // Powers of two, so every sum is exact.
+        let capture = [1.0 / 16.0, 1.0 / 8.0, 1.0 / 4.0, 1.0 / 2.0];
+        let inputs = control.inputs();
+        for index in 0..4 {
+            inputs.get(index).unwrap().set_monitoring(true);
         }
-        renderer.render(&[0.0; 4 * 4], &mut [0.0; 4 * 2]);
+        inputs.get(0).unwrap().set_channels(stereo(0, 1)).unwrap();
+        inputs.get(1).unwrap().set_channels(stereo(2, 3)).unwrap();
+        let mut out = [0.0; 2];
+        renderer.render(&capture, &mut out);
+        assert_eq!(out, [5.0 / 16.0, 10.0 / 16.0]);
 
-        let mono: Result<Vec<Input>, _> = (0..4)
-            .map(|channel| control.inputs().open(mono(channel)))
-            .collect();
-        assert_eq!(mono.map(|held| held.len()), Ok(4));
+        for channel in 0..4 {
+            inputs
+                .get(channel)
+                .unwrap()
+                .set_channels(mono(channel))
+                .unwrap();
+        }
+        renderer.render(&capture, &mut out);
+        assert_eq!(out, [15.0 / 16.0; 2]);
     }
 
     #[test]
-    fn a_dropped_input_gives_its_place_back() {
+    fn a_cleared_input_is_silent() {
         let (mut control, mut renderer) = create(Config {
             capture_channels: 1,
             inputs: 1,
             ..Config::default()
         });
-        let open = control.inputs().open(mono(0)).unwrap();
-        drop(open);
-        renderer.render(&[0.0; 4], &mut [0.0; 4 * 2]);
-        assert!(control.inputs().open(mono(0)).is_ok());
+        let input = control.inputs().get(0).unwrap();
+        input.set_channels(mono(0)).unwrap();
+        input.set_monitoring(true);
+        let mut out = [0.0; 4 * 2];
+        renderer.render(&[0.5; 4], &mut out);
+        assert_eq!(out, [0.5; 4 * 2]);
+
+        input.clear_channels();
+        renderer.render(&[0.5; 4], &mut out);
+        assert_eq!(out, [0.0; 4 * 2]);
     }
 
     #[test]
@@ -529,7 +533,8 @@ mod tests {
             inputs: 1,
             ..Config::default()
         });
-        let mut input = control.inputs().open(mono(0)).unwrap();
+        let input = control.inputs().get(0).unwrap();
+        input.set_channels(mono(0)).unwrap();
         let mut out = [0.0; 4 * 2];
         renderer.render(&[0.5; 4], &mut out);
         assert_eq!(out, [0.0; 4 * 2]);

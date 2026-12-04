@@ -7,12 +7,12 @@ crate (`cargo doc --open`); how it got this way is in git.
 ## Built
 
 - **The engine:** a duplex `Renderer` driven by the caller's device, and a
-  `Control` that loads audio, opens inputs, arms recorders and edits
+  `Control` that loads audio, sets inputs, arms recorders and edits
   patterns.
   - Loaded audio, played and stopped through `control.voices()`, each
     audio with voices of its own, mixed in blocks to a stereo main out.
-  - Inputs from capture channels, each heard through the main out when
-    monitored.
+  - Inputs set to capture channels through `control.inputs()`, each
+    heard through the main out when monitored.
   - Recording the main out, streamed to a drain the caller runs.
   - A sequencer clock, started, paused, stopped and set to a tempo through
     `control.clock()`, that moves on each block.
@@ -29,17 +29,18 @@ Nothing chosen yet.
 
 ## Open questions
 
-- **How a tap names an input.** Inputs are now states both sides hold, so
-  a tap can be plain data. Open: whether it names a place, a count bumped
-  on each open, or the state itself, and how it notices its input closing
-  and the place reopening. Recording an input waits on this.
+- **How a take records an input.** Inputs are now places named by index,
+  so a tap can be plain data naming one, and a cleared input is silence
+  to it. Open: whether the tap is chosen at `arm` or at each `record`, and
+  whether a take whose input is cleared records silence or ends.
+  Recording an input waits on this.
 - **What else lives on the audio thread.** Loaded audio, the clock,
   patterns and voices now do, and a press is an event sent to it. Open:
   whether mixer and effect settings follow, the control side editing that
   state and supplying its memory.
-- **Handles or places changed by verbs.** `Audio`, `Input` and
-  `Recorder` are owned handles that give their place back on drop;
-  patterns and the clock are places that always exist, changed by verbs
+- **Handles or places changed by verbs.** `Audio` and `Recorder` are
+  owned handles that give their place back on drop; inputs, patterns and
+  the clock are places that always exist, changed by verbs
   through a borrow, and a voice is named by a `Copy` id. With `play` off
   `Audio`, its handle only proves the audio is loaded, names this load
   rather than its place, and unloads on drop. A generational `AudioId`
@@ -109,15 +110,18 @@ might be tried again.
 - **The render side never waits:** no disk, lock, allocation or error
   path, and frame counts rather than a device clock, so the same `render` runs
   offline.
-- **Inputs are states made at `create` that both sides hold for the whole
-  run,** as recorders are, opened through `control.inputs()`. `open`
-  writes a free state's channels and publishes it open; dropping the
-  handle requests the close, and only the renderer moves it back to idle,
-  so a place is never rewritten while the renderer reads it. Rejected: a
-  one-way ring from a pool, which kept a tap from being plain data, and a
-  renderer-gone error, which recorders do without.
+- **Inputs are places made at `create` that always exist,** as patterns
+  are: `control.inputs().get(i)` hands out a borrowed view whose
+  `set_channels`, `clear_channels` and `set_monitoring` each store one
+  atomic, read by the renderer each block. An input owns no memory, so
+  nothing is handed out or given back. The pair of channels is packed
+  into one atomic, or a value for none, so a change is never read half
+  done; two atomics were weighed and dropped for a block of mixed
+  channels. Rejected: an owned `Input` handle taking a free place, with a
+  lifecycle so a place was never rewritten while read, and before it a
+  one-way ring from a pool, which kept a tap from being plain data.
 - **Loaded audio is states made at `create` that both sides hold for the
-  whole run,** as inputs are, loaded through `control.audio()`. `load`
+  whole run,** as recorders are, loaded through `control.audio()`. `load`
   checks for whole frames, then a free place, and sends the buffer with
   the place's index over a one-way ring; the control side keeps a clone,
   so the renderer's is never the last. A place is free once only the two
@@ -129,16 +133,20 @@ might be tried again.
 - **One set of names on both sides:** `AudioPool`, `Audio` (the handle)
   and `Voices`. Rejected: `LoadedAudio` for the handle, and `VoicePool`,
   since the control side holds no voices.
+- **A pool is a stock of interchangeable things,** where a request takes
+  any free one: `AudioPool` and `NotePool`. Fixed places the caller names
+  by index are a plain plural, so `Inputs`, not `InputPool`. `PatternPool`
+  predates the rule; whether it becomes `Patterns` is open.
 - **Each struct does its own work.** A pool only delegates: an audio
   loads and unloads itself, and a voice renders itself, while `Voices`
   alone frees its slots.
-- **Dropping `Control` leaves the renderer as it was:** inputs and loaded
-  audio still held keep sounding. So the renderer's drop of a buffer is
+- **Dropping `Control` leaves the renderer as it was:** inputs as set and
+  loaded audio still held keep sounding. So the renderer's drop of a buffer is
   never the last, `Control`'s drop is to leak the pool's clones while the
   renderer exists; handing the pool over on one more ring would avoid
   the leak. Not built.
-- **A verb lives on the thing it acts on.** Handles (`Audio`, `Input`,
-  `Recorder`, `Drain`) carry their own verbs and errors and never hold a
+- **A verb lives on the thing it acts on.** Handles (`Audio`, `Recorder`,
+  `Drain`) carry their own verbs and errors and never hold a
   `Control`; every check comes before anything is sent. Dropping one ends
   what it holds, so each is `must_use`. `play` and `stop` live on
   `Voices`, which holds the voice ring's one producer: the ring is
@@ -181,10 +189,11 @@ might be tried again.
   A master gain or limiter goes before the clip.
 - **Inputs name capture channels and own none,** always a left and a
   right; a mono source names one channel twice. `Mono` and `Stereo` were
-  dropped: they render the same. Every open input renders each block
-  whether heard or not, so it can be recorded unmonitored once input taps
-  return; opens and closes land on block boundaries, and monitoring is off
-  at every open.
+  dropped: they render the same. Every input with channels renders each
+  block whether heard or not, so it can be recorded unmonitored once input
+  taps return. A change lands on a block boundary. Monitoring is off at
+  `create` and its own setting: changing or clearing channels leaves it as
+  it was.
 - **Recording streams.** `create` makes `recorders`, each a state and a
   ring of `ring_length` that both sides hold for the whole run; the
   renderer pushes the main out after the clip, and the caller drains it.

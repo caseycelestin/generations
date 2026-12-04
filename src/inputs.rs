@@ -1,30 +1,7 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use thiserror::Error;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum Lifecycle {
-    /// Free for `open`.
-    Idle,
-    /// Rendered each block from its channels.
-    Open,
-    /// Its handle is gone; only the renderer moves it on, to `Idle`, once
-    /// it no longer reads its channels.
-    CloseRequested,
-}
-
-impl Lifecycle {
-    fn from_u8(value: u8) -> Self {
-        match value {
-            v if v == Self::Idle as u8 => Self::Idle,
-            v if v == Self::Open as u8 => Self::Open,
-            v if v == Self::CloseRequested as u8 => Self::CloseRequested,
-            _ => unreachable!("only a Lifecycle is stored"),
-        }
-    }
-}
 
 /// The capture device's channels an input reads, counted from zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,68 +12,57 @@ pub struct InputChannels {
 
 #[derive(Debug)]
 pub(crate) struct InputState {
-    /// Capture channels; a mono source names the same one twice.
-    left: AtomicUsize,
-    right: AtomicUsize,
-    /// A `Lifecycle` as its `u8`, since no atomic holds an enum.
-    lifecycle: AtomicU8,
-    /// Off when the input opens, so an open mic is not heard until asked for.
+    /// Left in the high half, right in the low, so a change is one store
+    /// and the renderer never reads half of one; or `NO_CHANNELS`. A mono
+    /// source names the same channel twice.
+    channels: AtomicU64,
+    /// Off at `create`, so no mic is heard until asked for; nothing resets it.
     monitoring: AtomicBool,
 }
 
 impl InputState {
+    /// No pair packs to it, since no capture device has `u32::MAX` channels.
+    const NO_CHANNELS: u64 = u64::MAX;
+
     fn new() -> Self {
         Self {
-            left: AtomicUsize::new(0),
-            right: AtomicUsize::new(0),
-            lifecycle: AtomicU8::new(Lifecycle::Idle as u8),
+            channels: AtomicU64::new(Self::NO_CHANNELS),
             monitoring: AtomicBool::new(false),
         }
     }
-}
 
-#[derive(Debug)]
-#[must_use = "dropping it closes the input"]
-pub struct Input {
-    state: Arc<InputState>,
-}
-
-impl Input {
-    /// Takes effect from the renderer's next block.
-    pub fn set_monitoring(&mut self, on: bool) {
-        self.state.monitoring.store(on, Ordering::Relaxed);
+    /// `None` reads no channels. Channels are checked against the capture
+    /// device first, so each fits a `u32`.
+    fn set_channels(&self, channels: Option<InputChannels>) {
+        let packed = match channels {
+            Some(channels) => (channels.left as u64) << 32 | channels.right as u64,
+            None => Self::NO_CHANNELS,
+        };
+        // Relaxed: the pair is one value, and nothing else is published with it.
+        self.channels.store(packed, Ordering::Relaxed);
     }
-}
 
-impl Drop for Input {
-    fn drop(&mut self) {
-        // A plain store: only the handle moves a state out of `Open`.
-        self.state
-            .lifecycle
-            .store(Lifecycle::CloseRequested as u8, Ordering::Release);
+    fn channels(&self) -> Option<InputChannels> {
+        let packed = self.channels.load(Ordering::Relaxed);
+        if packed == Self::NO_CHANNELS {
+            return None;
+        }
+        Some(InputChannels {
+            left: (packed >> 32) as usize,
+            right: (packed & u64::from(u32::MAX)) as usize,
+        })
     }
-}
-
-/// Nothing was opened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum InputError {
-    /// Past the capture device's channels.
-    #[error("no such channel")]
-    NoSuchChannel,
-    /// A closed input gives its place back at the renderer's next block.
-    #[error("every input is open")]
-    Full,
 }
 
 #[derive(Debug)]
 pub struct Inputs {
     states: Box<[Arc<InputState>]>,
-    /// The capture device's, so `open` can refuse channels past it.
+    /// The capture device's, handed to each view to refuse channels past it.
     capture_channels: usize,
 }
 
 impl Inputs {
-    /// Inputs may read the same channels; each gets its own copy.
+    /// `None` past the last input.
     ///
     /// ```no_run
     /// use generations::InputChannels;
@@ -107,42 +73,66 @@ impl Inputs {
     ///     inputs: 1,
     ///     ..generations::Config::default()
     /// });
+    /// let input = control.inputs().get(0).expect("one input");
     /// // Mono: the same channel on both sides.
-    /// let mut input = control.inputs().open(InputChannels { left: 0, right: 0 })?;
-    /// // Heard through the main out until closed.
+    /// input.set_channels(InputChannels { left: 0, right: 0 })?;
     /// input.set_monitoring(true);
     ///
     /// // A duplex callback would own the renderer: a period of capture in,
     /// // the same frames out.
     /// renderer.render(&[0.0; 512], &mut [0.0; 512 * 2]);
     ///
-    /// // Silent, and its place free, from the renderer's next block.
-    /// drop(input);
+    /// // Silent from the renderer's next block; monitoring stays on.
+    /// input.clear_channels();
     /// renderer.render(&[0.0; 512], &mut [0.0; 512 * 2]);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    ///
-    /// A state is free while only the two sides' clones hold it.
-    pub fn open(&mut self, channels: InputChannels) -> Result<Input, InputError> {
+    pub fn get(&self, index: usize) -> Option<Input<'_>> {
+        let state = self.states.get(index)?;
+        Some(Input {
+            state,
+            capture_channels: self.capture_channels,
+        })
+    }
+}
+
+/// A borrowed view for setting one input, not a handle: inputs always
+/// exist, so nothing is held or freed.
+#[derive(Debug)]
+pub struct Input<'a> {
+    state: &'a InputState,
+    /// The capture device's, so channels past it are refused.
+    capture_channels: usize,
+}
+
+impl Input<'_> {
+    /// Read from the renderer's next block.
+    pub fn set_channels(&self, channels: InputChannels) -> Result<(), InputError> {
         if channels.left.max(channels.right) >= self.capture_channels {
             return Err(InputError::NoSuchChannel);
         }
-        let free = self.states.iter().find(|state| {
-            // Acquire: pairs with the store that closes the input.
-            state.lifecycle.load(Ordering::Acquire) == Lifecycle::Idle as u8
-                && Arc::strong_count(state) == 2
-        });
-        let free = free.ok_or(InputError::Full)?;
-        // Relaxed: the store that opens the input must publish these.
-        free.left.store(channels.left, Ordering::Relaxed);
-        free.right.store(channels.right, Ordering::Relaxed);
-        free.monitoring.store(false, Ordering::Relaxed);
-        free.lifecycle
-            .store(Lifecycle::Open as u8, Ordering::Release);
-        Ok(Input {
-            state: Arc::clone(free),
-        })
+        self.state.set_channels(Some(channels));
+        Ok(())
     }
+
+    /// Silent from the renderer's next block.
+    pub fn clear_channels(&self) {
+        self.state.set_channels(None);
+    }
+
+    /// Heard through the main out from the renderer's next block, while the
+    /// input has channels.
+    pub fn set_monitoring(&self, on: bool) {
+        self.state.monitoring.store(on, Ordering::Relaxed);
+    }
+}
+
+/// Nothing was set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum InputError {
+    /// Past the capture device's channels.
+    #[error("no such channel")]
+    NoSuchChannel,
 }
 
 pub(crate) fn create(count: usize, capture_channels: usize) -> (Inputs, realtime::Inputs) {
@@ -159,54 +149,8 @@ pub(crate) mod realtime {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use super::{InputState, Lifecycle};
+    use super::InputState;
     use crate::format::StereoSample;
-
-    #[derive(Debug)]
-    pub(crate) struct Input {
-        state: Arc<InputState>,
-        /// Samples per capture frame.
-        capture_channels: usize,
-    }
-
-    impl Input {
-        /// True if the block is rendered.
-        fn advance_lifecycle(&self) -> bool {
-            let lifecycle = &self.state.lifecycle;
-            // Acquire takes the channels `open` wrote.
-            match Lifecycle::from_u8(lifecycle.load(Ordering::Acquire)) {
-                Lifecycle::Open => true,
-                // A plain store: only the renderer moves a state out of
-                // `CloseRequested`. Release: the channels are no longer
-                // read, so `open` may rewrite them.
-                Lifecycle::CloseRequested => {
-                    lifecycle.store(Lifecycle::Idle as u8, Ordering::Release);
-                    false
-                }
-                Lifecycle::Idle => false,
-            }
-        }
-
-        /// Called every block, so opens and closes land on block boundaries.
-        /// Silence unless open, so a stale `scratch` is never heard.
-        pub(crate) fn render(&self, capture: &[f32], scratch: &mut [StereoSample]) {
-            if !self.advance_lifecycle() {
-                scratch.fill([0.0; 2]);
-                return;
-            }
-            // Relaxed: `advance_lifecycle`'s Acquire already took them.
-            let left = self.state.left.load(Ordering::Relaxed);
-            let right = self.state.right.load(Ordering::Relaxed);
-            let frames = capture.chunks_exact(self.capture_channels);
-            for (into, frame) in scratch.iter_mut().zip(frames) {
-                *into = [frame[left], frame[right]];
-            }
-        }
-
-        pub(crate) fn monitoring(&self) -> bool {
-            self.state.monitoring.load(Ordering::Relaxed)
-        }
-    }
 
     #[derive(Debug)]
     pub(crate) struct Inputs {
@@ -227,6 +171,33 @@ pub(crate) mod realtime {
 
         pub(crate) fn iter(&self) -> impl Iterator<Item = &Input> {
             self.inputs.iter()
+        }
+    }
+
+    #[derive(Debug)]
+    pub(crate) struct Input {
+        state: Arc<InputState>,
+        /// Samples per capture frame.
+        capture_channels: usize,
+    }
+
+    impl Input {
+        /// Called every block, so a change of channels lands on a block
+        /// boundary. Silence while it has none, so a stale `scratch` is
+        /// never heard.
+        pub(crate) fn render(&self, capture: &[f32], scratch: &mut [StereoSample]) {
+            let Some(channels) = self.state.channels() else {
+                scratch.fill([0.0; 2]);
+                return;
+            };
+            let frames = capture.chunks_exact(self.capture_channels);
+            for (into, frame) in scratch.iter_mut().zip(frames) {
+                *into = [frame[channels.left], frame[channels.right]];
+            }
+        }
+
+        pub(crate) fn monitoring(&self) -> bool {
+            self.state.monitoring.load(Ordering::Relaxed)
         }
     }
 }
