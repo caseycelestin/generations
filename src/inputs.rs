@@ -1,30 +1,7 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use thiserror::Error;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum Lifecycle {
-    /// Free for `open`.
-    Idle,
-    /// Rendered each block from its channels.
-    Open,
-    /// Its handle is gone; only the renderer moves it on, to `Idle`, once
-    /// it no longer reads its channels.
-    CloseRequested,
-}
-
-impl Lifecycle {
-    fn from_u8(value: u8) -> Self {
-        match value {
-            v if v == Self::Idle as u8 => Self::Idle,
-            v if v == Self::Open as u8 => Self::Open,
-            v if v == Self::CloseRequested as u8 => Self::CloseRequested,
-            _ => unreachable!("only a Lifecycle is stored"),
-        }
-    }
-}
 
 /// The capture device's channels an input reads, counted from zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,13 +10,15 @@ pub struct InputChannels {
     pub right: usize,
 }
 
+/// No pair packs to it, since no capture device has `u32::MAX` channels.
+const NO_CHANNELS: u64 = u64::MAX;
+
 #[derive(Debug)]
 pub(crate) struct InputState {
-    /// Capture channels; a mono source names the same one twice.
-    left: AtomicUsize,
-    right: AtomicUsize,
-    /// A `Lifecycle` as its `u8`, since no atomic holds an enum.
-    lifecycle: AtomicU8,
+    /// Left in the high half, right in the low, so a change is one store
+    /// and the renderer never reads half of one; or `NO_CHANNELS`. A mono
+    /// source names the same channel twice.
+    channels: AtomicU64,
     /// Off when the input opens, so an open mic is not heard until asked for.
     monitoring: AtomicBool,
 }
@@ -47,11 +26,31 @@ pub(crate) struct InputState {
 impl InputState {
     fn new() -> Self {
         Self {
-            left: AtomicUsize::new(0),
-            right: AtomicUsize::new(0),
-            lifecycle: AtomicU8::new(Lifecycle::Idle as u8),
+            channels: AtomicU64::new(NO_CHANNELS),
             monitoring: AtomicBool::new(false),
         }
+    }
+
+    /// `None` reads no channels. Channels are checked against the capture
+    /// device first, so each fits a `u32`.
+    fn set_channels(&self, channels: Option<InputChannels>) {
+        let packed = match channels {
+            Some(channels) => (channels.left as u64) << 32 | channels.right as u64,
+            None => NO_CHANNELS,
+        };
+        // Relaxed: the pair is one value, and nothing else is published with it.
+        self.channels.store(packed, Ordering::Relaxed);
+    }
+
+    fn channels(&self) -> Option<InputChannels> {
+        let packed = self.channels.load(Ordering::Relaxed);
+        if packed == NO_CHANNELS {
+            return None;
+        }
+        Some(InputChannels {
+            left: (packed >> 32) as usize,
+            right: (packed & u64::from(u32::MAX)) as usize,
+        })
     }
 }
 
