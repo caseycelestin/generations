@@ -3,7 +3,7 @@
 
 use crate::audio::realtime::AudioPool;
 use crate::clock::realtime::Clock;
-use crate::format::{Frame, Frames, OUTPUT_CHANNELS};
+use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
 use crate::pattern::realtime::PatternPool;
@@ -13,7 +13,7 @@ use crate::voice::realtime::Voices;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
-const BLOCK_LENGTH: Frames = Frames(64);
+const BLOCK_LENGTH: FrameCount = FrameCount(64);
 
 /// A stream drops the callback that owns it, so to survive a stream
 /// restart the callback must hand the renderer back when dropped.
@@ -29,7 +29,7 @@ pub struct Renderer {
     voices: Voices,
     sequencer: Sequencer,
     /// One sound's frames for the block, before they join the mix.
-    scratch: Box<[Frame]>,
+    scratch: Box<[StereoSample]>,
 }
 
 /// The realtime halves `create` makes, named so none can be passed in
@@ -85,14 +85,14 @@ impl Renderer {
         for (out_block, capture_block) in blocks(out, capture, self.capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
-            let span = self.clock.advance(Frames(out_block.len()));
+            let range = self.clock.advance(FrameCount(out_block.len()));
             self.pool.receive();
             self.pool.unload();
             self.voices.receive();
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.
-            if let Some(span) = span {
-                for event in self.sequencer.notes(span, &self.patterns) {
+            if let Some(range) = range {
+                for event in self.sequencer.notes(range, &self.patterns) {
                     self.voices.handle(event);
                 }
             }
@@ -119,7 +119,7 @@ fn blocks<'a>(
     out: &'a mut [f32],
     capture: &'a [f32],
     capture_channels: usize,
-) -> impl Iterator<Item = (&'a mut [Frame], &'a [f32])> {
+) -> impl Iterator<Item = (&'a mut [StereoSample], &'a [f32])> {
     let (frames, _) = out.as_chunks_mut::<{ OUTPUT_CHANNELS }>();
     frames
         .chunks_mut(BLOCK_LENGTH.0)

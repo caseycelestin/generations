@@ -64,9 +64,9 @@ mod sequencer;
 mod voice;
 
 pub use audio::{Audio, AudioPool, LoadError};
-pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, Tick};
+pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, TickLength, TickPos};
 pub use control::Control;
-pub use format::{ChannelLayout, ChannelLayoutError, Frames, OUTPUT_CHANNELS, SAMPLE_RATE};
+pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
 pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
 pub use recording::{ArmError, Drain, Recorder, Recorders};
@@ -93,7 +93,7 @@ pub struct Config {
     /// How many recorders can be armed at once.
     pub recorders: usize,
     /// Frames each recorder holds that its drain has yet to take.
-    pub ring_length: Frames,
+    pub ring_length: FrameCount,
     pub patterns: PatternsConfig,
 }
 
@@ -108,7 +108,7 @@ impl Default for Config {
             voices: 4,
             voice_events: 256,
             recorders: 0,
-            ring_length: Frames(0),
+            ring_length: FrameCount(0),
             patterns: PatternsConfig::default(),
         }
     }
@@ -312,7 +312,7 @@ mod tests {
         // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
         let (mut control, mut renderer) = create(Config {
             patterns: PatternsConfig {
-                step_length: Tick(4.0),
+                step_length: TickLength(4.0),
                 ..PatternsConfig::default()
             },
             ..Config::default()

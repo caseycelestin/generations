@@ -4,7 +4,7 @@ use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
 use crate::audio::Audio;
-use crate::format::Frames;
+use crate::format::FramePos;
 
 /// One play, never reused, so a stale id names no voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,8 +23,8 @@ pub(crate) enum Event {
         audio: usize,
         /// 0 for a voice no id names, so no stop matches it.
         number: u32,
-        /// Frames into the block before it sounds.
-        offset: Frames,
+        /// From the block's first frame.
+        offset: FramePos,
         velocity: NonZeroU8,
     },
     Stop(VoiceId),
@@ -49,7 +49,7 @@ impl Voices {
         let event = Event::Play {
             audio: audio.place,
             number,
-            offset: Frames(0),
+            offset: FramePos(0),
             velocity: NonZeroU8::MAX,
         };
         self.producer.push(event).map_err(|_| VoiceError::Full)?;
@@ -95,7 +95,7 @@ pub(crate) mod realtime {
     use super::Event;
     use crate::audio::AudioBuffer;
     use crate::audio::realtime::AudioPool;
-    use crate::format::{ChannelLayout, Frame, Frames};
+    use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 
     /// A sounding voice; a free slot holds none.
     #[derive(Debug, Clone, Copy)]
@@ -105,16 +105,16 @@ pub(crate) mod realtime {
         /// From the renderer's own count, so the lowest is the oldest to
         /// steal.
         started: u64,
-        playhead: Frames,
+        playhead: FramePos,
         /// Frames of the next block to stay silent for before it sounds; 0
         /// once it has.
-        wait: Frames,
+        wait: FrameCount,
         velocity: NonZeroU8,
     }
 
     impl Voice {
         /// Adds this block of it into `scratch`; false once it has ended.
-        fn render(&mut self, scratch: &mut [Frame], buffer: &AudioBuffer) -> bool {
+        fn render(&mut self, scratch: &mut [StereoSample], buffer: &AudioBuffer) -> bool {
             let channels = buffer.layout.count();
             let frames = buffer.samples.len() / channels;
             // An offset is inside its block; clamped anyway, so a bad one
@@ -142,8 +142,8 @@ pub(crate) mod realtime {
                     }
                 }
             }
-            self.playhead = Frames(end);
-            self.wait = Frames(0);
+            self.playhead = FramePos(end);
+            self.wait = FrameCount(0);
             end < frames
         }
     }
@@ -198,8 +198,8 @@ pub(crate) mod realtime {
                     *slot = Some(Voice {
                         number,
                         started: self.started,
-                        playhead: Frames(0),
-                        wait: offset,
+                        playhead: FramePos(0),
+                        wait: offset - FramePos(0),
                         velocity,
                     });
                     self.started += 1;
@@ -219,7 +219,7 @@ pub(crate) mod realtime {
 
         /// Adds every sounding voice into `scratch`, after `receive` and
         /// after `audio` has unloaded.
-        pub(crate) fn render(&mut self, scratch: &mut [Frame], audio: &AudioPool) {
+        pub(crate) fn render(&mut self, scratch: &mut [StereoSample], audio: &AudioPool) {
             for (place, slots) in self.slots.chunks_mut(self.voices).enumerate() {
                 let Some(buffer) = audio.buffer(place) else {
                     // Unloaded, or never loaded: its voices end.

@@ -81,7 +81,7 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
-    use crate::clock::realtime::Span;
+    use crate::clock::realtime::TickRange;
     use crate::pattern::realtime::PatternPool;
     use crate::voice::Event;
 
@@ -97,10 +97,10 @@ pub(crate) mod realtime {
         }
 
         /// A play for each note of the active pattern that starts in
-        /// `span`; none while no pattern is active.
+        /// `range`; none while no pattern is active.
         pub(crate) fn notes<'a>(
             &self,
-            span: Span,
+            range: TickRange,
             patterns: &'a PatternPool,
         ) -> impl Iterator<Item = Event> + use<'a> {
             // Checked against the count when set; `get` keeps a bad one from
@@ -108,7 +108,7 @@ pub(crate) mod realtime {
             let pattern = self.state.active().and_then(|index| patterns.get(index));
             pattern
                 .into_iter()
-                .flat_map(move |pattern| pattern.notes(span))
+                .flat_map(move |pattern| pattern.notes(range))
         }
     }
 }

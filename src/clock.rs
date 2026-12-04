@@ -1,31 +1,36 @@
-use std::ops::{Add, AddAssign};
+use std::ops::{Add, Sub};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use thiserror::Error;
 
-use crate::format::{Frames, SAMPLE_RATE};
+use crate::format::{FrameCount, SAMPLE_RATE};
 
 /// Ticks per quarter note. 960 splits into triplets and quintuplets, and a
 /// tick (about 0.5 ms at 120 BPM) is finer than a press can be heard to land.
 pub const PPQN: u64 = 960;
 
-/// A position in ticks. Fractional, since a block rarely begins on a whole
-/// tick.
+/// Fractional, since a block rarely begins on a whole tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-pub struct Tick(pub f64);
+pub struct TickPos(pub f64);
 
-impl Add for Tick {
+/// Fractional, since a block rarely covers a whole number of ticks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
+pub struct TickLength(pub f64);
+
+impl Add<TickLength> for TickPos {
     type Output = Self;
 
-    fn add(self, other: Self) -> Self {
-        Self(self.0 + other.0)
+    fn add(self, length: TickLength) -> Self {
+        Self(self.0 + length.0)
     }
 }
 
-impl AddAssign for Tick {
-    fn add_assign(&mut self, other: Self) {
-        self.0 += other.0;
+impl Sub for TickPos {
+    type Output = TickLength;
+
+    fn sub(self, earlier: Self) -> TickLength {
+        TickLength(self.0 - earlier.0)
     }
 }
 
@@ -50,9 +55,9 @@ impl Tempo {
     }
 
     /// The ticks `length` covers at this tempo.
-    fn ticks_in(self, length: Frames) -> Tick {
+    fn ticks_in(self, length: FrameCount) -> TickLength {
         let per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
-        Tick(length.0 as f64 * per_frame)
+        TickLength(length.0 as f64 * per_frame)
     }
 }
 
@@ -178,8 +183,8 @@ pub(crate) mod realtime {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use super::{ClockState, Lifecycle, Tempo, Tick};
-    use crate::format::Frames;
+    use super::{ClockState, Lifecycle, Tempo, TickPos};
+    use crate::format::FrameCount;
 
     #[derive(Debug)]
     pub(crate) struct Clock {
@@ -187,9 +192,9 @@ pub(crate) mod realtime {
         /// The tick where the current tempo began. The position is worked out
         /// from it each block rather than added to, so rounding never builds
         /// up between tempo changes.
-        anchor: Tick,
+        anchor: TickPos,
         /// Frames run since `anchor`; still while paused.
-        since_anchor: Frames,
+        since_anchor: FrameCount,
         /// Compared with the state's each block so a change is noticed.
         anchor_tempo: Tempo,
     }
@@ -200,22 +205,22 @@ pub(crate) mod realtime {
             let anchor_tempo = state.tempo();
             Self {
                 state,
-                anchor: Tick(0.0),
-                since_anchor: Frames(0),
+                anchor: TickPos(0.0),
+                since_anchor: FrameCount(0),
                 anchor_tempo,
             }
         }
 
         /// The ticks the next `length` covers; `None` unless running.
-        pub(crate) fn advance(&mut self, length: Frames) -> Option<Span> {
+        pub(crate) fn advance(&mut self, length: FrameCount) -> Option<TickRange> {
             // Acquire: pairs with `start`, so a tempo set before it is seen.
             let stored = self.state.lifecycle.load(Ordering::Acquire);
             match Lifecycle::from_u8(stored) {
                 Lifecycle::Running => {}
                 Lifecycle::Paused => return None,
                 Lifecycle::Stopped => {
-                    self.anchor = Tick(0.0);
-                    self.since_anchor = Frames(0);
+                    self.anchor = TickPos(0.0);
+                    self.since_anchor = FrameCount(0);
                     return None;
                 }
             }
@@ -223,27 +228,33 @@ pub(crate) mod realtime {
             if tempo != self.anchor_tempo {
                 // Frames so far ran at the old tempo, so the anchor moves first.
                 self.anchor = self.position();
-                self.since_anchor = Frames(0);
+                self.since_anchor = FrameCount(0);
                 self.anchor_tempo = tempo;
             }
             let start = self.position();
             self.since_anchor += length;
             let end = self.position();
-            Some(Span { start, end, length })
+            Some(TickRange {
+                start,
+                end,
+                frames: length,
+            })
         }
 
-        fn position(&self) -> Tick {
+        fn position(&self) -> TickPos {
             self.anchor + self.anchor_tempo.ticks_in(self.since_anchor)
         }
     }
 
+    /// Half-open, and each block's `end` is exactly the next one's `start`,
+    /// so every tick falls in one block's range.
     #[derive(Debug, Clone, Copy)]
-    pub(crate) struct Span {
+    pub(crate) struct TickRange {
         /// The tick at the block's first frame.
-        pub(crate) start: Tick,
+        pub(crate) start: TickPos,
         /// The tick just past the block's last frame.
-        pub(crate) end: Tick,
-        pub(crate) length: Frames,
+        pub(crate) end: TickPos,
+        pub(crate) frames: FrameCount,
     }
 
     #[cfg(test)]
@@ -252,10 +263,10 @@ pub(crate) mod realtime {
         use super::*;
         use crate::format::SAMPLE_RATE;
 
-        const SECOND: Frames = Frames(SAMPLE_RATE as usize);
+        const SECOND: FrameCount = FrameCount(SAMPLE_RATE as usize);
 
         /// Ticks are summed in floats, so equal to within rounding.
-        fn assert_near(tick: Tick, expected: f64) {
+        fn assert_near(tick: TickPos, expected: f64) {
             assert!(
                 (tick.0 - expected).abs() < 1e-9,
                 "{} is not {expected}",
@@ -266,37 +277,37 @@ pub(crate) mod realtime {
         #[test]
         fn a_stopped_clock_covers_no_ticks() {
             let (_control, mut clock) = create();
-            assert!(clock.advance(Frames(64)).is_none());
+            assert!(clock.advance(FrameCount(64)).is_none());
         }
 
         #[test]
-        fn a_started_clock_begins_at_zero_and_its_spans_meet() {
+        fn a_started_clock_begins_at_zero_and_its_ranges_meet() {
             let (control, mut clock) = create();
             control.start();
-            let first = clock.advance(Frames(64)).unwrap();
-            let second = clock.advance(Frames(64)).unwrap();
-            assert_eq!(first.start, Tick(0.0));
+            let first = clock.advance(FrameCount(64)).unwrap();
+            let second = clock.advance(FrameCount(64)).unwrap();
+            assert_eq!(first.start, TickPos(0.0));
             assert_eq!(first.end, second.start);
-            assert_eq!(second.length, Frames(64));
+            assert_eq!(second.frames, FrameCount(64));
         }
 
         #[test]
         fn a_second_at_120_bpm_covers_two_beats() {
             let (control, mut clock) = create();
             control.start();
-            let span = clock.advance(SECOND).unwrap();
-            assert_near(span.end, 2.0 * 960.0);
+            let range = clock.advance(SECOND).unwrap();
+            assert_near(range.end, 2.0 * 960.0);
         }
 
         #[test]
         fn a_pause_keeps_the_position_for_the_next_start() {
             let (control, mut clock) = create();
             control.start();
-            let before = clock.advance(Frames(64)).unwrap();
+            let before = clock.advance(FrameCount(64)).unwrap();
             control.pause();
-            assert!(clock.advance(Frames(64)).is_none());
+            assert!(clock.advance(FrameCount(64)).is_none());
             control.start();
-            let after = clock.advance(Frames(64)).unwrap();
+            let after = clock.advance(FrameCount(64)).unwrap();
             assert_eq!(after.start, before.end);
         }
 
@@ -316,8 +327,8 @@ pub(crate) mod realtime {
             let (control, mut clock) = create();
             control.set_tempo(Tempo::new(60.0).unwrap());
             control.start();
-            let span = clock.advance(SECOND).unwrap();
-            assert_near(span.end, 960.0);
+            let range = clock.advance(SECOND).unwrap();
+            assert_near(range.end, 960.0);
         }
     }
 }

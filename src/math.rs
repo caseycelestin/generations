@@ -1,11 +1,11 @@
 //! Arithmetic on periods, safe on the audio thread: no state, never
 //! allocates.
 
-use crate::format::Frame;
+use crate::format::StereoSample;
 
 /// Adds rather than writes, so sources sum. Stops at whichever runs out
 /// first.
-pub(crate) fn add(out: &mut [Frame], frames: &[Frame]) {
+pub(crate) fn add(out: &mut [StereoSample], frames: &[StereoSample]) {
     for (out, frame) in out.iter_mut().zip(frames) {
         for (o, s) in out.iter_mut().zip(frame) {
             *o += s;
@@ -15,7 +15,7 @@ pub(crate) fn add(out: &mut [Frame], frames: &[Frame]) {
 
 /// Clamps every sample to `-1.0..=1.0`, last thing before the output, so
 /// every device and an offline bounce clip the same way.
-pub(crate) fn hard_clip(frames: &mut [Frame]) {
+pub(crate) fn hard_clip(frames: &mut [StereoSample]) {
     for s in frames.as_flattened_mut() {
         *s = s.clamp(-1.0, 1.0);
     }

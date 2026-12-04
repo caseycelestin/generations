@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 use thiserror::Error;
 
 use crate::audio::Audio;
-use crate::clock::{PPQN, Tick};
+use crate::clock::{PPQN, TickLength};
 
 /// The same for every pattern, fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct PatternsConfig {
     /// The ticks from one step's start to the next. Above zero.
-    pub step_length: Tick,
+    pub step_length: TickLength,
     /// How many patterns exist, each always there to be written.
     pub count: usize,
     pub tracks: usize,
@@ -27,7 +27,7 @@ pub struct PatternsConfig {
 impl Default for PatternsConfig {
     fn default() -> Self {
         Self {
-            step_length: Tick(PPQN as f64 / 4.0),
+            step_length: TickLength(PPQN as f64 / 4.0),
             count: 4,
             tracks: 4,
             steps: 16,
@@ -315,9 +315,9 @@ pub(crate) mod realtime {
     use std::sync::atomic::Ordering;
 
     use super::{NoteState, PatternState};
-    use crate::clock::Tick;
-    use crate::clock::realtime::Span;
-    use crate::format::Frames;
+    use crate::clock::TickLength;
+    use crate::clock::realtime::TickRange;
+    use crate::format::FramePos;
     use crate::voice::Event;
 
     /// Shares the control side's places and note entries and only reads
@@ -328,7 +328,7 @@ pub(crate) mod realtime {
         places: Box<[Arc<PatternState>]>,
         entries: Arc<[NoteState]>,
         /// The ticks from one step's start to the next.
-        step_length: Tick,
+        step_length: TickLength,
         steps: usize,
         notes_per_step: usize,
     }
@@ -337,7 +337,7 @@ pub(crate) mod realtime {
         pub(super) fn new(
             places: Box<[Arc<PatternState>]>,
             entries: Arc<[NoteState]>,
-            step_length: Tick,
+            step_length: TickLength,
             steps: usize,
             notes_per_step: usize,
         ) -> Self {
@@ -369,18 +369,18 @@ pub(crate) mod realtime {
     pub(crate) struct Pattern<'a> {
         state: &'a PatternState,
         entries: &'a [NoteState],
-        step_length: Tick,
+        step_length: TickLength,
         steps: usize,
         notes_per_step: usize,
     }
 
     impl<'a> Pattern<'a> {
-        /// The steps that start in `span`, each with its frame in the block.
+        /// The steps that start in `range`, each with its frame in the block.
         /// Steps count from tick 0 and stop at the last, so the pattern
         /// plays once.
-        fn steps_in(self, span: Span) -> impl Iterator<Item = (usize, Frames)> {
-            let length = span.length.0;
-            let ticks = span.end.0 - span.start.0;
+        fn steps_in(self, range: TickRange) -> impl Iterator<Item = (usize, FramePos)> {
+            let length = range.frames.0;
+            let ticks = range.end.0 - range.start.0;
             let step_length = self.step_length.0;
             // Half a frame earlier at both ends, so a step goes to the block
             // holding its nearest frame, and to no other.
@@ -389,8 +389,8 @@ pub(crate) mod realtime {
             } else {
                 ticks / length as f64 / 2.0
             };
-            let window_start = span.start.0 - half_frame;
-            let window_end = span.end.0 - half_frame;
+            let window_start = range.start.0 - half_frame;
+            let window_end = range.end.0 - half_frame;
             let first = (window_start / step_length).ceil().max(0.0) as usize;
             let last = ((window_end / step_length).ceil().max(0.0) as usize).min(self.steps);
             // Empty when the clock did not move.
@@ -401,17 +401,17 @@ pub(crate) mod realtime {
             };
             steps.map(move |step| {
                 let tick = step as f64 * step_length;
-                let frame = ((tick - span.start.0) / ticks * length as f64 + 0.5).floor();
+                let frame = ((tick - range.start.0) / ticks * length as f64 + 0.5).floor();
                 // Inside the block by the window, unless rounding says not.
-                (step, Frames((frame as usize).min(length - 1)))
+                (step, FramePos((frame as usize).min(length - 1)))
             })
         }
 
-        /// A play for each note on a step that starts in `span`.
-        pub(crate) fn notes(self, span: Span) -> impl Iterator<Item = Event> + 'a {
+        /// A play for each note on a step that starts in `range`.
+        pub(crate) fn notes(self, range: TickRange) -> impl Iterator<Item = Event> + 'a {
             let entries = self.entries;
             let notes_per_step = self.notes_per_step;
-            self.steps_in(span).flat_map(move |(step, offset)| {
+            self.steps_in(range).flat_map(move |(step, offset)| {
                 self.state.tracks.iter().flat_map(move |track| {
                     let first = step * notes_per_step;
                     // A deactivated track yields no audio, so none of its
@@ -439,32 +439,34 @@ pub(crate) mod realtime {
     mod tests {
         use super::super::{PatternsConfig, create};
         use super::*;
+        use crate::clock::TickPos;
+        use crate::format::FrameCount;
 
         /// One tick a frame, so a frame's number is its tick's distance
         /// from the block's start; steps are the default 240 ticks.
-        fn steps_in(start: f64, length: usize) -> Vec<(usize, Frames)> {
+        fn steps_in(start: f64, length: usize) -> Vec<(usize, FramePos)> {
             let (_, patterns) = create(PatternsConfig::default());
-            let span = Span {
-                start: Tick(start),
-                end: Tick(start + length as f64),
-                length: Frames(length),
+            let range = TickRange {
+                start: TickPos(start),
+                end: TickPos(start + length as f64),
+                frames: FrameCount(length),
             };
             let pattern = patterns.get(0).expect("the default has 4 patterns");
-            pattern.steps_in(span).collect()
+            pattern.steps_in(range).collect()
         }
 
         #[test]
         fn a_block_holds_every_step_that_starts_in_it() {
             let steps = steps_in(0.0, 1000);
-            let expected: Vec<(usize, Frames)> =
-                (0..5).map(|step| (step, Frames(step * 240))).collect();
+            let expected: Vec<(usize, FramePos)> =
+                (0..5).map(|step| (step, FramePos(step * 240))).collect();
             assert_eq!(steps, expected);
         }
 
         #[test]
         fn a_step_on_a_block_edge_plays_in_the_later_block_only() {
             assert_eq!(steps_in(236.0, 4), []);
-            assert_eq!(steps_in(240.0, 4), [(1, Frames(0))]);
+            assert_eq!(steps_in(240.0, 4), [(1, FramePos(0))]);
         }
 
         #[test]
@@ -472,7 +474,7 @@ pub(crate) mod realtime {
             // Tick 240 is 3.6 frames into the first block: nearer frame 4,
             // the next block's first.
             assert_eq!(steps_in(236.4, 4), []);
-            assert_eq!(steps_in(240.4, 4), [(1, Frames(0))]);
+            assert_eq!(steps_in(240.4, 4), [(1, FramePos(0))]);
         }
 
         #[test]

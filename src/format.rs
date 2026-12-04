@@ -3,7 +3,7 @@
 //! count exists only where a file hands one over, and becomes a layout there
 //! or is refused.
 
-use std::ops::{Add, AddAssign};
+use std::ops::{Add, AddAssign, Sub};
 
 use thiserror::Error;
 
@@ -13,24 +13,39 @@ pub const SAMPLE_RATE: u32 = 48_000;
 /// Always stereo.
 pub const OUTPUT_CHANNELS: usize = 2;
 
-pub(crate) type Frame = [f32; OUTPUT_CHANNELS];
+pub(crate) type StereoSample = [f32; OUTPUT_CHANNELS];
 
-/// A count or position in frames. A `usize` so it indexes buffers; on a
-/// 32-bit target a running count wraps after about 25 hours.
+/// A `usize` so it indexes buffers; on a 32-bit target a running count
+/// wraps after about 25 hours.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Frames(pub usize);
+pub struct FrameCount(pub usize);
 
-impl Add for Frames {
-    type Output = Self;
-
-    fn add(self, other: Self) -> Self {
-        Self(self.0 + other.0)
+impl AddAssign for FrameCount {
+    fn add_assign(&mut self, other: Self) {
+        self.0 += other.0;
     }
 }
 
-impl AddAssign for Frames {
-    fn add_assign(&mut self, other: Self) {
-        self.0 += other.0;
+/// A point in frames, counted from a start each use names, such as a
+/// block's first frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FramePos(pub usize);
+
+impl Add<FrameCount> for FramePos {
+    type Output = Self;
+
+    fn add(self, count: FrameCount) -> Self {
+        Self(self.0 + count.0)
+    }
+}
+
+/// `earlier` must not be after `self`: as with `usize`, that panics in debug
+/// builds and wraps in release.
+impl Sub for FramePos {
+    type Output = FrameCount;
+
+    fn sub(self, earlier: Self) -> FrameCount {
+        FrameCount(self.0 - earlier.0)
     }
 }
 
