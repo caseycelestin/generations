@@ -49,11 +49,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         track.cell(step, 0).expect("16 steps").set(velocity)?;
     }
 
-    println!("four kicks, the first loudest, then the first again as it loops");
+    println!("three bars of four kicks, the first of each loudest, as it loops");
     control.sequencer().queue(0)?;
     control.clock().start();
-    // A bar at 120 BPM is two seconds, so this stops just after the loop.
-    sleep(Duration::from_millis(2500));
+    // A bar at 120 BPM is two seconds; this stops before a fourth begins.
+    sleep(Duration::from_millis(5800));
 
     // The audio thread queues its complaints; this is where they are read.
     while let Some(e) = stream.error() {
