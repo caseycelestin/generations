@@ -7,7 +7,7 @@ use crate::sequencer::Sequencer;
 use crate::voice::Voices;
 
 /// One per renderer; an app shares it its own way. Everything done here or
-/// on a handle takes effect at the renderer's next block.
+/// on a handle or view takes effect at the renderer's next block.
 #[derive(Debug)]
 pub struct Control {
     inputs: Inputs,

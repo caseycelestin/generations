@@ -13,7 +13,7 @@
 //! format           the one fixed format: 48 kHz f32, mono or stereo, in
 //!                  RAM and on the render path alike
 //! audio, inputs,   one file per feature: its shared state, its
-//! recording        handles, and its real-time part; voices belong to
+//! recording        handles or views, and its real-time part; voices belong to
 //!                  loaded audio
 //! renderer, math   the audio thread
 //! (the caller)     owns the audio device and hands it the renderer to
@@ -89,7 +89,7 @@ pub struct Config {
     pub voices: usize,
     /// Plays and stops that can wait between two blocks.
     pub voice_events: usize,
-    /// How many recorders can be armed at once.
+    /// How many recorders there are, each recording one tap at a time.
     pub recorders: usize,
     /// Frames each recorder holds that [`Recordings`] has yet to hand out.
     /// Fewer with periods shorter than a block, since each chunk then
