@@ -19,7 +19,7 @@ pub(crate) struct InputState {
     /// and the renderer never reads half of one; or `NO_CHANNELS`. A mono
     /// source names the same channel twice.
     channels: AtomicU64,
-    /// Off when the input opens, so an open mic is not heard until asked for.
+    /// Off at `create`, so no mic is heard until asked for; nothing resets it.
     monitoring: AtomicBool,
 }
 
@@ -54,7 +54,7 @@ impl InputState {
     }
 }
 
-/// Nothing was opened.
+/// Nothing was set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum InputError {
     /// Past the capture device's channels.
@@ -65,7 +65,7 @@ pub enum InputError {
 #[derive(Debug)]
 pub struct Inputs {
     states: Box<[Arc<InputState>]>,
-    /// The capture device's, so `open` can refuse channels past it.
+    /// The capture device's, handed to each view to refuse channels past it.
     capture_channels: usize,
 }
 
