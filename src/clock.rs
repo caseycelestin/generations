@@ -16,25 +16,25 @@ pub struct ClockPos(pub f64);
 
 /// Fractional, since a block rarely covers a whole number of ticks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-pub struct TickLength(pub f64);
+pub struct ClockDuration(pub f64);
 
-impl Add<TickLength> for ClockPos {
+impl Add<ClockDuration> for ClockPos {
     type Output = Self;
 
-    fn add(self, length: TickLength) -> Self {
+    fn add(self, length: ClockDuration) -> Self {
         Self(self.0 + length.0)
     }
 }
 
 impl Sub for ClockPos {
-    type Output = TickLength;
+    type Output = ClockDuration;
 
-    fn sub(self, earlier: Self) -> TickLength {
-        TickLength(self.0 - earlier.0)
+    fn sub(self, earlier: Self) -> ClockDuration {
+        ClockDuration(self.0 - earlier.0)
     }
 }
 
-impl Mul<usize> for TickLength {
+impl Mul<usize> for ClockDuration {
     type Output = Self;
 
     fn mul(self, count: usize) -> Self {
@@ -43,7 +43,7 @@ impl Mul<usize> for TickLength {
 }
 
 /// How many of `other` fit in `self`.
-impl Div for TickLength {
+impl Div for ClockDuration {
     type Output = f64;
 
     fn div(self, other: Self) -> f64 {
@@ -72,14 +72,14 @@ impl Tempo {
     }
 
     /// The ticks `length` covers at this tempo.
-    fn ticks_in(self, length: FrameCount) -> TickLength {
+    fn ticks_in(self, length: FrameCount) -> ClockDuration {
         let per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
-        TickLength(length.0 as f64 * per_frame)
+        ClockDuration(length.0 as f64 * per_frame)
     }
 
     /// The whole frames nearest to `length` at this tempo; 0 for a negative
     /// length.
-    fn frames_in(self, length: TickLength) -> FrameCount {
+    fn frames_in(self, length: ClockDuration) -> FrameCount {
         let ticks_per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
         // A negative result saturates to 0 in the cast.
         FrameCount((length.0 / ticks_per_frame).round() as usize)
