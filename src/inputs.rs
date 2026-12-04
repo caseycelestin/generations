@@ -3,9 +3,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use thiserror::Error;
 
-/// The most inputs `create` makes, so any input's index fits the 12 bits a
-/// recorder packs it into.
-pub const MAX_INPUTS: usize = 4096;
+/// The most inputs `create` makes, so any input's index fits the 27 bits a
+/// recorder packs it into. A ceiling of the packing, not advice: capture
+/// channels and the time each block has run out far sooner.
+pub const MAX_INPUTS: usize = 1 << 27;
 
 /// The capture device's channels an input reads, counted from zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

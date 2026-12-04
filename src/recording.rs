@@ -29,9 +29,10 @@ pub(crate) struct RecordingState {
 }
 
 impl RecordingState {
-    /// Low to high: the start tick, the input index, the tap kind.
-    const TICK_BITS: u32 = 48;
-    const INPUT_BITS: u32 = 12;
+    /// Low to high: the start tick, the input index, the tap kind in the top
+    /// 4. The tick has a bit past a `u32`, so its all ones is no tick.
+    const TICK_BITS: u32 = 33;
+    const INPUT_BITS: u32 = 27;
     const KIND_SHIFT: u32 = Self::TICK_BITS + Self::INPUT_BITS;
     /// A start of all ones is none, so `record` starts at once.
     const NO_START: u64 = (1 << Self::TICK_BITS) - 1;
@@ -48,7 +49,7 @@ impl RecordingState {
     }
 
     /// `None` stops recording; a tap with no start records at once. The
-    /// index and tick are checked against their limits first.
+    /// index is checked against `MAX_INPUTS` first.
     fn set(&self, recording: Option<(Tap, Option<TickPos>)>) {
         let packed = match recording {
             None => Self::NO_TAP << Self::KIND_SHIFT,
@@ -58,10 +59,7 @@ impl RecordingState {
                     Tap::Input(index) => (Self::INPUT, index as u64),
                 };
                 debug_assert!(index < 1 << Self::INPUT_BITS, "input index past its bits");
-                if let Some(start) = start {
-                    debug_assert!(start.0 < Self::NO_START, "start tick past its bits");
-                }
-                let tick = start.map_or(Self::NO_START, |start| start.0);
+                let tick = start.map_or(Self::NO_START, |start| u64::from(start.0));
                 kind << Self::KIND_SHIFT | index << Self::TICK_BITS | tick
             }
         };
@@ -81,14 +79,15 @@ impl RecordingState {
             Self::INPUT => Tap::Input(index),
             _ => unreachable!("only `set` stores a kind"),
         };
-        let start = (tick != Self::NO_START).then_some(TickPos(tick));
+        // `set` stores only a `u32` or `NO_START`, so the cast keeps it all.
+        let start = (tick != Self::NO_START).then_some(TickPos(tick as u32));
         Some((tap, start))
     }
 }
 
 // The public limits are the promise; the packing must hold them.
 const _: () = assert!(MAX_INPUTS <= 1 << RecordingState::INPUT_BITS);
-const _: () = assert!(TickPos::MAX.0 < RecordingState::NO_START);
+const _: () = assert!((TickPos::MAX.0 as u64) < RecordingState::NO_START);
 
 #[derive(Debug)]
 pub struct Recorders {
@@ -371,7 +370,7 @@ mod tests {
     #[test]
     fn what_a_recorder_is_set_to_comes_back_as_it_went_in() {
         let highest_input = (1 << RecordingState::INPUT_BITS) - 1;
-        let highest_tick = TickPos(RecordingState::NO_START - 1);
+        let highest_tick = TickPos::MAX;
         let cases = [
             None,
             Some((Tap::MainOut, None)),

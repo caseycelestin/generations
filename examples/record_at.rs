@@ -97,7 +97,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     // Armed before the clock starts; the second bar begins 4 beats in.
-    let second_bar = TickPos(4 * PPQN);
+    let second_bar = TickPos(4 * PPQN as u32);
     control
         .recorders()
         .get(0)
