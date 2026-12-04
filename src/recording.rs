@@ -70,13 +70,18 @@ impl RecordingState {
 #[derive(Debug)]
 pub struct Recorders {
     states: Box<[Arc<RecordingState>]>,
+    /// How many inputs exist, handed to each view to refuse a tap past them.
+    input_count: usize,
 }
 
 impl Recorders {
     /// `None` past the last recorder.
     pub fn get(&self, index: usize) -> Option<Recorder<'_>> {
         let state = self.states.get(index)?;
-        Some(Recorder { state })
+        Some(Recorder {
+            state,
+            input_count: self.input_count,
+        })
     }
 }
 
@@ -85,13 +90,21 @@ impl Recorders {
 #[derive(Debug)]
 pub struct Recorder<'a> {
     state: &'a RecordingState,
+    /// How many inputs exist, so a tap past them is refused.
+    input_count: usize,
 }
 
 impl Recorder<'_> {
     /// Records `tap` from the renderer's next block; while recording, moves
     /// the take to `tap` with no gap.
-    pub fn record(&self, tap: Tap) {
+    pub fn record(&self, tap: Tap) -> Result<(), RecordError> {
+        if let Tap::Input(index) = tap
+            && index >= self.input_count
+        {
+            return Err(RecordError::NoSuchInput);
+        }
         self.state.set_tap(Some(tap));
+        Ok(())
     }
 
     /// Not recorded from the renderer's next block.
@@ -151,6 +164,7 @@ impl Recordings {
 pub(crate) fn create(
     count: usize,
     ring_length: FrameCount,
+    input_count: usize,
 ) -> (Recorders, realtime::Recorders, Recordings) {
     let mut states = Vec::with_capacity(count);
     let mut realtime_recorders = Vec::with_capacity(count);
@@ -166,6 +180,7 @@ pub(crate) fn create(
     let realtime = realtime::Recorders::new(realtime_recorders.into_boxed_slice(), producer);
     let recorders = Recorders {
         states: states.into_boxed_slice(),
+        input_count,
     };
     (recorders, realtime, Recordings { consumer })
 }

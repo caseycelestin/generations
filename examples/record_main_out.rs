@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!("recording the plucks");
     let recorder = control.recorders().get(0).expect("one recorder");
-    recorder.record(Tap::MainOut);
+    recorder.record(Tap::MainOut)?;
     for pluck in &plucks {
         control.voices().play(pluck)?;
         sleep(Duration::from_millis(400));

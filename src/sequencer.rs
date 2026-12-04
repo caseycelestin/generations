@@ -156,7 +156,7 @@ pub(crate) mod realtime {
         /// steps is the pattern's step, so the pattern loops.
         fn steps_starting_in(&self, range: TickRange) -> impl Iterator<Item = (usize, TickPos)> {
             let step_length = self.patterns.step_length();
-            let steps = self.patterns.steps();
+            let step_count = self.patterns.step_count();
             // The division only narrows the search, a step either side; the
             // filter decides by comparing ticks, as `TickRange::frame_of` does,
             // so a step it keeps always has a frame.
@@ -165,7 +165,7 @@ pub(crate) mod realtime {
             (first_step..end_step)
                 .map(move |step| (step, TickPos(0.0) + step_length * step))
                 .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
-                .map(move |(step, tick)| (step % steps, tick))
+                .map(move |(step, tick)| (step % step_count, tick))
         }
     }
 

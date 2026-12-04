@@ -153,18 +153,22 @@ pub(crate) mod realtime {
         consumer: Consumer<Event>,
         /// Each audio place's voices in turn, `create`'s count to each.
         slots: Box<[Option<Voice>]>,
-        /// To find an audio's slots: `audio * voices` onward.
-        voices: usize,
+        /// To find an audio's slots: `audio * voices_per_audio` onward.
+        voices_per_audio: usize,
         /// Voices started so far, each stamped with it as `started`.
         started: u64,
     }
 
     impl Voices {
-        pub(super) fn new(consumer: Consumer<Event>, audio: usize, voices: usize) -> Self {
+        pub(super) fn new(
+            consumer: Consumer<Event>,
+            audio: usize,
+            voices_per_audio: usize,
+        ) -> Self {
             Self {
                 consumer,
-                slots: vec![None; audio * voices].into_boxed_slice(),
-                voices,
+                slots: vec![None; audio * voices_per_audio].into_boxed_slice(),
+                voices_per_audio,
                 started: 0,
             }
         }
@@ -186,8 +190,8 @@ pub(crate) mod realtime {
                     offset,
                     velocity,
                 } => {
-                    let first = audio * self.voices;
-                    let slots = &mut self.slots[first..first + self.voices];
+                    let first = audio * self.voices_per_audio;
+                    let slots = &mut self.slots[first..first + self.voices_per_audio];
                     // `None` sorts first, so a free slot is taken; with
                     // none free the oldest is cut, since a play must
                     // sound.
@@ -205,8 +209,8 @@ pub(crate) mod realtime {
                     self.started += 1;
                 }
                 Event::Stop(id) => {
-                    let first = id.audio * self.voices;
-                    let slots = &mut self.slots[first..first + self.voices];
+                    let first = id.audio * self.voices_per_audio;
+                    let slots = &mut self.slots[first..first + self.voices_per_audio];
                     let playing = slots
                         .iter_mut()
                         .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
@@ -220,7 +224,7 @@ pub(crate) mod realtime {
         /// Adds every sounding voice into `scratch`, after `receive` and
         /// after `audio` has unloaded.
         pub(crate) fn render(&mut self, scratch: &mut [StereoSample], audio: &AudioPool) {
-            for (place, slots) in self.slots.chunks_mut(self.voices).enumerate() {
+            for (place, slots) in self.slots.chunks_mut(self.voices_per_audio).enumerate() {
                 let Some(buffer) = audio.buffer(place) else {
                     // Unloaded, or never loaded: its voices end.
                     slots.fill(None);
