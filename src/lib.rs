@@ -1,6 +1,6 @@
 //! The engine behind the generations sampler: real-time audio and the code
-//! that controls it. There is no `Engine` type: [`create`] returns the two
-//! sides.
+//! that controls it. There is no `Engine` type: [`create`] returns one
+//! part for each thread that owns it.
 //!
 //! Audio moves forward by printing: committing a change to a sample as a
 //! new generation of it, with the previous one kept. Nothing prints yet
@@ -42,8 +42,7 @@
 //!
 //! Places are made at `create` and both sides keep a clone of each, so
 //! nothing the renderer holds is freed there; a place is reused only once
-//! the clones made at `create` are all that is left. Nothing comes home to the renderer's side; a recorder's consumer
-//! comes home between control threads.
+//! the clones made at `create` are all that is left. Nothing comes home.
 //!
 //! # Where to start
 //!
