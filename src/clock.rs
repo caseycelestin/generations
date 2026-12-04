@@ -213,7 +213,7 @@ pub(crate) mod realtime {
         }
 
         /// The ticks the next `length` covers; `None` unless running.
-        pub(crate) fn advance(&mut self, length: FrameCount) -> Option<Span> {
+        pub(crate) fn advance(&mut self, length: FrameCount) -> Option<TickRange> {
             // Acquire: pairs with `start`, so a tempo set before it is seen.
             let stored = self.state.lifecycle.load(Ordering::Acquire);
             match Lifecycle::from_u8(stored) {
@@ -235,7 +235,7 @@ pub(crate) mod realtime {
             let start = self.position();
             self.since_anchor += length;
             let end = self.position();
-            Some(Span { start, end, length })
+            Some(TickRange { start, end, length })
         }
 
         fn position(&self) -> TickPos {
@@ -244,7 +244,7 @@ pub(crate) mod realtime {
     }
 
     #[derive(Debug, Clone, Copy)]
-    pub(crate) struct Span {
+    pub(crate) struct TickRange {
         /// The tick at the block's first frame.
         pub(crate) start: TickPos,
         /// The tick just past the block's last frame.

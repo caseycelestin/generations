@@ -316,7 +316,7 @@ pub(crate) mod realtime {
 
     use super::{NoteState, PatternState};
     use crate::clock::TickLength;
-    use crate::clock::realtime::Span;
+    use crate::clock::realtime::TickRange;
     use crate::format::FramePos;
     use crate::voice::Event;
 
@@ -378,7 +378,7 @@ pub(crate) mod realtime {
         /// The steps that start in `span`, each with its frame in the block.
         /// Steps count from tick 0 and stop at the last, so the pattern
         /// plays once.
-        fn steps_in(self, span: Span) -> impl Iterator<Item = (usize, FramePos)> {
+        fn steps_in(self, span: TickRange) -> impl Iterator<Item = (usize, FramePos)> {
             let length = span.length.0;
             let ticks = span.end.0 - span.start.0;
             let step_length = self.step_length.0;
@@ -408,7 +408,7 @@ pub(crate) mod realtime {
         }
 
         /// A play for each note on a step that starts in `span`.
-        pub(crate) fn notes(self, span: Span) -> impl Iterator<Item = Event> + 'a {
+        pub(crate) fn notes(self, span: TickRange) -> impl Iterator<Item = Event> + 'a {
             let entries = self.entries;
             let notes_per_step = self.notes_per_step;
             self.steps_in(span).flat_map(move |(step, offset)| {
@@ -446,7 +446,7 @@ pub(crate) mod realtime {
         /// from the block's start; steps are the default 240 ticks.
         fn steps_in(start: f64, length: usize) -> Vec<(usize, FramePos)> {
             let (_, patterns) = create(PatternsConfig::default());
-            let span = Span {
+            let span = TickRange {
                 start: TickPos(start),
                 end: TickPos(start + length as f64),
                 length: FrameCount(length),
