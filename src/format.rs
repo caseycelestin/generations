@@ -15,8 +15,8 @@ pub const OUTPUT_CHANNELS: usize = 2;
 
 pub(crate) type StereoSample = [f32; OUTPUT_CHANNELS];
 
-/// A count or position in frames. A `usize` so it indexes buffers; on a
-/// 32-bit target a running count wraps after about 25 hours.
+/// A `usize` so it indexes buffers; on a 32-bit target a running count
+/// wraps after about 25 hours.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FrameCount(pub usize);
 
