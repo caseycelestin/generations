@@ -25,7 +25,11 @@ crate (`cargo doc --open`); how it got this way is in git.
 
 ## Next
 
-1. **Looping and switching:** a pattern played again at its end, and the
+1. **Steps found in music time:** the clock turns a tick back into a
+   frame of the block, the sequencer finds the steps in a `TickRange`
+   using ticks alone, and `TickRange` drops its frame count. Fixes a
+   step on a half-frame tie playing twice or not at all. Not built.
+2. **Looping and switching:** a pattern played again at its end, and the
    next one queued to start there. Patterns all have one length, so their
    ends fall on fixed ticks and need no anchor. Not built.
 
@@ -56,18 +60,6 @@ crate (`cargo doc --open`); how it got this way is in git.
   pads. A device timestamp published by the renderer would let a MIDI
   note land a fixed delay later instead. Open: whether it is needed, and
   which clock, since cpal's differs per host.
-
-- **Float or integer time.** Ticks are `f64` and block edges fall
-  between whole ticks, so the step search compares whole step ticks with
-  fractional edges, each block shifted half a frame to land a step on its
-  nearest frame. Two blocks agree on their shared edge only to within
-  float rounding, and less so across a tempo change, so a step within a
-  sliver of a frame of an edge could in principle play twice or not at
-  all. Integer time would make every comparison exact: each step's start
-  rounded once to a frame count since the start, re-anchored on a tempo
-  change, or ticks scaled to integer sub-ticks as Ardour's superclock is.
-  Open: whether the edge case is ever heard, which a test at a block edge
-  should show first.
 
 The accuracy target: sequenced steps land on their sample; a live trigger
 has a small latency.
@@ -225,10 +217,17 @@ might be tried again.
 - **One file per feature.** A feature's data, handle and audio-thread part
   sit together; the audio-thread part in a `mod realtime`. The format is
   one file too, and the crate is the engine, flat under `src/`.
-- **A count of frames gets a type of its own,** `Frames`, in the format,
-  so it cannot be mixed with another number. It wraps `usize` so it
-  indexes buffers, and is one type for a length and a position; `u64` was
-  rejected for a cast at every index.
+- **Time has a type for a moment and one for a length,** in each kind:
+  `FramePos` and `FrameCount` for audio time, in the format, and
+  `TickPos` and `TickLength` for music time, in the clock. A moment plus
+  a length is a moment and a moment less a moment is a length; two
+  moments do not add. One `Frames` and one `Tick` for both were dropped
+  when the mix-up hid what a step search compared. Frame types wrap
+  `usize` so they index buffers; `u64` was rejected for a cast at every
+  index. A stereo pair of samples is a `StereoSample`, not a frame, so
+  "frame" means only a moment of audio time. A `time.rs` holding both
+  kinds was weighed and left: nothing beyond the clock and sequencer uses
+  the tick types yet.
 - **Pads are the caller's,** built over `Audio` and `Voices`; the engine
   has none.
 
@@ -240,9 +239,26 @@ might be tried again.
   control side to resend what it scheduled. 960 splits into triplets and
   quintuplets, and a tick is finer than a press can be heard to land.
 - **A tick is an `f64`,** since a block rarely begins on a whole one.
-- **Each block the clock hands the renderer a span:** the ticks from its
-  first frame to just past its last, as VST3 and CLAP hand a plug-in its
-  transport.
+  Its error never builds up, as the position is worked out each block
+  from an exact frame count. Integer time, whole sub-ticks as Ardour's
+  superclock or fixed point as CLAP's, was rejected for now: it needs a
+  smallest unit and conversions, and fixes nothing a shared block edge
+  does not. Stored positions edited over time, such as notes off the step
+  grid or a song, would reopen it.
+- **Each block the clock hands the renderer a `TickRange`:** the ticks
+  from its first frame to just past its last, as VST3 and CLAP hand a
+  plug-in its transport. It is half-open, and each block's end is stored
+  as the next one's start, so every tick falls in exactly one block; a
+  start and a length were rejected, since the sum can miss the next
+  start by a rounding. It still carries the block's frame count until the
+  clock converts ticks back to frames.
+- **Only the clock converts between audio and music time,** frames to
+  ticks each block and a tick back to a frame of the block; the sequencer
+  works in ticks alone. A step goes to the block whose range holds its
+  tick and lands on the frame at or before it, up to a frame early. The
+  step search today shifts each block half a frame to land a step on its
+  nearest frame, and the shift worked out per block lets a step on a tie
+  play twice or not at all; rounding down needs no shift. Not built.
 - **The position is worked out from an anchor,** the tick where the
   current tempo began plus the frames since, so rounding never builds up
   between tempo changes. Adding each block's ticks was rejected for
@@ -257,8 +273,8 @@ might be tried again.
   0 on each block it sees stopped. A stop count the renderer compares was
   rejected: its only gain is catching a stop and start inside one block,
   which no press makes; a restart can get its own verb if needed.
-- **`Tick` and `PPQN` are public,** so a caller can write a step length
-  in ticks.
+- **`TickPos`, `TickLength` and `PPQN` are public,** so a caller can
+  write a step length in ticks.
 - **A `Tempo` is validated when made:** above zero and at most `MAX_BPM`
   (999), which bounds the ticks one block covers; there is no minimum. A
   bad tempo is an error, not clamped. The clock starts at 120 BPM rather
@@ -314,7 +330,7 @@ might be tried again.
   after the control side's, so a sequenced note steals last. It is not
   given `Voices`, so it only reads patterns and the clock.
 - **Notes come out as an iterator** the renderer loops over into voices:
-  `sequencer.notes(span, &patterns)` reads a read-only `Pattern` view.
+  `sequencer.notes(range, &patterns)` reads a read-only `Pattern` view.
   A closure passed in was rejected, since it read as a hook for changing
   events; a buffer voices read, for needing a capacity at `create`.
 - **A step lands on its nearest frame, in exactly one block:** each
