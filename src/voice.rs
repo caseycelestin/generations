@@ -105,7 +105,7 @@ pub(crate) mod realtime {
         /// From the renderer's own count, so the lowest is the oldest to
         /// steal.
         started: u64,
-        playhead: FrameCount,
+        playhead: FramePos,
         /// Frames of the next block to stay silent for before it sounds; 0
         /// once it has.
         wait: FrameCount,
@@ -142,7 +142,7 @@ pub(crate) mod realtime {
                     }
                 }
             }
-            self.playhead = FrameCount(end);
+            self.playhead = FramePos(end);
             self.wait = FrameCount(0);
             end < frames
         }
@@ -198,7 +198,7 @@ pub(crate) mod realtime {
                     *slot = Some(Voice {
                         number,
                         started: self.started,
-                        playhead: FrameCount(0),
+                        playhead: FramePos(0),
                         wait: offset - FramePos(0),
                         velocity,
                     });
