@@ -93,6 +93,8 @@ pub struct Config {
     /// How many recorders can be armed at once.
     pub recorders: usize,
     /// Frames each recorder holds that [`Recordings`] has yet to hand out.
+    /// Fewer with periods shorter than a block, since each chunk then
+    /// carries only a period.
     pub ring_length: FrameCount,
     pub patterns: PatternsConfig,
 }
@@ -126,6 +128,8 @@ pub struct Created {
     pub recordings: Recordings,
 }
 
+/// Sizes everything from `config`, fixed for the run.
+///
 /// # Panics
 ///
 /// If `config.voices` is zero, or `config.patterns` has a step length or

@@ -13,7 +13,8 @@ pub enum Tap {
     /// After the mix is clipped: what is heard.
     MainOut,
     /// An input as read from the capture device, by its index in
-    /// [`Inputs`](crate::Inputs), whether monitored or not.
+    /// [`Inputs`](crate::Inputs), whether monitored or not; silence while
+    /// it has no channels.
     Input(usize),
 }
 
@@ -96,7 +97,7 @@ pub struct Recorder<'a> {
 
 impl Recorder<'_> {
     /// Records `tap` from the renderer's next block; while recording, moves
-    /// the take to `tap` with no gap.
+    /// the take to `tap` with no gap. Refused for an input past the last.
     pub fn record(&self, tap: Tap) -> Result<(), RecordError> {
         if let Tap::Input(index) = tap
             && index >= self.input_count
@@ -142,6 +143,8 @@ impl Chunk {
     }
 }
 
+/// Every recorder's audio, read on a thread of its own or on the control
+/// side; either way often enough that the ring never fills between reads.
 #[derive(Debug)]
 pub struct Recordings {
     /// Every recorder's chunks through one ring, each labelled with its
