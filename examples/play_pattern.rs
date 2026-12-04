@@ -49,10 +49,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         track.cell(step, 0).expect("16 steps").set(velocity)?;
     }
 
-    println!("four kicks, the first loudest, then silence");
+    println!("four kicks, the first loudest, then the first again as it loops");
     control.sequencer().set_active(0)?;
     control.clock().start();
-    // A bar at 120 BPM is two seconds; the pattern does not loop.
+    // A bar at 120 BPM is two seconds, so this stops just after the loop.
     sleep(Duration::from_millis(2500));
 
     // The audio thread queues its complaints; this is where they are read.

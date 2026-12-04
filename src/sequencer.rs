@@ -47,7 +47,8 @@ pub struct Sequencer {
 }
 
 impl Sequencer {
-    /// Pattern `index` plays once from tick 0.
+    /// Pattern `index` loops from tick 0, so a change while the clock runs
+    /// joins it in step rather than from the first step.
     pub fn set_active(&self, index: usize) -> Result<(), SequencerError> {
         if index >= self.pattern_count {
             return Err(SequencerError::NoSuchPattern);
