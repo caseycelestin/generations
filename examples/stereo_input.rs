@@ -24,7 +24,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;
 
-    let mut input = control.inputs().open(InputChannels { left: 0, right: 1 })?;
+    let input = control.inputs().get(0).expect("one input");
+    input.set_channels(InputChannels { left: 0, right: 1 })?;
     input.set_monitoring(true);
     println!("monitoring channels 0 and 1, left and right");
     sleep(Duration::from_secs(3));
