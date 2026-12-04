@@ -95,7 +95,7 @@ impl RecordingState {
     /// The tap and its start as control set them together; `None` when not
     /// recording. The tap is read on both sides of the start, so a start
     /// read while control changes both is never paired with the other tap.
-    fn recording(&self) -> Option<(Tap, Option<TickPos>)> {
+    fn snapshot(&self) -> Option<(Tap, Option<TickPos>)> {
         // Two tries, so a control side changing the tap nonstop cannot hold
         // the renderer here.
         for _ in 0..2 {
@@ -340,7 +340,7 @@ pub(crate) mod realtime {
             range: Option<TickRange>,
         ) {
             for (index, recorder) in self.recorders.iter_mut().enumerate() {
-                let Some((tap_recorded, start)) = recorder.state.recording() else {
+                let Some((tap_recorded, start)) = recorder.state.snapshot() else {
                     // Stopped with frames lost: a chunk of no audio carries
                     // the count, so it is not put on the recorder's next take.
                     if recorder.lost > FrameCount(0) {
