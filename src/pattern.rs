@@ -16,6 +16,7 @@ pub struct PatternsConfig {
     /// How many patterns exist, each always there to be written.
     pub count: usize,
     pub tracks: usize,
+    /// Above zero.
     pub steps: usize,
     /// Notes each step of a track can hold at once.
     pub notes_per_step: usize,
@@ -288,6 +289,7 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
         notes,
     } = config;
     assert!(step_length.0 > 0.0, "a step needs a length above zero");
+    assert!(steps > 0, "a pattern needs a step to loop over");
     assert!(notes <= NotePool::MAX, "more notes than a slot can name");
     let entries: Arc<[NoteState]> = iter::repeat_with(NoteState::default).take(notes).collect();
     let places: Box<[Arc<PatternState>]> =

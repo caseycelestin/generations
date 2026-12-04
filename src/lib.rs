@@ -118,7 +118,8 @@ impl Default for Config {
 ///
 /// # Panics
 ///
-/// If `config.voices` is zero.
+/// If `config.voices` is zero, or `config.patterns` has a step length or
+/// a step count not above zero, or more notes than 65,535.
 pub fn create(config: Config) -> (Control, Renderer) {
     let Config {
         capture_channels,

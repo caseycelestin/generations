@@ -86,8 +86,8 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
+    use crate::clock::TickPos;
     use crate::clock::realtime::TickRange;
-    use crate::clock::{TickLength, TickPos};
     use crate::pattern::realtime::{Pattern, PatternPool};
     use crate::voice::Event;
 
@@ -129,8 +129,9 @@ pub(crate) mod realtime {
         }
     }
 
-    /// Each step that starts in `range`, with its tick, counting from tick 0
-    /// and stopping at the last so a pattern plays once.
+    /// Each step that starts in `range`, with its tick. Steps are counted on
+    /// from tick 0 past the last, and the count modulo the steps is the
+    /// pattern's step, so the pattern loops.
     fn steps_starting_in(
         range: TickRange,
         pattern: Pattern<'_>,
@@ -141,10 +142,11 @@ pub(crate) mod realtime {
         // filter decides by comparing ticks, as `TickRange::frame_of` does,
         // so a step it keeps always has a frame.
         let first_step = ((range.start - TickPos(0.0)) / step_length).floor() as usize;
-        let end_step = (((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1).min(steps);
+        let end_step = ((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1;
         (first_step..end_step)
-            .map(move |step| (step, TickPos(0.0) + TickLength(step as f64 * step_length.0)))
+            .map(move |step| (step, TickPos(0.0) + step_length * step))
             .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
+            .map(move |(step, tick)| (step % steps, tick))
     }
 
     #[cfg(test)]
