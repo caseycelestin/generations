@@ -27,7 +27,10 @@ crate (`cargo doc --open`); how it got this way is in git.
 
 ## Next
 
-Nothing chosen yet.
+- **Pattern steps on the grid:** a step's tick as a `TickPos`, and
+  `step_length` as a whole `TickCount`, the grid's length type, so
+  patterns schedule addresses as `record_at` does. Decided, not built; a
+  step length must then be whole ticks, ruling out septuplets at 960.
 
 ## Open questions
 
@@ -203,13 +206,18 @@ might be tried again.
   are: `control.recorders().get(i)` hands out a borrowed view whose
   `record(tap)`, `record_at(tap, tick)` and `stop` store atomics. What a
   recorder records is its tap, and no tap is not recording, so there is
-  no separate flag.
-  The `Option<Tap>` is packed as a kind in the top byte and an index
-  below, so a change is one store and more kinds of tap fit. Rejected:
-  `arm` handing out an owned `Recorder` and `Drain` with a six-state
-  lifecycle; a bool beside the tap, which a block could read half
-  changed; and reserved values for the kinds without an index, which
-  leave no room for a second indexed kind.
+  no separate flag. Rejected: `arm` handing out an owned `Recorder` and
+  `Drain` with a six-state lifecycle, and a bool beside the tap, which a
+  block could read half changed.
+- **A recorder's tap and start are one packed word,** so a change is one
+  store and a block never reads half of one: the start tick in the low
+  48 bits, all ones for none, the input index in the next 12, the kind
+  of tap in the top 4. That caps inputs at 4,096 and a start at
+  2^48 − 2 ticks, 558 years at `MAX_BPM`; neither is checked outside
+  debug builds yet. Rejected: the tap and start as two atomics read as a
+  pair, which an overwrite passes through half changed; a status beside
+  the tap with a take number; messages to a recorder the renderer owns;
+  and a 128-bit atomic to keep an `f64` start.
 - **A tap is a point in the render:** `MainOut` after the clip, or
   `Input(i)` after that input renders, monitored or not, before the next
   input overwrites the scratch. The renderer records at each tap point,
@@ -249,19 +257,13 @@ might be tried again.
 - **`record_at(tap, tick)` starts a take on the frame its tick falls
   on,** the frame a note at that tick would play on; a tick already passed
   starts at the next block, and a tick waits while the clock is not
-  running. `record` stores no start, held as negative infinity, so it
-  starts at once with or without the clock; tick 0 could not mean "now",
-  since arming for bar 1 then pressing play needs it to wait. A
+  running. The tick is a whole `TickPos`: a take starts on the PPQN grid,
+  not between ticks. `record` stores no start, so it starts at once with
+  or without the clock; tick 0 could not mean "now", since arming for
+  bar 1 then pressing play needs it to wait. A
   `Start` enum with an optional length, a function per combination, a
   builder and a struct of start and length were rejected for one
   argument and the `_at` suffix std and tokio use.
-- **The tap and start are two atomics read as a pair.** Control stores
-  the start, then the tap with Release; the renderer's `snapshot` reads
-  the tap on both sides of the start and tries twice, a still-moving tap
-  counting as stopped for that block. A status apart from the tap with a
-  take number, packing both into one word (the tick is an `f64`), and
-  messages to a renderer-owned recorder were rejected as more change than
-  the race needs.
 - **A count beside a collection says it is one:** `input_count`,
   `voices_per_audio`, `step_count`. Sizes in `Config` and
   `PatternsConfig` keep plain plurals, since everything there is a
@@ -270,10 +272,12 @@ might be tried again.
   sit together; the audio-thread part in a `mod realtime`. The format is
   one file too, and the crate is the engine, flat under `src/`.
 - **Time has a type for a moment and one for a length,** in each kind:
-  `FramePos` and `FrameCount` for audio time, in the format, and
-  `TickPos` and `TickLength` for music time, in the clock. A moment plus
-  a length is a moment and a moment less a moment is a length; two
-  moments do not add. One `Frames` and one `Tick` for both were dropped
+  `FramePos` and `FrameCount` for audio time, in the format; in music
+  time, in the clock, `ClockPos` and `ClockDuration` for where the clock
+  is, an `f64` that falls between ticks, and `TickPos` for a place on
+  the grid named ahead, a whole `u64`. One `TickPos` for both was split
+  when a recorder's start had to fit a packed word. A moment plus a length is a moment and
+  a moment less a moment is a length; two moments do not add. One `Frames` and one `Tick` for both were dropped
   when the mix-up hid what a step search compared. Frame types wrap
   `usize` so they index buffers; `u64` was rejected for a cast at every
   index. A stereo pair of samples is a `StereoSample`, not a frame, so
@@ -290,13 +294,13 @@ might be tried again.
   it. A clock in frames was rejected: a tempo change would wait for the
   control side to resend what it scheduled. 960 splits into triplets and
   quintuplets, and a tick is finer than a press can be heard to land.
-- **A tick is an `f64`,** since a block rarely begins on a whole one.
-  Its error never builds up, as the position is worked out each block
-  from an exact frame count. Integer time, whole sub-ticks as Ardour's
-  superclock or fixed point as CLAP's, was rejected for now: it needs a
-  smallest unit and conversions, and fixes nothing a shared block edge
-  does not. Stored positions edited over time, such as notes off the step
-  grid or a song, would reopen it.
+- **The clock's position is an `f64` `ClockPos`,** since a block rarely
+  begins on a whole tick. Its error never builds up, as the position is
+  worked out each block from an exact frame count. Integer time for the
+  clock, whole sub-ticks as Ardour's superclock or fixed point as CLAP's,
+  was rejected for now: it needs a smallest unit and conversions, and
+  fixes nothing a shared block edge does not. What is scheduled ahead is
+  a whole `TickPos`, turned into a `ClockPos` to compare with a block.
 - **Each block the clock hands the renderer a `TickRange`:** the ticks
   from its first frame to just past its last, as VST3 and CLAP hand a
   plug-in its transport. It is half-open, and each block's end is stored
@@ -330,8 +334,8 @@ might be tried again.
   0 on each block it sees stopped. A stop count the renderer compares was
   rejected: its only gain is catching a stop and start inside one block,
   which no press makes; a restart can get its own verb if needed.
-- **`TickPos`, `TickLength` and `PPQN` are public,** so a caller can
-  write a step length in ticks.
+- **`ClockPos`, `ClockDuration`, `TickPos` and `PPQN` are public,** so a
+  caller can write a step length or a start in ticks.
 - **A `Tempo` is validated when made:** above zero and at most `MAX_BPM`
   (999), which bounds the ticks one block covers; there is no minimum. A
   bad tempo is an error, not clamped. The clock starts at 120 BPM rather
