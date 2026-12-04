@@ -124,7 +124,12 @@ impl PatternPool {
     ///
     /// use generations::ChannelLayout;
     ///
-    /// let (mut control, _renderer) = generations::create(generations::Config::default());
+    /// let generations::Created {
+    ///     mut control,
+    ///     renderer: _renderer,
+    ///     ..
+    /// } =
+    ///     generations::create(generations::Config::default());
     /// // Loaded first: a view borrows `control` until it is dropped.
     /// let kick = control
     ///     .audio()

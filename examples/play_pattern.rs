@@ -18,7 +18,11 @@ use device::Device;
 fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // Room to load one audio; the default patterns are a bar of 16ths.
-    let (mut control, mut renderer) = generations::create(generations::Config {
+    let generations::Created {
+        mut control,
+        mut renderer,
+        ..
+    } = generations::create(generations::Config {
         capture_channels: device.capture_channels(),
         audio: 1,
         ..generations::Config::default()

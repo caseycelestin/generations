@@ -69,7 +69,7 @@ pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
 pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
-pub use recording::{Chunk, Recorder, Recorders, Recordings};
+pub use recording::{Chunk, Recorder, Recorders, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};
 pub use voice::{VoiceError, VoiceId, Voices};
@@ -193,7 +193,11 @@ mod tests {
 
     #[test]
     fn a_loaded_audio_plays_to_its_end() {
-        let (mut control, mut renderer) = create(Config::default());
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
         let audio = control
             .audio()
             .load(vec![0.5; 2], ChannelLayout::Mono)
@@ -206,7 +210,11 @@ mod tests {
 
     #[test]
     fn a_stopped_voice_falls_silent() {
-        let (mut control, mut renderer) = create(Config::default());
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
         let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -223,7 +231,11 @@ mod tests {
 
     #[test]
     fn a_stop_sent_with_its_play_means_it_never_sounds() {
-        let (mut control, mut renderer) = create(Config::default());
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
         let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -239,7 +251,11 @@ mod tests {
 
     #[test]
     fn a_stale_id_stops_nothing() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             voices: 1,
             ..Config::default()
         });
@@ -262,7 +278,11 @@ mod tests {
 
     #[test]
     fn a_play_takes_a_free_voice_before_cutting_one() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             voices: 2,
             ..Config::default()
         });
@@ -285,7 +305,11 @@ mod tests {
 
     #[test]
     fn a_play_with_every_voice_busy_cuts_the_oldest() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             voices: 1,
             ..Config::default()
         });
@@ -305,7 +329,11 @@ mod tests {
 
     #[test]
     fn an_unloaded_audio_falls_silent() {
-        let (mut control, mut renderer) = create(Config::default());
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
         let audio = control
             .audio()
             .load(vec![0.5; 64], ChannelLayout::Mono)
@@ -323,7 +351,11 @@ mod tests {
     #[test]
     fn a_pattern_loops_each_note_on_its_frame() {
         // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             patterns: PatternsConfig {
                 step_length: TickLength(4.0),
                 ..PatternsConfig::default()
@@ -360,7 +392,11 @@ mod tests {
     fn a_change_waits_for_the_end_of_the_pass() {
         // At the clock's 120 BPM a tick is 25 frames, so a step is 100 and
         // a pass 1600.
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             patterns: PatternsConfig {
                 step_length: TickLength(4.0),
                 ..PatternsConfig::default()
@@ -406,7 +442,11 @@ mod tests {
 
     #[test]
     fn load_refuses_part_of_a_frame_and_hands_the_samples_back() {
-        let (mut control, _renderer) = create(Config::default());
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config::default());
         let error = control
             .audio()
             .load(vec![0.5; 3], ChannelLayout::Stereo)
@@ -417,7 +457,11 @@ mod tests {
 
     #[test]
     fn load_refuses_while_every_place_is_held() {
-        let (mut control, _renderer) = create(Config {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
             audio: 1,
             ..Config::default()
         });
@@ -435,7 +479,11 @@ mod tests {
 
     #[test]
     fn an_unloaded_place_is_free_again() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             audio: 1,
             ..Config::default()
         });
@@ -455,7 +503,11 @@ mod tests {
 
     #[test]
     fn there_is_no_input_past_the_last() {
-        let (mut control, _renderer) = create(Config {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
             inputs: 1,
             ..Config::default()
         });
@@ -465,7 +517,11 @@ mod tests {
 
     #[test]
     fn without_capture_channels_every_set_is_refused() {
-        let (mut control, _renderer) = create(Config {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
             inputs: 1,
             ..Config::default()
         });
@@ -475,7 +531,11 @@ mod tests {
 
     #[test]
     fn a_channel_past_the_device_is_refused() {
-        let (mut control, _renderer) = create(Config {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
             capture_channels: 2,
             inputs: 1,
             ..Config::default()
@@ -491,7 +551,11 @@ mod tests {
 
     #[test]
     fn inputs_switch_from_two_stereo_to_four_mono_on_one_device() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             capture_channels: 4,
             inputs: 4,
             ..Config::default()
@@ -521,7 +585,11 @@ mod tests {
 
     #[test]
     fn a_cleared_input_is_silent() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             capture_channels: 1,
             inputs: 1,
             ..Config::default()
@@ -540,7 +608,11 @@ mod tests {
 
     #[test]
     fn an_input_is_heard_only_once_monitored() {
-        let (mut control, mut renderer) = create(Config {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
             capture_channels: 1,
             inputs: 1,
             ..Config::default()

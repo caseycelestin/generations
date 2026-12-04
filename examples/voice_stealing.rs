@@ -16,7 +16,11 @@ use device::Device;
 fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // One audio with two voices of its own; no inputs.
-    let (mut control, mut renderer) = generations::create(generations::Config {
+    let generations::Created {
+        mut control,
+        mut renderer,
+        ..
+    } = generations::create(generations::Config {
         capture_channels: device.capture_channels(),
         audio: 1,
         voices: 2,

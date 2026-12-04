@@ -68,7 +68,11 @@ impl Inputs {
     /// use generations::InputChannels;
     ///
     /// // A mono device, with one input.
-    /// let (mut control, mut renderer) = generations::create(generations::Config {
+    /// let generations::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     ..
+    /// } = generations::create(generations::Config {
     ///     capture_channels: 1,
     ///     inputs: 1,
     ///     ..generations::Config::default()

@@ -114,7 +114,11 @@ impl AudioPool {
     /// ```no_run
     /// use generations::ChannelLayout;
     ///
-    /// let (mut control, mut renderer) = generations::create(generations::Config::default());
+    /// let generations::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     ..
+    /// } = generations::create(generations::Config::default());
     /// let pluck = control
     ///     .audio()
     ///     .load(vec![0.5; 48_000], ChannelLayout::Mono)?;

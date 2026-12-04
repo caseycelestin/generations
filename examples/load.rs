@@ -16,7 +16,11 @@ use device::Device;
 fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // Room to load one audio, with eight voices of its own.
-    let (mut control, mut renderer) = generations::create(generations::Config {
+    let generations::Created {
+        mut control,
+        mut renderer,
+        ..
+    } = generations::create(generations::Config {
         capture_channels: device.capture_channels(),
         audio: 1,
         voices: 8,

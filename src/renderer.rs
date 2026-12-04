@@ -133,16 +133,19 @@ mod tests {
     use crate::audio::Audio;
     use crate::format::ChannelLayout;
     use crate::voice::VoiceId;
-    use crate::{Config, Control, create};
+    use crate::{Config, Control, Created, create};
 
     /// A renderer with room for `places` loaded audio of one voice each,
     /// made by `create` so it keeps up with what the renderer holds.
     fn renderer(places: usize) -> (Control, Renderer) {
-        create(Config {
+        let Created {
+            control, renderer, ..
+        } = create(Config {
             audio: places,
             voices: 1,
             ..Config::default()
-        })
+        });
+        (control, renderer)
     }
 
     /// Loads mono `samples`, then plays them.
