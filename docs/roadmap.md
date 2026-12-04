@@ -211,13 +211,14 @@ might be tried again.
   block could read half changed.
 - **A recorder's tap and start are one packed word,** so a change is one
   store and a block never reads half of one: the start tick in the low
-  48 bits, all ones for none, the input index in the next 12, the kind
-  of tap in the top 4. That caps inputs at 4,096 and a start at
-  2^48 − 2 ticks, 558 years at `MAX_BPM`; neither is checked outside
-  debug builds yet. Rejected: the tap and start as two atomics read as a
-  pair, which an overwrite passes through half changed; a status beside
-  the tap with a take number; messages to a recorder the renderer owns;
-  and a 128-bit atomic to keep an `f64` start.
+  33 bits, one past a `u32` so all ones is none, the input index in the
+  next 27, the kind of tap in the top 4. `create` panics past
+  `MAX_INPUTS`, 2^27, a ceiling of the packing far above what capture
+  channels and a block's time allow; compile-time asserts hold the
+  packing to both limits. Rejected: the tap and start as two atomics read
+  as a pair, which an overwrite passes through half changed; a status
+  beside the tap with a take number; messages to a recorder the renderer
+  owns; and a 128-bit atomic to keep an `f64` start.
 - **A tap is a point in the render:** `MainOut` after the clip, or
   `Input(i)` after that input renders, monitored or not, before the next
   input overwrites the scratch. The renderer records at each tap point,
@@ -275,12 +276,16 @@ might be tried again.
   `FramePos` and `FrameCount` for audio time, in the format; in music
   time, in the clock, `ClockPos` and `ClockDuration` for where the clock
   is, an `f64` that falls between ticks, and `TickPos` for a place on
-  the grid named ahead, a whole `u64`. One `TickPos` for both was split
-  when a recorder's start had to fit a packed word. A moment plus a length is a moment and
-  a moment less a moment is a length; two moments do not add. One `Frames` and one `Tick` for both were dropped
-  when the mix-up hid what a step search compared. Frame types wrap
-  `usize` so they index buffers; `u64` was rejected for a cast at every
-  index. A stereo pair of samples is a `StereoSample`, not a frame, so
+  the grid named ahead, a whole `u32`, whose type is its limit: about 26
+  days in at 120 BPM, 3 at `MAX_BPM`. A wider tick behind a checked
+  constructor, as `Tempo` has, and a `u48` crate were rejected: a longer
+  reach no session needs, at the cost of a check on every tick. One
+  `TickPos` for both was split when a recorder's start had to fit a
+  packed word. A moment plus a length is a moment and a moment less a
+  moment is a length; two moments do not add. One `Frames` and one
+  `Tick` for both were dropped when the mix-up hid what a step search
+  compared. Frame types wrap `usize` so they index buffers; `u64` was
+  rejected for a cast at every index. A stereo pair of samples is a `StereoSample`, not a frame, so
   "frame" means only a moment of audio time. A `time.rs` holding both
   kinds was weighed and left: nothing beyond the clock and sequencer uses
   the tick types yet.
