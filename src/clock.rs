@@ -29,6 +29,10 @@ impl AddAssign for TickPos {
     }
 }
 
+/// Fractional, since a block rarely covers a whole number of ticks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
+pub struct TickLength(pub f64);
+
 /// Caps the ticks one block covers, so the renderer's work per block stays
 /// bounded however fast the tempo.
 pub const MAX_BPM: f64 = 999.0;
