@@ -77,6 +77,39 @@ pub struct Recorders {
 
 impl Recorders {
     /// `None` past the last recorder.
+    ///
+    /// ```no_run
+    /// use generations::Tap;
+    ///
+    /// // One recorder, holding up to half a second not yet drained.
+    /// let generations::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     mut recordings,
+    /// } = generations::create(generations::Config {
+    ///     recorders: 1,
+    ///     ring_length: generations::FrameCount(24_000),
+    ///     ..generations::Config::default()
+    /// });
+    /// let recorder = control.recorders().get(0).expect("one recorder");
+    ///
+    /// // Recorded from the renderer's next block until its block after the
+    /// // stop.
+    /// recorder.record(Tap::MainOut)?;
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// recorder.stop();
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    ///
+    /// // Usually on a thread of its own; frames a full ring lost are padded
+    /// // so the take keeps its length.
+    /// let mut take = Vec::new();
+    /// for chunk in recordings.drain() {
+    ///     take.resize(take.len() + chunk.lost.0, [0.0; 2]);
+    ///     take.extend_from_slice(chunk.audio());
+    /// }
+    /// assert_eq!(take.len(), 512);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn get(&self, index: usize) -> Option<Recorder<'_>> {
         let state = self.states.get(index)?;
         Some(Recorder {
