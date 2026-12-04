@@ -146,4 +146,53 @@ pub(crate) mod realtime {
             .map(move |step| (step, TickPos(0.0) + TickLength(step as f64 * step_length.0)))
             .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::clock::{self, Tempo};
+        use crate::format::FrameCount;
+        use crate::pattern::{self, PatternsConfig};
+
+        #[test]
+        fn each_step_plays_once_on_its_nearest_frame_across_block_edges() {
+            // A step 240 ticks long is 720,000 / bpm frames, so at
+            // 720,000 / (n + 0.5) every odd step falls halfway between two
+            // frames: a tie, on a block edge when blocks are one frame long.
+            let ties = (5990..6010).map(|n| (720_000.0 / (n as f64 + 0.5), 1));
+            let sweep = (600..=2400).map(|tenths| (tenths as f64 / 10.0, 64));
+            for (bpm, block) in ties.chain(sweep) {
+                let (_, patterns) = pattern::create(PatternsConfig::default());
+                let pattern = patterns.get(0).expect("the default has 4 patterns");
+                let (control, mut clock) = clock::create();
+                control.set_tempo(Tempo::new(bpm).unwrap());
+                control.start();
+                let frames_per_step = 720_000.0 / bpm;
+                let mut heard = Vec::new();
+                let mut block_start = 0;
+                // One block past the last step, so a late one would show.
+                while (block_start as f64) < 17.0 * frames_per_step {
+                    let range = clock.advance(FrameCount(block)).unwrap();
+                    for (step, tick) in steps_starting_in(range, pattern) {
+                        let offset = range.frame_of(tick).expect("found in the range");
+                        heard.push((step, block_start, offset.0));
+                    }
+                    block_start += block;
+                }
+                let steps: Vec<usize> = heard.iter().map(|&(step, ..)| step).collect();
+                assert_eq!(steps, (0..16).collect::<Vec<_>>(), "{bpm} BPM, {block}");
+                for (step, block_start, offset) in heard {
+                    let exact = step as f64 * frames_per_step - block_start as f64;
+                    let nearest = (offset as f64 - exact).abs() <= 0.5 + 1e-6;
+                    // Nearest the next block's first frame, so held on this
+                    // block's last.
+                    let held = offset == block - 1 && exact > offset as f64;
+                    assert!(
+                        nearest || held,
+                        "{bpm} BPM: step {step} at {offset}, not {exact}"
+                    );
+                }
+            }
+        }
+    }
 }
