@@ -20,6 +20,12 @@ pub(crate) type StereoSample = [f32; OUTPUT_CHANNELS];
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FrameCount(pub usize);
 
+impl FrameCount {
+    pub(crate) fn saturating_sub(self, other: Self) -> Self {
+        Self(self.0.saturating_sub(other.0))
+    }
+}
+
 impl AddAssign for FrameCount {
     fn add_assign(&mut self, other: Self) {
         self.0 += other.0;

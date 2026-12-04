@@ -59,6 +59,14 @@ impl Tempo {
         let per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
         TickLength(length.0 as f64 * per_frame)
     }
+
+    /// The whole frames `length` covers at this tempo, rounded down; 0 for
+    /// a negative length.
+    fn frames_in(self, length: TickLength) -> FrameCount {
+        let ticks_per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
+        // A negative result saturates to 0 in the cast.
+        FrameCount((length.0 / ticks_per_frame).floor() as usize)
+    }
 }
 
 /// No `Tempo` was made.
@@ -184,30 +192,30 @@ pub(crate) mod realtime {
     use std::sync::atomic::Ordering;
 
     use super::{ClockState, Lifecycle, Tempo, TickPos};
-    use crate::format::FrameCount;
+    use crate::format::{FrameCount, FramePos};
 
     #[derive(Debug)]
     pub(crate) struct Clock {
         state: Arc<ClockState>,
-        /// The tick where the current tempo began. The position is worked out
-        /// from it each block rather than added to, so rounding never builds
-        /// up between tempo changes.
-        anchor: TickPos,
-        /// Frames run since `anchor`; still while paused.
-        since_anchor: FrameCount,
+        /// The tick where the current tempo began, or 0 after a stop. The
+        /// position is worked out from it each block rather than added to,
+        /// so rounding never builds up between tempo changes.
+        tempo_start: TickPos,
+        /// Frames run since `tempo_start`; still while paused.
+        frames_at_tempo: FrameCount,
         /// Compared with the state's each block so a change is noticed.
-        anchor_tempo: Tempo,
+        tempo: Tempo,
     }
 
     impl Clock {
         /// At tick 0, at the state's tempo.
         pub(super) fn new(state: Arc<ClockState>) -> Self {
-            let anchor_tempo = state.tempo();
+            let tempo = state.tempo();
             Self {
                 state,
-                anchor: TickPos(0.0),
-                since_anchor: FrameCount(0),
-                anchor_tempo,
+                tempo_start: TickPos(0.0),
+                frames_at_tempo: FrameCount(0),
+                tempo,
             }
         }
 
@@ -219,42 +227,61 @@ pub(crate) mod realtime {
                 Lifecycle::Running => {}
                 Lifecycle::Paused => return None,
                 Lifecycle::Stopped => {
-                    self.anchor = TickPos(0.0);
-                    self.since_anchor = FrameCount(0);
+                    self.tempo_start = TickPos(0.0);
+                    self.frames_at_tempo = FrameCount(0);
                     return None;
                 }
             }
             let tempo = self.state.tempo();
-            if tempo != self.anchor_tempo {
-                // Frames so far ran at the old tempo, so the anchor moves first.
-                self.anchor = self.position();
-                self.since_anchor = FrameCount(0);
-                self.anchor_tempo = tempo;
+            if tempo != self.tempo {
+                // Frames so far ran at the old tempo, so `tempo_start` moves first.
+                self.tempo_start = self.position();
+                self.frames_at_tempo = FrameCount(0);
+                self.tempo = tempo;
             }
             let start = self.position();
-            self.since_anchor += length;
+            self.frames_at_tempo += length;
             let end = self.position();
             Some(TickRange {
                 start,
                 end,
                 frames: length,
+                tempo,
             })
         }
 
         fn position(&self) -> TickPos {
-            self.anchor + self.anchor_tempo.ticks_in(self.since_anchor)
+            self.tempo_start + self.tempo.ticks_in(self.frames_at_tempo)
         }
     }
 
-    /// Half-open, and each block's `end` is exactly the next one's `start`,
-    /// so every tick falls in one block's range.
+    /// Half-open, and each range's `end` is exactly the next one's `start`,
+    /// so every tick falls in one range.
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct TickRange {
-        /// The tick at the block's first frame.
+        /// The tick at the first frame advanced.
         pub(crate) start: TickPos,
-        /// The tick just past the block's last frame.
+        /// The tick just past the last frame advanced.
         pub(crate) end: TickPos,
         pub(crate) frames: FrameCount,
+        /// The tempo across the whole range, since a change waits for the
+        /// next `advance`.
+        pub(crate) tempo: Tempo,
+    }
+
+    impl TickRange {
+        /// The frame `tick` falls on, counted from the range's first frame
+        /// and rounded down; `None` outside the range. Kept below `frames`,
+        /// since the division can land a tick just short of `end` on the
+        /// frame past the last.
+        pub(crate) fn frame_of(self, tick: TickPos) -> Option<FramePos> {
+            if tick < self.start || tick >= self.end {
+                return None;
+            }
+            let frames_after_start = self.tempo.frames_in(tick - self.start);
+            let last_frame = self.frames.saturating_sub(FrameCount(1));
+            Some(FramePos(0) + frames_after_start.min(last_frame))
+        }
     }
 
     #[cfg(test)]
