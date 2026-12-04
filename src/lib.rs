@@ -69,7 +69,7 @@ pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
 pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
-pub use recording::{Chunk, Drain, Recorder, Recorders};
+pub use recording::{Chunk, Recorder, Recorders, Recordings};
 pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};
 pub use voice::{VoiceError, VoiceId, Voices};
@@ -92,7 +92,7 @@ pub struct Config {
     pub voice_events: usize,
     /// How many recorders can be armed at once.
     pub recorders: usize,
-    /// Frames each recorder holds that its drain has yet to take.
+    /// Frames each recorder holds that [`Recordings`] has yet to hand out.
     pub ring_length: FrameCount,
     pub patterns: PatternsConfig,
 }
@@ -114,13 +114,23 @@ impl Default for Config {
     }
 }
 
-/// The [`Renderer`] goes to the audio thread; the [`Control`] stays.
-///
+/// What [`create`] makes, each part for the thread that owns it.
+#[derive(Debug)]
+pub struct Created {
+    /// Stays on the control side.
+    pub control: Control,
+    /// Goes to the audio thread.
+    pub renderer: Renderer,
+    /// Goes wherever recordings are taken: a thread of its own, or the
+    /// control side's.
+    pub recordings: Recordings,
+}
+
 /// # Panics
 ///
 /// If `config.voices` is zero, or `config.patterns` has a step length or
 /// a step count not above zero, or more notes than 65,535.
-pub fn create(config: Config) -> (Control, Renderer) {
+pub fn create(config: Config) -> Created {
     let Config {
         capture_channels,
         inputs,
@@ -131,7 +141,8 @@ pub fn create(config: Config) -> (Control, Renderer) {
         ring_length,
         patterns,
     } = config;
-    let (recorders_control, recorders_realtime) = recording::create(recorders, ring_length);
+    let (recorders_control, recorders_realtime, recordings) =
+        recording::create(recorders, ring_length);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (pool_control, pool) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
@@ -139,8 +150,8 @@ pub fn create(config: Config) -> (Control, Renderer) {
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     let (sequencer_control, sequencer_realtime) =
         sequencer::create(patterns.count, patterns_realtime);
-    (
-        Control::new(
+    Created {
+        control: Control::new(
             inputs_control,
             pool_control,
             recorders_control,
@@ -149,7 +160,7 @@ pub fn create(config: Config) -> (Control, Renderer) {
             voices_control,
             sequencer_control,
         ),
-        Renderer::new(RendererParts {
+        renderer: Renderer::new(RendererParts {
             inputs: inputs_realtime,
             pool,
             recorders: recorders_realtime,
@@ -158,7 +169,8 @@ pub fn create(config: Config) -> (Control, Renderer) {
             sequencer: sequencer_realtime,
             capture_channels,
         }),
-    )
+        recordings,
+    }
 }
 
 #[cfg(test)]

@@ -1,25 +1,67 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rtrb::{Consumer, RingBuffer};
 
 use crate::format::{FrameCount, StereoSample};
 use crate::renderer::BLOCK_LENGTH;
 
+/// Where in the render a recorder takes its audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tap {
+    /// After the mix is clipped: what is heard.
+    MainOut,
+    /// An input as read from the capture device, by its index in
+    /// [`Inputs`](crate::Inputs), whether monitored or not.
+    Input(usize),
+}
+
 #[derive(Debug)]
 pub(crate) struct RecordingState {
-    /// Its index in both sides' lists, fixed at `create`.
-    id: usize,
-    /// Off at `create`. Read once per block, so a change lands on a block
-    /// boundary.
-    recording: AtomicBool,
+    /// The `Option<Tap>` it records from, as one word so a change is one
+    /// store: the kind in the top `KIND_BITS`, the index below. No tap at
+    /// `create`. Read once per block, so a change lands on a block boundary.
+    tap: AtomicU64,
 }
 
 impl RecordingState {
-    fn new(id: usize) -> Self {
+    /// Room for 256 kinds of tap, each indexing far past any count we size.
+    const KIND_BITS: u32 = 8;
+    const INDEX_BITS: u32 = u64::BITS - Self::KIND_BITS;
+
+    /// Kinds; not recording is zero, so a fresh word is no tap.
+    const NO_TAP: u64 = 0;
+    const MAIN_OUT: u64 = 1;
+    const INPUT: u64 = 2;
+
+    fn new() -> Self {
         Self {
-            id,
-            recording: AtomicBool::new(false),
+            tap: AtomicU64::new(Self::NO_TAP << Self::INDEX_BITS),
+        }
+    }
+
+    /// `None` stops recording. An index is checked against its count first,
+    /// so it fits `INDEX_BITS`.
+    fn set_tap(&self, tap: Option<Tap>) {
+        let (kind, index) = match tap {
+            None => (Self::NO_TAP, 0),
+            Some(Tap::MainOut) => (Self::MAIN_OUT, 0),
+            Some(Tap::Input(index)) => (Self::INPUT, index as u64),
+        };
+        // Relaxed: the tap is one value, and the ring publishes the frames.
+        self.tap
+            .store(kind << Self::INDEX_BITS | index, Ordering::Relaxed);
+    }
+
+    fn tap(&self) -> Option<Tap> {
+        let packed = self.tap.load(Ordering::Relaxed);
+        let kind = packed >> Self::INDEX_BITS;
+        let index = (packed & ((1 << Self::INDEX_BITS) - 1)) as usize;
+        match kind {
+            Self::NO_TAP => None,
+            Self::MAIN_OUT => Some(Tap::MainOut),
+            Self::INPUT => Some(Tap::Input(index)),
+            _ => unreachable!("only `set_tap` stores a tap"),
         }
     }
 }
@@ -32,16 +74,15 @@ pub struct Recorder<'a> {
 }
 
 impl Recorder<'_> {
-    /// Recorded from the renderer's next block.
-    pub fn record(&self) {
-        // Relaxed: the ring publishes the frames; the flag carries nothing
-        // else.
-        self.state.recording.store(true, Ordering::Relaxed);
+    /// Records `tap` from the renderer's next block; while recording, moves
+    /// the take to `tap` with no gap.
+    pub fn record(&self, tap: Tap) {
+        self.state.set_tap(Some(tap));
     }
 
     /// Not recorded from the renderer's next block.
     pub fn stop(&self) {
-        self.state.recording.store(false, Ordering::Relaxed);
+        self.state.set_tap(None);
     }
 }
 
@@ -66,13 +107,13 @@ impl Chunk {
 }
 
 #[derive(Debug)]
-pub struct Drain {
+pub struct Recordings {
     /// Every recorder's chunks through one ring, each labelled with its
     /// recorder.
     consumer: Consumer<Chunk>,
 }
 
-impl Drain {
+impl Recordings {
     /// Every chunk recorded so far, in order. Those not iterated before the
     /// iterator drops stay for the next call.
     pub fn drain(&mut self) -> impl Iterator<Item = Chunk> + '_ {
@@ -98,111 +139,92 @@ impl Recorders {
     }
 }
 
-pub(crate) fn create(count: usize, ring_length: FrameCount) -> (Recorders, realtime::Recorders) {
+pub(crate) fn create(
+    count: usize,
+    ring_length: FrameCount,
+) -> (Recorders, realtime::Recorders, Recordings) {
     let mut states = Vec::with_capacity(count);
     let mut realtime_recorders = Vec::with_capacity(count);
-    for id in 0..count {
-        let state = Arc::new(RecordingState::new(id));
-        let (producer, consumer) = RingBuffer::new(ring_length.0);
-        realtime_recorders.push(realtime::Recorder::new(Arc::clone(&state), producer));
+    for _ in 0..count {
+        let state = Arc::new(RecordingState::new());
+        realtime_recorders.push(realtime::Recorder::new(Arc::clone(&state)));
         states.push(state);
     }
-    let realtime = realtime::Recorders::new(realtime_recorders.into_boxed_slice());
+    // Sized for every recorder recording at once, a chunk each per block,
+    // so each still holds `ring_length` frames.
+    let chunks = count * ring_length.0.div_ceil(BLOCK_LENGTH.0);
+    let (producer, consumer) = RingBuffer::new(chunks);
+    let realtime = realtime::Recorders::new(realtime_recorders.into_boxed_slice(), producer);
     let recorders = Recorders {
         states: states.into_boxed_slice(),
     };
-    (recorders, realtime)
+    (recorders, realtime, Recordings { consumer })
 }
 
 pub(crate) mod realtime {
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
 
     use rtrb::Producer;
 
-    use super::{Lifecycle, RecordingState};
-    use crate::format::StereoSample;
+    use super::{Chunk, RecordingState, Tap};
+    use crate::format::{FrameCount, StereoSample};
+    use crate::renderer::BLOCK_LENGTH;
 
     #[derive(Debug)]
     pub(crate) struct Recorder {
         state: Arc<RecordingState>,
-        producer: Producer<StereoSample>,
+        /// Frames dropped by a full ring since this recorder's last chunk
+        /// went in; carried on the next one that fits.
+        lost: FrameCount,
     }
 
     impl Recorder {
-        pub(crate) fn new(state: Arc<RecordingState>, producer: Producer<StereoSample>) -> Self {
-            Self { state, producer }
-        }
-
-        /// Called every block, recording or not, so control's requests take
-        /// effect at block boundaries.
-        pub(crate) fn render(&mut self, block: &[StereoSample]) {
-            let recording = self.advance_lifecycle();
-            if recording {
-                // A full ring takes the frames that fit, so a recording
-                // loses its newest frames, never its oldest.
-                let fits = block.len().min(self.producer.slots());
-                if let Ok(chunk) = self.producer.write_chunk_uninit(fits) {
-                    chunk.fill_from_iter(block[..fits].iter().copied());
-                }
-            }
-        }
-
-        /// Makes the move due this block; true if the block is recorded.
-        fn advance_lifecycle(&mut self) -> bool {
-            let lifecycle = &self.state.lifecycle;
-            // Relaxed: each move below carries its own ordering.
-            let current = Lifecycle::from_u8(lifecycle.load(Ordering::Relaxed));
-            match current {
-                // Acquire takes what `arm` prepared; fails only if the
-                // `Recorder` was dropped first.
-                Lifecycle::StartRequested => lifecycle
-                    .compare_exchange(
-                        Lifecycle::StartRequested as u8,
-                        Lifecycle::Recording as u8,
-                        Ordering::Acquire,
-                        Ordering::Relaxed,
-                    )
-                    .is_ok(),
-                Lifecycle::Recording => true,
-                // Release publishes the frames already pushed. A drop that
-                // turns it into `Releasing` first is ended next block.
-                Lifecycle::StopRequested => {
-                    let _ = lifecycle.compare_exchange(
-                        Lifecycle::StopRequested as u8,
-                        Lifecycle::Armed as u8,
-                        Ordering::Release,
-                        Ordering::Relaxed,
-                    );
-                    false
-                }
-                Lifecycle::Releasing => {
-                    let _ = lifecycle.compare_exchange(
-                        Lifecycle::Releasing as u8,
-                        Lifecycle::Idle as u8,
-                        Ordering::Release,
-                        Ordering::Relaxed,
-                    );
-                    false
-                }
-                Lifecycle::Armed | Lifecycle::Idle => false,
+        pub(crate) fn new(state: Arc<RecordingState>) -> Self {
+            Self {
+                state,
+                lost: FrameCount(0),
             }
         }
     }
 
     #[derive(Debug)]
     pub(crate) struct Recorders {
-        /// By id.
+        /// By index, the same on both sides and in a chunk's `recorder`.
         recorders: Box<[Recorder]>,
+        /// Every recorder's chunks go through this one ring.
+        producer: Producer<Chunk>,
     }
 
     impl Recorders {
-        pub(crate) fn new(recorders: Box<[Recorder]>) -> Self {
-            Self { recorders }
+        pub(crate) fn new(recorders: Box<[Recorder]>, producer: Producer<Chunk>) -> Self {
+            Self {
+                recorders,
+                producer,
+            }
         }
 
-        pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Recorder> {
-            self.recorders.iter_mut()
+        /// Called at every tap point every block, so a `record` or `stop`
+        /// lands on a block boundary. One chunk per recorder recording
+        /// `tap`; a chunk that does not fit is added to its recorder's
+        /// `lost` instead.
+        pub(crate) fn record(&mut self, tap: Tap, block: &[StereoSample]) {
+            for (index, recorder) in self.recorders.iter_mut().enumerate() {
+                if recorder.state.tap() != Some(tap) {
+                    continue;
+                }
+                let mut samples = [[0.0; 2]; BLOCK_LENGTH.0];
+                samples[..block.len()].copy_from_slice(block);
+                let chunk = Chunk {
+                    recorder: index,
+                    lost: recorder.lost,
+                    frames: FrameCount(block.len()),
+                    samples,
+                };
+                match self.producer.push(chunk) {
+                    Ok(()) => recorder.lost = FrameCount(0),
+                    Err(_) => recorder.lost.0 += block.len(),
+                }
+            }
         }
     }
 }
