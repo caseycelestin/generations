@@ -13,9 +13,9 @@ pub const PPQN: u64 = 960;
 /// A position in ticks. Fractional, since a block rarely begins on a whole
 /// tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-pub struct Tick(pub f64);
+pub struct TickPos(pub f64);
 
-impl Add for Tick {
+impl Add for TickPos {
     type Output = Self;
 
     fn add(self, other: Self) -> Self {
@@ -23,7 +23,7 @@ impl Add for Tick {
     }
 }
 
-impl AddAssign for Tick {
+impl AddAssign for TickPos {
     fn add_assign(&mut self, other: Self) {
         self.0 += other.0;
     }
@@ -50,9 +50,9 @@ impl Tempo {
     }
 
     /// The ticks `length` covers at this tempo.
-    fn ticks_in(self, length: FrameCount) -> Tick {
+    fn ticks_in(self, length: FrameCount) -> TickPos {
         let per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
-        Tick(length.0 as f64 * per_frame)
+        TickPos(length.0 as f64 * per_frame)
     }
 }
 
@@ -178,7 +178,7 @@ pub(crate) mod realtime {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use super::{ClockState, Lifecycle, Tempo, Tick};
+    use super::{ClockState, Lifecycle, Tempo, TickPos};
     use crate::format::FrameCount;
 
     #[derive(Debug)]
@@ -187,7 +187,7 @@ pub(crate) mod realtime {
         /// The tick where the current tempo began. The position is worked out
         /// from it each block rather than added to, so rounding never builds
         /// up between tempo changes.
-        anchor: Tick,
+        anchor: TickPos,
         /// Frames run since `anchor`; still while paused.
         since_anchor: FrameCount,
         /// Compared with the state's each block so a change is noticed.
@@ -200,7 +200,7 @@ pub(crate) mod realtime {
             let anchor_tempo = state.tempo();
             Self {
                 state,
-                anchor: Tick(0.0),
+                anchor: TickPos(0.0),
                 since_anchor: FrameCount(0),
                 anchor_tempo,
             }
@@ -214,7 +214,7 @@ pub(crate) mod realtime {
                 Lifecycle::Running => {}
                 Lifecycle::Paused => return None,
                 Lifecycle::Stopped => {
-                    self.anchor = Tick(0.0);
+                    self.anchor = TickPos(0.0);
                     self.since_anchor = FrameCount(0);
                     return None;
                 }
@@ -232,7 +232,7 @@ pub(crate) mod realtime {
             Some(Span { start, end, length })
         }
 
-        fn position(&self) -> Tick {
+        fn position(&self) -> TickPos {
             self.anchor + self.anchor_tempo.ticks_in(self.since_anchor)
         }
     }
@@ -240,9 +240,9 @@ pub(crate) mod realtime {
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct Span {
         /// The tick at the block's first frame.
-        pub(crate) start: Tick,
+        pub(crate) start: TickPos,
         /// The tick just past the block's last frame.
-        pub(crate) end: Tick,
+        pub(crate) end: TickPos,
         pub(crate) length: FrameCount,
     }
 
@@ -255,7 +255,7 @@ pub(crate) mod realtime {
         const SECOND: FrameCount = FrameCount(SAMPLE_RATE as usize);
 
         /// Ticks are summed in floats, so equal to within rounding.
-        fn assert_near(tick: Tick, expected: f64) {
+        fn assert_near(tick: TickPos, expected: f64) {
             assert!(
                 (tick.0 - expected).abs() < 1e-9,
                 "{} is not {expected}",
@@ -275,7 +275,7 @@ pub(crate) mod realtime {
             control.start();
             let first = clock.advance(FrameCount(64)).unwrap();
             let second = clock.advance(FrameCount(64)).unwrap();
-            assert_eq!(first.start, Tick(0.0));
+            assert_eq!(first.start, TickPos(0.0));
             assert_eq!(first.end, second.start);
             assert_eq!(second.length, FrameCount(64));
         }

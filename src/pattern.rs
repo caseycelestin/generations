@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 use thiserror::Error;
 
 use crate::audio::Audio;
-use crate::clock::{PPQN, Tick};
+use crate::clock::{PPQN, TickPos};
 
 /// The same for every pattern, fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct PatternsConfig {
     /// The ticks from one step's start to the next. Above zero.
-    pub step_length: Tick,
+    pub step_length: TickPos,
     /// How many patterns exist, each always there to be written.
     pub count: usize,
     pub tracks: usize,
@@ -27,7 +27,7 @@ pub struct PatternsConfig {
 impl Default for PatternsConfig {
     fn default() -> Self {
         Self {
-            step_length: Tick(PPQN as f64 / 4.0),
+            step_length: TickPos(PPQN as f64 / 4.0),
             count: 4,
             tracks: 4,
             steps: 16,
@@ -315,7 +315,7 @@ pub(crate) mod realtime {
     use std::sync::atomic::Ordering;
 
     use super::{NoteState, PatternState};
-    use crate::clock::Tick;
+    use crate::clock::TickPos;
     use crate::clock::realtime::Span;
     use crate::format::FramePos;
     use crate::voice::Event;
@@ -328,7 +328,7 @@ pub(crate) mod realtime {
         places: Box<[Arc<PatternState>]>,
         entries: Arc<[NoteState]>,
         /// The ticks from one step's start to the next.
-        step_length: Tick,
+        step_length: TickPos,
         steps: usize,
         notes_per_step: usize,
     }
@@ -337,7 +337,7 @@ pub(crate) mod realtime {
         pub(super) fn new(
             places: Box<[Arc<PatternState>]>,
             entries: Arc<[NoteState]>,
-            step_length: Tick,
+            step_length: TickPos,
             steps: usize,
             notes_per_step: usize,
         ) -> Self {
@@ -369,7 +369,7 @@ pub(crate) mod realtime {
     pub(crate) struct Pattern<'a> {
         state: &'a PatternState,
         entries: &'a [NoteState],
-        step_length: Tick,
+        step_length: TickPos,
         steps: usize,
         notes_per_step: usize,
     }
@@ -446,8 +446,8 @@ pub(crate) mod realtime {
         fn steps_in(start: f64, length: usize) -> Vec<(usize, FramePos)> {
             let (_, patterns) = create(PatternsConfig::default());
             let span = Span {
-                start: Tick(start),
-                end: Tick(start + length as f64),
+                start: TickPos(start),
+                end: TickPos(start + length as f64),
                 length: FrameCount(length),
             };
             let pattern = patterns.get(0).expect("the default has 4 patterns");
