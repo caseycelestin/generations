@@ -29,6 +29,26 @@ impl TickPos {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TickCount(pub u32);
 
+/// Past `TickPos::MAX`: as with `u32`, panics in debug builds and wraps in
+/// release.
+impl Add<TickCount> for TickPos {
+    type Output = Self;
+
+    fn add(self, count: TickCount) -> Self {
+        Self(self.0 + count.0)
+    }
+}
+
+/// Past `u32::MAX` ticks: as with `u32`, panics in debug builds and wraps
+/// in release.
+impl Mul<u32> for TickCount {
+    type Output = Self;
+
+    fn mul(self, times: u32) -> Self {
+        Self(self.0 * times)
+    }
+}
+
 impl From<TickPos> for ClockPos {
     fn from(tick: TickPos) -> Self {
         Self(f64::from(tick.0))
