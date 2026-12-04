@@ -57,13 +57,15 @@ impl RecordingState {
             Some(Tap::MainOut) => (Self::MAIN_OUT, 0),
             Some(Tap::Input(index)) => (Self::INPUT, index as u64),
         };
-        // Relaxed: the tap is one value, and the ring publishes the frames.
+        // Release: the start is set first, so a renderer that sees the new
+        // tap sees its start too.
         self.tap
-            .store(kind << Self::INDEX_BITS | index, Ordering::Relaxed);
+            .store(kind << Self::INDEX_BITS | index, Ordering::Release);
     }
 
     fn tap(&self) -> Option<Tap> {
-        let packed = self.tap.load(Ordering::Relaxed);
+        // Acquire: pairs with `set_tap`.
+        let packed = self.tap.load(Ordering::Acquire);
         let kind = packed >> Self::INDEX_BITS;
         let index = (packed & ((1 << Self::INDEX_BITS) - 1)) as usize;
         match kind {
@@ -74,13 +76,41 @@ impl RecordingState {
         }
     }
 
+    /// `None` starts as soon as the tap is set, clock running or not.
+    fn set_start(&self, start: Option<TickPos>) {
+        let bits = start.map_or(f64::NEG_INFINITY, |start| start.0).to_bits();
+        self.start.store(bits, Ordering::Relaxed);
+    }
+
     /// `None` when not scheduled on the clock.
     fn start(&self) -> Option<TickPos> {
-        let start = f64::from_bits(self.start.load(Ordering::Relaxed));
+        // Acquire: so a tap read after it is not read before it.
+        let start = f64::from_bits(self.start.load(Ordering::Acquire));
         if start == f64::NEG_INFINITY {
             return None;
         }
         Some(TickPos(start))
+    }
+
+    /// The tap and its start as control set them together; `None` when not
+    /// recording. The tap is read on both sides of the start, so a start
+    /// read while control changes both is never paired with the other tap.
+    fn recording(&self) -> Option<(Tap, Option<TickPos>)> {
+        // Two tries, so a control side changing the tap nonstop cannot hold
+        // the renderer here.
+        for _ in 0..2 {
+            let tap = self.tap();
+            let start = self.start();
+            if self.tap() != tap {
+                continue;
+            }
+            // Not recording.
+            let tap = tap?;
+            return Some((tap, start));
+        }
+        // Still changing, so control is between takes: the old one is over,
+        // and the next block finds the new one.
+        None
     }
 }
 
@@ -292,25 +322,26 @@ pub(crate) mod realtime {
             range: Option<TickRange>,
         ) {
             for (index, recorder) in self.recorders.iter_mut().enumerate() {
-                let recording = recorder.state.tap();
-                // Stopped with frames lost: a chunk of no audio carries the
-                // count, so it is not put on the recorder's next take.
-                if recording.is_none() && recorder.lost > FrameCount(0) {
-                    let chunk = Chunk {
-                        recorder: index,
-                        lost: recorder.lost,
-                        frames: FrameCount(0),
-                        samples: [[0.0; 2]; BLOCK_LENGTH.0],
-                    };
-                    if self.producer.push(chunk).is_ok() {
-                        recorder.lost = FrameCount(0);
+                let Some((tap_recorded, start)) = recorder.state.recording() else {
+                    // Stopped with frames lost: a chunk of no audio carries
+                    // the count, so it is not put on the recorder's next take.
+                    if recorder.lost > FrameCount(0) {
+                        let chunk = Chunk {
+                            recorder: index,
+                            lost: recorder.lost,
+                            frames: FrameCount(0),
+                            samples: [[0.0; 2]; BLOCK_LENGTH.0],
+                        };
+                        if self.producer.push(chunk).is_ok() {
+                            recorder.lost = FrameCount(0);
+                        }
                     }
                     continue;
-                }
-                if recording != Some(tap) {
+                };
+                if tap_recorded != tap {
                     continue;
                 }
-                let offset = match (range, recorder.state.start()) {
+                let offset = match (range, start) {
                     (_, None) => FramePos(0),
                     // Scheduled on a clock not running: waits for it.
                     (None, Some(_)) => continue,
