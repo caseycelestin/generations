@@ -6,7 +6,6 @@ use crate::clock::realtime::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
-use crate::pattern::realtime::PatternPool;
 use crate::recording::realtime::Recorders;
 use crate::sequencer::realtime::Sequencer;
 use crate::voice::realtime::Voices;
@@ -25,7 +24,6 @@ pub struct Renderer {
     pool: AudioPool,
     recorders: Recorders,
     clock: Clock,
-    patterns: PatternPool,
     voices: Voices,
     sequencer: Sequencer,
     /// One sound's frames for the block, before they join the mix.
@@ -39,7 +37,6 @@ pub(crate) struct RendererParts {
     pub(crate) pool: AudioPool,
     pub(crate) recorders: Recorders,
     pub(crate) clock: Clock,
-    pub(crate) patterns: PatternPool,
     pub(crate) voices: Voices,
     pub(crate) sequencer: Sequencer,
     pub(crate) capture_channels: usize,
@@ -54,7 +51,6 @@ impl Renderer {
             pool,
             recorders,
             clock,
-            patterns,
             voices,
             sequencer,
             capture_channels,
@@ -65,7 +61,6 @@ impl Renderer {
             pool,
             recorders,
             clock,
-            patterns,
             voices,
             sequencer,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
@@ -92,7 +87,7 @@ impl Renderer {
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.
             if let Some(range) = range {
-                for event in self.sequencer.notes(range, &self.patterns) {
+                for event in self.sequencer.events(range) {
                     self.voices.handle(event);
                 }
             }

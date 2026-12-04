@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use thiserror::Error;
 
+use crate::pattern::realtime::PatternPool;
+
 /// Shared by the sequencer and the renderer. Only the control side stores it.
 #[derive(Debug)]
 pub(crate) struct SequencerState {
@@ -67,9 +69,12 @@ pub enum SequencerError {
     NoSuchPattern,
 }
 
-pub(crate) fn create(pattern_count: usize) -> (Sequencer, realtime::Sequencer) {
+pub(crate) fn create(
+    pattern_count: usize,
+    patterns: PatternPool,
+) -> (Sequencer, realtime::Sequencer) {
     let state = Arc::new(SequencerState::new());
-    let realtime = realtime::Sequencer::new(Arc::clone(&state));
+    let realtime = realtime::Sequencer::new(Arc::clone(&state), patterns);
     let sequencer = Sequencer {
         state,
         pattern_count,
@@ -82,33 +87,112 @@ pub(crate) mod realtime {
 
     use super::SequencerState;
     use crate::clock::realtime::TickRange;
-    use crate::pattern::realtime::PatternPool;
+    use crate::clock::{TickLength, TickPos};
+    use crate::pattern::realtime::{Pattern, PatternPool};
     use crate::voice::Event;
 
     /// Only reads the state.
     #[derive(Debug)]
     pub(crate) struct Sequencer {
         state: Arc<SequencerState>,
+        patterns: PatternPool,
     }
 
     impl Sequencer {
-        pub(super) fn new(state: Arc<SequencerState>) -> Self {
-            Self { state }
+        pub(super) fn new(state: Arc<SequencerState>, patterns: PatternPool) -> Self {
+            Self { state, patterns }
         }
 
         /// A play for each note of the active pattern that starts in
         /// `range`; none while no pattern is active.
-        pub(crate) fn notes<'a>(
-            &self,
-            range: TickRange,
-            patterns: &'a PatternPool,
-        ) -> impl Iterator<Item = Event> + use<'a> {
+        pub(crate) fn events(&self, range: TickRange) -> impl Iterator<Item = Event> + '_ {
             // Checked against the count when set; `get` keeps a bad one from
             // panicking here.
-            let pattern = self.state.active().and_then(|index| patterns.get(index));
-            pattern
-                .into_iter()
-                .flat_map(move |pattern| pattern.notes(range))
+            let pattern = self
+                .state
+                .active()
+                .and_then(|index| self.patterns.get(index));
+            pattern.into_iter().flat_map(move |pattern| {
+                steps_starting_in(range, pattern).flat_map(move |(step, tick)| {
+                    // Always one: every tick it finds is in the range.
+                    range.frame_of(tick).into_iter().flat_map(move |offset| {
+                        pattern.notes_on(step).map(move |note| Event::Play {
+                            audio: note.audio,
+                            // No id names a sequenced note.
+                            number: 0,
+                            offset,
+                            velocity: note.velocity,
+                        })
+                    })
+                })
+            })
+        }
+    }
+
+    /// Each step that starts in `range`, with its tick, counting from tick 0
+    /// and stopping at the last so a pattern plays once.
+    fn steps_starting_in(
+        range: TickRange,
+        pattern: Pattern<'_>,
+    ) -> impl Iterator<Item = (usize, TickPos)> {
+        let step_length = pattern.step_length();
+        let steps = pattern.steps();
+        // The division only narrows the search, a step either side; the
+        // filter decides by comparing ticks, as `TickRange::frame_of` does,
+        // so a step it keeps always has a frame.
+        let first_step = ((range.start - TickPos(0.0)) / step_length).floor() as usize;
+        let end_step = (((range.end - TickPos(0.0)) / step_length).ceil() as usize + 1).min(steps);
+        (first_step..end_step)
+            .map(move |step| (step, TickPos(0.0) + TickLength(step as f64 * step_length.0)))
+            .filter(move |&(_, tick)| range.start <= tick && tick < range.end)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::clock::{self, Tempo};
+        use crate::format::FrameCount;
+        use crate::pattern::{self, PatternsConfig};
+
+        #[test]
+        fn each_step_plays_once_on_its_nearest_frame_across_block_edges() {
+            // A step 240 ticks long is 720,000 / bpm frames, so at
+            // 720,000 / (n + 0.5) every odd step falls halfway between two
+            // frames: a tie, on a block edge when blocks are one frame long.
+            let ties = (5990..6010).map(|n| (720_000.0 / (n as f64 + 0.5), 1));
+            let sweep = (600..=2400).map(|tenths| (tenths as f64 / 10.0, 64));
+            for (bpm, block) in ties.chain(sweep) {
+                let (_, patterns) = pattern::create(PatternsConfig::default());
+                let pattern = patterns.get(0).expect("the default has 4 patterns");
+                let (control, mut clock) = clock::create();
+                control.set_tempo(Tempo::new(bpm).unwrap());
+                control.start();
+                let frames_per_step = 720_000.0 / bpm;
+                let mut heard = Vec::new();
+                let mut block_start = 0;
+                // One block past the last step, so a late one would show.
+                while (block_start as f64) < 17.0 * frames_per_step {
+                    let range = clock.advance(FrameCount(block)).unwrap();
+                    for (step, tick) in steps_starting_in(range, pattern) {
+                        let offset = range.frame_of(tick).expect("found in the range");
+                        heard.push((step, block_start, offset.0));
+                    }
+                    block_start += block;
+                }
+                let steps: Vec<usize> = heard.iter().map(|&(step, ..)| step).collect();
+                assert_eq!(steps, (0..16).collect::<Vec<_>>(), "{bpm} BPM, {block}");
+                for (step, block_start, offset) in heard {
+                    let exact = step as f64 * frames_per_step - block_start as f64;
+                    let nearest = (offset as f64 - exact).abs() <= 0.5 + 1e-6;
+                    // Nearest the next block's first frame, so held on this
+                    // block's last.
+                    let held = offset == block - 1 && exact > offset as f64;
+                    assert!(
+                        nearest || held,
+                        "{bpm} BPM: step {step} at {offset}, not {exact}"
+                    );
+                }
+            }
         }
     }
 }

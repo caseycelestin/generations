@@ -316,9 +316,6 @@ pub(crate) mod realtime {
 
     use super::{NoteState, PatternState};
     use crate::clock::TickLength;
-    use crate::clock::realtime::TickRange;
-    use crate::format::FramePos;
-    use crate::voice::Event;
 
     /// Shares the control side's places and note entries and only reads
     /// them. The rest is set once at `create` and the same for every
@@ -363,6 +360,14 @@ pub(crate) mod realtime {
         }
     }
 
+    /// One note on a step, which gives it its time.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Note {
+        /// The place of the audio it plays, its track's.
+        pub(crate) audio: usize,
+        pub(crate) velocity: NonZeroU8,
+    }
+
     /// A read-only view of one pattern, with the sizes every pattern
     /// shares. Copied, not borrowed, so its iterators outlive it.
     #[derive(Debug, Clone, Copy)]
@@ -375,112 +380,33 @@ pub(crate) mod realtime {
     }
 
     impl<'a> Pattern<'a> {
-        /// The steps that start in `range`, each with its frame in the block.
-        /// Steps count from tick 0 and stop at the last, so the pattern
-        /// plays once.
-        fn steps_in(self, range: TickRange) -> impl Iterator<Item = (usize, FramePos)> {
-            let length = range.frames.0;
-            let ticks = range.end.0 - range.start.0;
-            let step_length = self.step_length.0;
-            // Half a frame earlier at both ends, so a step goes to the block
-            // holding its nearest frame, and to no other.
-            let half_frame = if length == 0 {
-                0.0
-            } else {
-                ticks / length as f64 / 2.0
-            };
-            let window_start = range.start.0 - half_frame;
-            let window_end = range.end.0 - half_frame;
-            let first = (window_start / step_length).ceil().max(0.0) as usize;
-            let last = ((window_end / step_length).ceil().max(0.0) as usize).min(self.steps);
-            // Empty when the clock did not move.
-            let steps = if length == 0 || ticks <= 0.0 {
-                0..0
-            } else {
-                first..last.max(first)
-            };
-            steps.map(move |step| {
-                let tick = step as f64 * step_length;
-                let frame = ((tick - range.start.0) / ticks * length as f64 + 0.5).floor();
-                // Inside the block by the window, unless rounding says not.
-                (step, FramePos((frame as usize).min(length - 1)))
-            })
+        pub(crate) fn step_length(self) -> TickLength {
+            self.step_length
         }
 
-        /// A play for each note on a step that starts in `range`.
-        pub(crate) fn notes(self, range: TickRange) -> impl Iterator<Item = Event> + 'a {
+        pub(crate) fn steps(self) -> usize {
+            self.steps
+        }
+
+        /// Each note on `step`, across the tracks.
+        pub(crate) fn notes_on(self, step: usize) -> impl Iterator<Item = Note> + 'a {
             let entries = self.entries;
             let notes_per_step = self.notes_per_step;
-            self.steps_in(range).flat_map(move |(step, offset)| {
-                self.state.tracks.iter().flat_map(move |track| {
-                    let first = step * notes_per_step;
-                    // A deactivated track yields no audio, so none of its
-                    // notes.
-                    track.audio().into_iter().flat_map(move |audio| {
-                        (first..first + notes_per_step).filter_map(move |slot| {
-                            let position = track.note(slot)?;
-                            // 0 if cleared since the position was read.
-                            let velocity = entries[position].velocity.load(Ordering::Relaxed);
-                            Some(Event::Play {
-                                audio,
-                                // No id names a sequenced note.
-                                number: 0,
-                                offset,
-                                velocity: NonZeroU8::new(velocity)?,
-                            })
+            let step_start = step * notes_per_step;
+            self.state.tracks.iter().flat_map(move |track| {
+                // A deactivated track yields no audio, so none of its notes.
+                track.audio().into_iter().flat_map(move |audio| {
+                    (step_start..step_start + notes_per_step).filter_map(move |slot| {
+                        let position = track.note(slot)?;
+                        // 0 if cleared since the position was read.
+                        let velocity = entries[position].velocity.load(Ordering::Relaxed);
+                        Some(Note {
+                            audio,
+                            velocity: NonZeroU8::new(velocity)?,
                         })
                     })
                 })
             })
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::super::{PatternsConfig, create};
-        use super::*;
-        use crate::clock::TickPos;
-        use crate::format::FrameCount;
-
-        /// One tick a frame, so a frame's number is its tick's distance
-        /// from the block's start; steps are the default 240 ticks.
-        fn steps_in(start: f64, length: usize) -> Vec<(usize, FramePos)> {
-            let (_, patterns) = create(PatternsConfig::default());
-            let range = TickRange {
-                start: TickPos(start),
-                end: TickPos(start + length as f64),
-                frames: FrameCount(length),
-            };
-            let pattern = patterns.get(0).expect("the default has 4 patterns");
-            pattern.steps_in(range).collect()
-        }
-
-        #[test]
-        fn a_block_holds_every_step_that_starts_in_it() {
-            let steps = steps_in(0.0, 1000);
-            let expected: Vec<(usize, FramePos)> =
-                (0..5).map(|step| (step, FramePos(step * 240))).collect();
-            assert_eq!(steps, expected);
-        }
-
-        #[test]
-        fn a_step_on_a_block_edge_plays_in_the_later_block_only() {
-            assert_eq!(steps_in(236.0, 4), []);
-            assert_eq!(steps_in(240.0, 4), [(1, FramePos(0))]);
-        }
-
-        #[test]
-        fn a_step_nearer_the_next_blocks_first_frame_plays_there() {
-            // Tick 240 is 3.6 frames into the first block: nearer frame 4,
-            // the next block's first.
-            assert_eq!(steps_in(236.4, 4), []);
-            assert_eq!(steps_in(240.4, 4), [(1, FramePos(0))]);
-        }
-
-        #[test]
-        fn no_step_plays_past_the_last() {
-            // The default's 16 steps end at tick 3840.
-            assert_eq!(steps_in(3838.0, 4), []);
         }
     }
 }

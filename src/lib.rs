@@ -135,8 +135,9 @@ pub fn create(config: Config) -> (Control, Renderer) {
     let (pool_control, pool) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
     let (voices_control, voices_realtime) = voice::create(audio, voices, voice_events);
-    let (sequencer_control, sequencer_realtime) = sequencer::create(patterns.count);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
+    let (sequencer_control, sequencer_realtime) =
+        sequencer::create(patterns.count, patterns_realtime);
     (
         Control::new(
             inputs_control,
@@ -152,7 +153,6 @@ pub fn create(config: Config) -> (Control, Renderer) {
             pool,
             recorders: recorders_realtime,
             clock: clock_realtime,
-            patterns: patterns_realtime,
             voices: voices_realtime,
             sequencer: sequencer_realtime,
             capture_channels,
