@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 use thiserror::Error;
 
 use crate::audio::Audio;
-use crate::clock::{PPQN, TickPos};
+use crate::clock::{PPQN, TickLength};
 
 /// The same for every pattern, fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct PatternsConfig {
     /// The ticks from one step's start to the next. Above zero.
-    pub step_length: TickPos,
+    pub step_length: TickLength,
     /// How many patterns exist, each always there to be written.
     pub count: usize,
     pub tracks: usize,
@@ -27,7 +27,7 @@ pub struct PatternsConfig {
 impl Default for PatternsConfig {
     fn default() -> Self {
         Self {
-            step_length: TickPos(PPQN as f64 / 4.0),
+            step_length: TickLength(PPQN as f64 / 4.0),
             count: 4,
             tracks: 4,
             steps: 16,
@@ -315,7 +315,7 @@ pub(crate) mod realtime {
     use std::sync::atomic::Ordering;
 
     use super::{NoteState, PatternState};
-    use crate::clock::TickPos;
+    use crate::clock::TickLength;
     use crate::clock::realtime::Span;
     use crate::format::FramePos;
     use crate::voice::Event;
@@ -328,7 +328,7 @@ pub(crate) mod realtime {
         places: Box<[Arc<PatternState>]>,
         entries: Arc<[NoteState]>,
         /// The ticks from one step's start to the next.
-        step_length: TickPos,
+        step_length: TickLength,
         steps: usize,
         notes_per_step: usize,
     }
@@ -337,7 +337,7 @@ pub(crate) mod realtime {
         pub(super) fn new(
             places: Box<[Arc<PatternState>]>,
             entries: Arc<[NoteState]>,
-            step_length: TickPos,
+            step_length: TickLength,
             steps: usize,
             notes_per_step: usize,
         ) -> Self {
@@ -369,7 +369,7 @@ pub(crate) mod realtime {
     pub(crate) struct Pattern<'a> {
         state: &'a PatternState,
         entries: &'a [NoteState],
-        step_length: TickPos,
+        step_length: TickLength,
         steps: usize,
         notes_per_step: usize,
     }
@@ -439,6 +439,7 @@ pub(crate) mod realtime {
     mod tests {
         use super::super::{PatternsConfig, create};
         use super::*;
+        use crate::clock::TickPos;
         use crate::format::FrameCount;
 
         /// One tick a frame, so a frame's number is its tick's distance

@@ -64,7 +64,7 @@ mod sequencer;
 mod voice;
 
 pub use audio::{Audio, AudioPool, LoadError};
-pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, TickPos};
+pub use clock::{Clock, MAX_BPM, PPQN, Tempo, TempoError, TickLength, TickPos};
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs};
@@ -312,7 +312,7 @@ mod tests {
         // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
         let (mut control, mut renderer) = create(Config {
             patterns: PatternsConfig {
-                step_length: TickPos(4.0),
+                step_length: TickLength(4.0),
                 ..PatternsConfig::default()
             },
             ..Config::default()
