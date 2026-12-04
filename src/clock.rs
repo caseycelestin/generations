@@ -14,6 +14,11 @@ pub const PPQN: u64 = 960;
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 pub struct ClockPos(pub f64);
 
+/// A place on the grid of `PPQN` ticks, named ahead for the clock to pass;
+/// whole, since nothing is scheduled between ticks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TickPos(pub u64);
+
 /// Fractional, since a block rarely covers a whole number of ticks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 pub struct ClockDuration(pub f64);
