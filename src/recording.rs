@@ -2,11 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rtrb::{Consumer, RingBuffer};
-use thiserror::Error;
 
 use crate::clock::TickPos;
 use crate::format::{FrameCount, StereoSample};
-use crate::inputs::MAX_INPUTS;
+use crate::inputs::{InputId, MAX_INPUTS};
 use crate::renderer::BLOCK_LENGTH;
 
 /// Fixed for the run.
@@ -35,10 +34,9 @@ impl Default for RecordersConfig {
 pub enum Tap {
     /// After the mix is clipped: what is heard.
     MainOut,
-    /// An input as read from the capture device, by its index in
-    /// [`Inputs`](crate::Inputs), whether monitored or not; silence while
-    /// it has no channels.
-    Input(usize),
+    /// An input as read from the capture device, whether monitored or not;
+    /// silence while it has no channels.
+    Input(InputId),
 }
 
 #[derive(Debug)]
@@ -77,7 +75,7 @@ impl RecordingState {
             Some((tap, start)) => {
                 let (kind, index) = match tap {
                     Tap::MainOut => (Self::MAIN_OUT, 0),
-                    Tap::Input(index) => (Self::INPUT, index as u64),
+                    Tap::Input(input) => (Self::INPUT, input.index() as u64),
                 };
                 debug_assert!(index < 1 << Self::INPUT_BITS, "input index past its bits");
                 let tick = start.map_or(Self::NO_START, |start| u64::from(start.0));
@@ -97,7 +95,7 @@ impl RecordingState {
         let tap = match kind {
             Self::NO_TAP => return None,
             Self::MAIN_OUT => Tap::MainOut,
-            Self::INPUT => Tap::Input(index),
+            Self::INPUT => Tap::Input(InputId::new(index)),
             _ => unreachable!("only `set` stores a kind"),
         };
         // `set` stores only a `u32` or `NO_START`, so the cast keeps it all.
@@ -113,8 +111,6 @@ const _: () = assert!((TickPos::MAX.0 as u64) < RecordingState::NO_START);
 #[derive(Debug)]
 pub struct Recorders {
     states: Box<[Arc<RecordingState>]>,
-    /// How many inputs exist, handed to each view to refuse a tap past them.
-    input_count: usize,
 }
 
 impl Recorders {
@@ -139,7 +135,7 @@ impl Recorders {
     ///
     /// // Recorded from the renderer's next block until its block after the
     /// // stop.
-    /// recorder.record(Tap::MainOut)?;
+    /// recorder.record(Tap::MainOut);
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
     /// recorder.stop();
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
@@ -152,14 +148,10 @@ impl Recorders {
     ///     take.extend_from_slice(chunk.audio());
     /// }
     /// assert_eq!(take.len(), 512);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn get(&self, index: usize) -> Option<Recorder<'_>> {
         let state = self.states.get(index)?;
-        Some(Recorder {
-            state,
-            input_count: self.input_count,
-        })
+        Some(Recorder { state })
     }
 }
 
@@ -168,52 +160,28 @@ impl Recorders {
 #[derive(Debug)]
 pub struct Recorder<'a> {
     state: &'a RecordingState,
-    /// How many inputs exist, so a tap past them is refused.
-    input_count: usize,
 }
 
 impl Recorder<'_> {
     /// Records `tap` from the renderer's next block. On a recorder already
     /// armed or recording it replaces what was set, in the same stream of
-    /// chunks with no gap. Refused for an input past the last.
-    pub fn record(&self, tap: Tap) -> Result<(), RecordError> {
-        self.check(tap)?;
+    /// chunks with no gap.
+    pub fn record(&self, tap: Tap) {
         self.state.set(Some((tap, None)));
-        Ok(())
     }
 
     /// Records `tap` from the frame `start` falls on, or from the next block
     /// once `start` has passed; waits while the clock is not running. On a
     /// recorder already armed or recording it replaces what was set, and
-    /// nothing is recorded until `start`. Refused for an input past the last.
-    pub fn record_at(&self, tap: Tap, start: TickPos) -> Result<(), RecordError> {
-        self.check(tap)?;
+    /// nothing is recorded until `start`.
+    pub fn record_at(&self, tap: Tap, start: TickPos) {
         self.state.set(Some((tap, Some(start))));
-        Ok(())
     }
 
     /// Not recorded from the renderer's next block.
     pub fn stop(&self) {
         self.state.set(None);
     }
-
-    /// Refuses an input past the last.
-    fn check(&self, tap: Tap) -> Result<(), RecordError> {
-        if let Tap::Input(index) = tap
-            && index >= self.input_count
-        {
-            return Err(RecordError::NoSuchInput);
-        }
-        Ok(())
-    }
-}
-
-/// Nothing was recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum RecordError {
-    /// Past the last input.
-    #[error("no such input")]
-    NoSuchInput,
 }
 
 /// One recorder's audio as one ring entry, at most a block, the most the
@@ -259,10 +227,7 @@ impl Recordings {
     }
 }
 
-pub(crate) fn create(
-    config: RecordersConfig,
-    input_count: usize,
-) -> (Recorders, realtime::Recorders, Recordings) {
+pub(crate) fn create(config: RecordersConfig) -> (Recorders, realtime::Recorders, Recordings) {
     let RecordersConfig {
         count,
         queue_length,
@@ -281,7 +246,6 @@ pub(crate) fn create(
     let realtime = realtime::Recorders::new(realtime_recorders.into_boxed_slice(), producer);
     let recorders = Recorders {
         states: states.into_boxed_slice(),
-        input_count,
     };
     (recorders, realtime, Recordings { consumer })
 }
@@ -401,9 +365,9 @@ mod tests {
             None,
             Some((Tap::MainOut, None)),
             Some((Tap::MainOut, Some(TickPos(0)))),
-            Some((Tap::Input(0), Some(TickPos(3840)))),
-            Some((Tap::Input(highest_input), None)),
-            Some((Tap::Input(highest_input), Some(highest_tick))),
+            Some((Tap::Input(InputId::new(0)), Some(TickPos(3840)))),
+            Some((Tap::Input(InputId::new(highest_input)), None)),
+            Some((Tap::Input(InputId::new(highest_input)), Some(highest_tick))),
         ];
         let state = RecordingState::new();
         assert_eq!(state.get(), None);

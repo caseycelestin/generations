@@ -62,6 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let velocity = NonZeroU8::MAX;
     // Pattern 0: a kick on every beat.
     let mut kicks = patterns.get(0).expect("the default has 4 patterns");
+    let kicks_place = kicks.id();
     let mut track = kicks.track(0).expect("and 4 tracks");
     track.set_audio(kick_place);
     for step in [0, 4, 8, 12] {
@@ -69,6 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     // Pattern 1: a hat on the same beats, so only the sound changes.
     let mut hats = patterns.get(1).expect("the default has 4 patterns");
+    let hats_place = hats.id();
     let mut track = hats.track(0).expect("and 4 tracks");
     track.set_audio(hat_place);
     for step in [0, 4, 8, 12] {
@@ -77,12 +79,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // A bar at 120 BPM is two seconds.
     println!("a bar of kicks");
-    control.sequencer().queue(0)?;
+    control.sequencer().queue(kicks_place);
     control.clock().start();
     sleep(Duration::from_secs(1));
 
     println!("hats queued halfway through: the kicks finish the bar, then hats on beat 5");
-    control.sequencer().queue(1)?;
+    control.sequencer().queue(hats_place);
     sleep(Duration::from_secs(2));
 
     println!("a stop queued halfway through: the hats finish the bar, then silence");

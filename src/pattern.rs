@@ -151,6 +151,7 @@ impl Patterns {
         let state = self.places.get(index)?;
         Some(Pattern {
             state,
+            index,
             notes: &mut self.notes,
             notes_per_step: self.notes_per_step,
         })
@@ -169,17 +170,35 @@ impl NotePool {
     const MAX: usize = TrackState::EMPTY as usize;
 }
 
+/// Names a place, not its steps, so queueing it plays whatever the
+/// pattern holds then. Only [`Patterns`] makes one, so it is always in range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PatternId(usize);
+
+impl PatternId {
+    /// The place's number, to save or show; [`Patterns::get`] turns it back.
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// A borrowed view for editing one pattern, not a handle: patterns always
 /// exist, so nothing is held or freed. It borrows the note pool mutably,
 /// since every pattern's notes come from it.
 #[derive(Debug)]
 pub struct Pattern<'a> {
     state: &'a PatternState,
+    index: usize,
     notes: &'a mut NotePool,
     notes_per_step: usize,
 }
 
 impl Pattern<'_> {
+    /// For the sequencer to queue this pattern by, once the view is gone.
+    pub fn id(&self) -> PatternId {
+        PatternId(self.index)
+    }
+
     /// `None` past the last track.
     pub fn track(&mut self, index: usize) -> Option<Track<'_>> {
         let state = self.state.tracks.get(index)?;

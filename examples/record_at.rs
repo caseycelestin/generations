@@ -70,6 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let patterns = control.patterns();
     let mut pattern = patterns.get(0).expect("4 patterns");
+    let pattern_place = pattern.id();
     let velocity = NonZeroU8::MAX;
     // Every 4th 16th is a beat: the first bar's on one track, the second's
     // on another.
@@ -111,10 +112,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         .recorders()
         .get(0)
         .expect("one recorder")
-        .record_at(Tap::MainOut, second_bar)?;
+        .record_at(Tap::MainOut, second_bar);
 
     println!("four kicks, then four blips, recorded from the first blip");
-    control.sequencer().queue(0)?;
+    control.sequencer().queue(pattern_place);
     control.clock().start();
     // A bar at 120 BPM is two seconds; this stops a little into the loop's
     // next kick bar, so the recording runs past the second bar.

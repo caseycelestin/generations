@@ -49,6 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let patterns = control.patterns();
     let mut pattern = patterns.get(0).expect("the default has 4 patterns");
+    let pattern_place = pattern.id();
     let mut track = pattern.track(0).expect("and 4 tracks");
     track.set_audio(place);
     // Every 4th 16th is a beat; the first at full velocity, the rest at half.
@@ -59,7 +60,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     println!("three bars of four kicks, the first of each loudest, as it loops");
-    control.sequencer().queue(0)?;
+    control.sequencer().queue(pattern_place);
     control.clock().start();
     // A bar at 120 BPM is two seconds; this stops before a fourth begins.
     sleep(Duration::from_millis(5800));

@@ -68,10 +68,10 @@ pub use clock::{
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs, InputsConfig, MAX_INPUTS};
-pub use pattern::{Cell, NoteError, Pattern, Patterns, PatternsConfig, Track};
-pub use recording::{Chunk, RecordError, Recorder, Recorders, RecordersConfig, Recordings, Tap};
+pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig, Track};
+pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
-pub use sequencer::{Sequencer, SequencerError};
+pub use sequencer::Sequencer;
 pub use voice::{VoiceError, VoiceId, Voices, VoicesConfig};
 
 use renderer::RendererParts;
@@ -132,15 +132,13 @@ pub fn create(config: Config) -> Created {
         recorders,
         patterns,
     } = config;
-    let (recorders_control, recorders_realtime, recordings) =
-        recording::create(recorders, inputs.count);
+    let (recorders_control, recorders_realtime, recordings) = recording::create(recorders);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (audio_control, audio_realtime) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
     let (voices_control, voices_realtime) = voice::create(voices, audio.count);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
-    let (sequencer_control, sequencer_realtime) =
-        sequencer::create(patterns.count, patterns_realtime);
+    let (sequencer_control, sequencer_realtime) = sequencer::create(patterns_realtime);
     Created {
         control: Control::new(
             inputs_control,
@@ -385,12 +383,13 @@ mod tests {
         });
         let click = load(&mut control, 0, vec![0.5]);
         let mut pattern = control.patterns().get(0).unwrap();
+        let place = pattern.id();
         let mut track = pattern.track(0).unwrap();
         track.set_audio(click);
         for step in [0, 1, 15] {
             track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
         }
-        control.sequencer().queue(0).unwrap();
+        control.sequencer().queue(place);
         control.clock().start();
 
         let mut out = vec![0.0; 1700 * 2];
@@ -423,12 +422,14 @@ mod tests {
         });
         let click = load(&mut control, 0, vec![0.5]);
         // A clicks on step 0, B on step 8, so each is told apart by when.
-        for (index, step) in [(0, 0), (1, 8)] {
+        let [a, b] = [(0, 0), (1, 8)].map(|(index, step)| {
             let mut pattern = control.patterns().get(index).unwrap();
+            let place = pattern.id();
             let mut track = pattern.track(0).unwrap();
             track.set_audio(click);
             track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
-        }
+            place
+        });
         let mut heard = Vec::new();
         let mut rendered = 0;
         let mut render = |frames: usize| {
@@ -442,11 +443,11 @@ mod tests {
             rendered += frames;
         };
 
-        control.sequencer().queue(0).unwrap();
+        control.sequencer().queue(a);
         control.clock().start();
         render(800);
         // Had B started at once, its step 8 would be heard at 800.
-        control.sequencer().queue(1).unwrap();
+        control.sequencer().queue(b);
         render(1200);
         // B's step 8 at 2400 is still heard; its next, at 4000, is not.
         control.sequencer().stop_at_end();
@@ -729,29 +730,6 @@ mod tests {
     }
 
     #[test]
-    fn recording_an_input_past_the_last_is_refused() {
-        let Created {
-            mut control,
-            renderer: _renderer,
-            ..
-        } = create(Config {
-            inputs: InputsConfig { count: 1 },
-            recorders: RecordersConfig {
-                count: 1,
-                ..RecordersConfig::default()
-            },
-            ..Config::default()
-        });
-        let recorder = control.recorders().get(0).unwrap();
-        assert_eq!(
-            recorder.record(Tap::Input(1)),
-            Err(RecordError::NoSuchInput)
-        );
-        assert_eq!(recorder.record(Tap::Input(0)), Ok(()));
-        assert_eq!(recorder.record(Tap::MainOut), Ok(()));
-    }
-
-    #[test]
     fn nothing_is_recorded_until_asked() {
         let Created {
             mut renderer,
@@ -784,15 +762,12 @@ mod tests {
             ..Config::default()
         });
         // Not monitored, so the input is recorded but the main out is silent.
-        control
-            .inputs()
-            .get(0)
-            .unwrap()
-            .set_channels(mono(0))
-            .unwrap();
+        let input = control.inputs().get(0).unwrap();
+        input.set_channels(mono(0)).unwrap();
+        let place = input.id();
         let recorders = control.recorders();
-        recorders.get(0).unwrap().record(Tap::Input(0)).unwrap();
-        recorders.get(1).unwrap().record(Tap::MainOut).unwrap();
+        recorders.get(0).unwrap().record(Tap::Input(place));
+        recorders.get(1).unwrap().record(Tap::MainOut);
         renderer.render(&[0.5; 4], &mut [0.0; 4 * 2]);
 
         let chunks: Vec<Chunk> = recordings.drain().collect();
@@ -817,7 +792,7 @@ mod tests {
             ..Config::default()
         });
         let recorder = control.recorders().get(0).unwrap();
-        recorder.record(Tap::MainOut).unwrap();
+        recorder.record(Tap::MainOut);
         renderer.render(&[], &mut [0.0; 4 * 2]);
         recorder.stop();
         renderer.render(&[], &mut [0.0; 4 * 2]);
@@ -843,18 +818,11 @@ mod tests {
             },
             ..Config::default()
         });
-        control
-            .inputs()
-            .get(0)
-            .unwrap()
-            .set_channels(mono(0))
-            .unwrap();
-        control
-            .recorders()
-            .get(0)
-            .unwrap()
-            .record_at(Tap::Input(0), TickPos(2))
-            .unwrap();
+        let input = control.inputs().get(0).unwrap();
+        input.set_channels(mono(0)).unwrap();
+        let place = input.id();
+        let recorder = control.recorders().get(0).unwrap();
+        recorder.record_at(Tap::Input(place), TickPos(2));
         control.clock().start();
         // Each captured frame holds its own index.
         let capture: Vec<f32> = (0..100).map(|frame| frame as f32).collect();
@@ -893,8 +861,7 @@ mod tests {
             .recorders()
             .get(0)
             .unwrap()
-            .record_at(Tap::MainOut, TickPos(1))
-            .unwrap();
+            .record_at(Tap::MainOut, TickPos(1));
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
@@ -918,8 +885,7 @@ mod tests {
             .recorders()
             .get(0)
             .unwrap()
-            .record_at(Tap::MainOut, TickPos(0))
-            .unwrap();
+            .record_at(Tap::MainOut, TickPos(0));
         renderer.render(&[], &mut [0.0; 4 * 2]);
         assert_eq!(recordings.drain().count(), 0);
 
@@ -945,8 +911,8 @@ mod tests {
             ..Config::default()
         });
         let recorder = control.recorders().get(0).unwrap();
-        recorder.record_at(Tap::MainOut, TickPos(1000)).unwrap();
-        recorder.record(Tap::MainOut).unwrap();
+        recorder.record_at(Tap::MainOut, TickPos(1000));
+        recorder.record(Tap::MainOut);
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         let frames: usize = recordings.drain().map(|chunk| chunk.audio().len()).sum();
@@ -967,12 +933,7 @@ mod tests {
             },
             ..Config::default()
         });
-        control
-            .recorders()
-            .get(0)
-            .unwrap()
-            .record(Tap::MainOut)
-            .unwrap();
+        control.recorders().get(0).unwrap().record(Tap::MainOut);
         for _ in 0..3 {
             renderer.render(&[], &mut [0.0; 4 * 2]);
         }
@@ -1002,7 +963,7 @@ mod tests {
             ..Config::default()
         });
         let recorder = control.recorders().get(0).unwrap();
-        recorder.record(Tap::MainOut).unwrap();
+        recorder.record(Tap::MainOut);
         renderer.render(&[], &mut [0.0; 4 * 2]);
         renderer.render(&[], &mut [0.0; 4 * 2]);
         recorder.stop();
