@@ -61,12 +61,14 @@ mod renderer;
 mod sequencer;
 mod voice;
 
-pub use audio::{Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError};
+pub use audio::{Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError, PointError};
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
 };
 pub use control::Control;
-pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
+pub use format::{
+    ChannelLayout, ChannelLayoutError, FrameCount, FramePos, OUTPUT_CHANNELS, SAMPLE_RATE,
+};
 pub use inputs::{Input, InputChannels, Inputs, InputsConfig, MAX_INPUTS};
 pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig, Track};
 pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
-use crate::format::{ChannelLayout, FramePos};
+use crate::format::{ChannelLayout, FrameCount, FramePos};
 
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -60,23 +60,23 @@ impl LoadError {
 }
 
 /// One place's settings, stored by the control side and read by the
-/// renderer each block. A load sets them back to the whole of the new
-/// audio.
+/// renderer each block. The control side keeps the start at or before
+/// the end and the end inside the audio; a load sets them to the whole of
+/// the new audio.
 #[derive(Debug)]
 pub(crate) struct AudioPlaceState {
     /// The frame a voice plays from.
     start: AtomicUsize,
-    /// One past the last frame a voice plays; past the audio's end plays to
-    /// it.
+    /// One past the last frame a voice plays.
     end: AtomicUsize,
 }
 
 impl AudioPlaceState {
-    /// The whole of whatever the place holds.
+    /// An empty place has no frames.
     fn new() -> Self {
         Self {
             start: AtomicUsize::new(0),
-            end: AtomicUsize::new(usize::MAX),
+            end: AtomicUsize::new(0),
         }
     }
 
@@ -105,7 +105,7 @@ pub struct Audio {
     /// One per message sent: what the renderer replaced, dropped here.
     returns: Consumer<Option<AudioBuffer>>,
     /// By index, the same on both sides.
-    states: Box<[Arc<AudioPlaceState>]>,
+    entries: Box<[AudioPlaceEntry]>,
     queue_length: usize,
     /// Messages sent whose replies are not yet drained. Kept at most the
     /// queue length, so neither ring can fill and the renderer's reply
@@ -120,10 +120,11 @@ impl Audio {
         states: Box<[Arc<AudioPlaceState>]>,
         queue_length: usize,
     ) -> Self {
+        let entries = states.into_iter().map(AudioPlaceEntry::new).collect();
         Self {
             loads,
             returns,
-            states,
+            entries,
             queue_length,
             owed: 0,
         }
@@ -138,7 +139,25 @@ impl Audio {
 
     /// `None` past the last place.
     pub fn get(&mut self, index: usize) -> Option<AudioPlace<'_>> {
-        (index < self.states.len()).then_some(AudioPlace { audio: self, index })
+        (index < self.entries.len()).then_some(AudioPlace { audio: self, index })
+    }
+}
+
+/// What the control side holds of one place.
+#[derive(Debug)]
+struct AudioPlaceEntry {
+    state: Arc<AudioPlaceState>,
+    /// Its audio in frames, 0 while empty, to check its points against.
+    /// Not shared: the renderer goes by the buffer it holds.
+    length: FrameCount,
+}
+
+impl AudioPlaceEntry {
+    fn new(state: Arc<AudioPlaceState>) -> Self {
+        Self {
+            state,
+            length: FrameCount(0),
+        }
     }
 }
 
@@ -205,11 +224,12 @@ impl AudioPlace<'_> {
             .push((self.index, Some(buffer)))
             .expect("owed below the queue length leaves room");
         self.audio.owed += 1;
+        let entry = &mut self.audio.entries[self.index];
+        entry.length = FrameCount(frames);
         // New audio plays whole; the renderer sees this a block before the
         // audio at most.
-        let state = &self.audio.states[self.index];
-        state.set_start(FramePos(0));
-        state.set_end(FramePos(frames));
+        entry.state.set_start(FramePos(0));
+        entry.state.set_end(FramePos(frames));
         Ok(())
     }
 
@@ -224,6 +244,34 @@ impl AudioPlace<'_> {
             .push((self.index, None))
             .expect("owed below the queue length leaves room");
         self.audio.owed += 1;
+        let entry = &mut self.audio.entries[self.index];
+        entry.length = FrameCount(0);
+        entry.state.set_start(FramePos(0));
+        entry.state.set_end(FramePos(0));
+        Ok(())
+    }
+
+    /// The frame voices started from now on play from; at most the end.
+    pub fn set_start(&self, start: FramePos) -> Result<(), PointError> {
+        let entry = &self.audio.entries[self.index];
+        if start > entry.state.end() {
+            return Err(PointError::StartPastEnd);
+        }
+        entry.state.set_start(start);
+        Ok(())
+    }
+
+    /// One past the last frame played, from the renderer's next block, by
+    /// sounding voices too; from the start to the audio's length.
+    pub fn set_end(&self, end: FramePos) -> Result<(), PointError> {
+        let entry = &self.audio.entries[self.index];
+        if end < entry.state.start() {
+            return Err(PointError::StartPastEnd);
+        }
+        if end.0 > entry.length.0 {
+            return Err(PointError::PastAudio);
+        }
+        entry.state.set_end(end);
         Ok(())
     }
 }
@@ -233,6 +281,15 @@ impl AudioPlace<'_> {
 pub enum ClearError {
     #[error("too many loads and clears are waiting for the renderer")]
     QueueFull,
+}
+
+/// Nothing was set; the place's points are as they were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PointError {
+    #[error("the start would be past the end")]
+    StartPastEnd,
+    #[error("the end would be past the audio's last frame")]
+    PastAudio,
 }
 
 pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
