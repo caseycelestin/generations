@@ -7,11 +7,11 @@ use crate::sequencer::Sequencer;
 use crate::voice::Voices;
 
 /// One per renderer; an app shares it its own way. Everything done here or
-/// on a handle or view takes effect at the renderer's next block.
+/// on a view takes effect at the renderer's next block.
 #[derive(Debug)]
 pub struct Control {
     inputs: Inputs,
-    pool: Audio,
+    audio: Audio,
     recorders: Recorders,
     clock: Clock,
     patterns: Patterns,
@@ -22,7 +22,7 @@ pub struct Control {
 impl Control {
     pub(crate) fn new(
         inputs: Inputs,
-        pool: Audio,
+        audio: Audio,
         recorders: Recorders,
         clock: Clock,
         patterns: Patterns,
@@ -31,7 +31,7 @@ impl Control {
     ) -> Self {
         Self {
             inputs,
-            pool,
+            audio,
             recorders,
             clock,
             patterns,
@@ -41,7 +41,7 @@ impl Control {
     }
 
     pub fn audio(&mut self) -> &mut Audio {
-        &mut self.pool
+        &mut self.audio
     }
 
     pub fn voices(&mut self) -> &mut Voices {

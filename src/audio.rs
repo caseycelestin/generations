@@ -6,9 +6,10 @@ use crate::format::ChannelLayout;
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct AudioConfig {
-    /// How many audio can be loaded at once.
+    /// How many places there are, each holding at most one audio.
     pub count: usize,
-    /// Loads and clears that can wait between two blocks.
+    /// Loads and clears sent whose replies the control side has not yet
+    /// taken back; in practice, those sent within one block.
     pub queue_length: usize,
 }
 
@@ -196,9 +197,9 @@ pub(crate) mod realtime {
 
     #[derive(Debug)]
     pub(crate) struct Audio {
-        /// In `create`'s order, so a message's index names the same audio
+        /// In `create`'s order, so a message's index names the same place
         /// on both sides; never resized.
-        audio: Box<[AudioPlace]>,
+        places: Box<[AudioPlace]>,
         loads: Consumer<(usize, Option<AudioBuffer>)>,
         /// Never full: the control side sends only while it has room for
         /// every reply.
@@ -211,9 +212,9 @@ pub(crate) mod realtime {
             loads: Consumer<(usize, Option<AudioBuffer>)>,
             returns: Producer<Option<AudioBuffer>>,
         ) -> Self {
-            let audio = (0..count).map(|_| AudioPlace::new()).collect();
+            let places = (0..count).map(|_| AudioPlace::new()).collect();
             Self {
-                audio,
+                places,
                 loads,
                 returns,
             }
@@ -224,7 +225,7 @@ pub(crate) mod realtime {
         /// so voices reading its old audio can end.
         pub(crate) fn receive(&mut self, mut replaced: impl FnMut(usize)) {
             while let Ok((index, buffer)) = self.loads.pop() {
-                let old = self.audio[index].replace(buffer);
+                let old = self.places[index].replace(buffer);
                 self.returns
                     .push(old)
                     .expect("the control side leaves room for every reply");
@@ -232,10 +233,9 @@ pub(crate) mod realtime {
             }
         }
 
-        /// `None` from the block its audio is unloaded in, so a voice of it
-        /// ends before the place can be loaded again.
+        /// `None` while the place is empty.
         pub(crate) fn buffer(&self, place: usize) -> Option<&AudioBuffer> {
-            self.audio[place].buffer.as_ref()
+            self.places[place].buffer.as_ref()
         }
     }
 }

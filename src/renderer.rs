@@ -22,7 +22,7 @@ pub struct Renderer {
     /// Per frame of `render`'s capture; zero without an input device.
     capture_channels: usize,
     inputs: Inputs,
-    pool: Audio,
+    audio: Audio,
     recorders: Recorders,
     clock: Clock,
     voices: Voices,
@@ -35,7 +35,7 @@ pub struct Renderer {
 /// another's place.
 pub(crate) struct RendererParts {
     pub(crate) inputs: Inputs,
-    pub(crate) pool: Audio,
+    pub(crate) audio: Audio,
     pub(crate) recorders: Recorders,
     pub(crate) clock: Clock,
     pub(crate) voices: Voices,
@@ -49,7 +49,7 @@ impl Renderer {
     pub(crate) fn new(parts: RendererParts) -> Self {
         let RendererParts {
             inputs,
-            pool,
+            audio,
             recorders,
             clock,
             voices,
@@ -59,7 +59,7 @@ impl Renderer {
         Self {
             capture_channels,
             inputs,
-            pool,
+            audio,
             recorders,
             clock,
             voices,
@@ -82,7 +82,7 @@ impl Renderer {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
             let range = self.clock.advance(FrameCount(out_block.len()));
-            self.pool.receive(|replaced| self.voices.end(replaced));
+            self.audio.receive(|replaced| self.voices.end(replaced));
             self.voices.receive();
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.
@@ -93,7 +93,7 @@ impl Renderer {
             }
             // Every voice adds into scratch.
             scratch.fill([0.0; OUTPUT_CHANNELS]);
-            self.voices.render(scratch, &self.pool);
+            self.voices.render(scratch, &self.audio);
             add(out_block, scratch);
             for (index, input) in self.inputs.iter().enumerate() {
                 input.render(capture_block, scratch);

@@ -12,9 +12,8 @@
 //! control          Control, the door to one renderer
 //! format           the one fixed format: 48 kHz f32, mono or stereo, in
 //!                  RAM and on the render path alike
-//! audio, inputs,   one file per feature: its shared state, its
-//! recording        handles or views, and its real-time part; voices belong to
-//!                  loaded audio
+//! audio, inputs,   one file per feature: its shared state, its views,
+//! recording        and its real-time part; voices belong to audio places
 //! renderer, math   the audio thread
 //! (the caller)     owns the audio device and hands it the renderer to
 //!                  drive, and the samples it loads. The crate has no
@@ -136,7 +135,7 @@ pub fn create(config: Config) -> Created {
     let (recorders_control, recorders_realtime, recordings) =
         recording::create(recorders, inputs.count);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
-    let (pool_control, pool) = audio::create(audio);
+    let (audio_control, audio_realtime) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
     let (voices_control, voices_realtime) = voice::create(voices, audio.count);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
@@ -145,7 +144,7 @@ pub fn create(config: Config) -> Created {
     Created {
         control: Control::new(
             inputs_control,
-            pool_control,
+            audio_control,
             recorders_control,
             clock_control,
             patterns_control,
@@ -154,7 +153,7 @@ pub fn create(config: Config) -> Created {
         ),
         renderer: Renderer::new(RendererParts {
             inputs: inputs_realtime,
-            pool,
+            audio: audio_realtime,
             recorders: recorders_realtime,
             clock: clock_realtime,
             voices: voices_realtime,

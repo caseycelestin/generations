@@ -27,8 +27,8 @@ impl Default for VoicesConfig {
 /// One play, never reused, so a stale id names no voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VoiceId {
-    /// The place of the audio it plays, so a lookup scans only its voices.
-    audio: usize,
+    /// The place it plays, so a lookup scans only that place's voices.
+    place: usize,
     number: u32,
 }
 
@@ -37,8 +37,8 @@ pub struct VoiceId {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Event {
     Play {
-        /// The place of the audio to play.
-        audio: usize,
+        /// The place to play.
+        place: usize,
         /// 0 for a voice no id names, so no stop matches it.
         number: u32,
         /// From the block's first frame.
@@ -60,12 +60,12 @@ impl Voices {
         // Past `u32::MAX` it starts again at 1, since 0 is never an id.
         let number = self.played.wrapping_add(1).max(1);
         let id = VoiceId {
-            audio: place.index(),
+            place: place.index(),
             number,
         };
         // Played now: from the block's first frame, at full velocity.
         let event = Event::Play {
-            audio: place.index(),
+            place: place.index(),
             number,
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
@@ -176,7 +176,7 @@ pub(crate) mod realtime {
         consumer: Consumer<Event>,
         /// Each audio place's voices in turn, `create`'s count to each.
         slots: Box<[Option<Voice>]>,
-        /// To find an audio's slots: `audio * voices_per_audio` onward.
+        /// To find a place's slots: `place * voices_per_audio` onward.
         voices_per_audio: usize,
         /// Voices started so far, each stamped with it as `started`.
         started: u64,
@@ -185,12 +185,12 @@ pub(crate) mod realtime {
     impl Voices {
         pub(super) fn new(
             consumer: Consumer<Event>,
-            audio: usize,
+            places: usize,
             voices_per_audio: usize,
         ) -> Self {
             Self {
                 consumer,
-                slots: vec![None; audio * voices_per_audio].into_boxed_slice(),
+                slots: vec![None; places * voices_per_audio].into_boxed_slice(),
                 voices_per_audio,
                 started: 0,
             }
@@ -208,12 +208,12 @@ pub(crate) mod realtime {
         pub(crate) fn handle(&mut self, event: Event) {
             match event {
                 Event::Play {
-                    audio,
+                    place,
                     number,
                     offset,
                     velocity,
                 } => {
-                    let first = audio * self.voices_per_audio;
+                    let first = place * self.voices_per_audio;
                     let slots = &mut self.slots[first..first + self.voices_per_audio];
                     // `None` sorts first, so a free slot is taken; with
                     // none free the oldest is cut, since a play must
@@ -232,7 +232,7 @@ pub(crate) mod realtime {
                     self.started += 1;
                 }
                 Event::Stop(id) => {
-                    let first = id.audio * self.voices_per_audio;
+                    let first = id.place * self.voices_per_audio;
                     let slots = &mut self.slots[first..first + self.voices_per_audio];
                     let playing = slots
                         .iter_mut()
@@ -252,11 +252,11 @@ pub(crate) mod realtime {
         }
 
         /// Adds every sounding voice into `scratch`, after `receive` and
-        /// after `audio` has unloaded.
+        /// after `audio` has taken the block's loads and clears.
         pub(crate) fn render(&mut self, scratch: &mut [StereoSample], audio: &Audio) {
             for (place, slots) in self.slots.chunks_mut(self.voices_per_audio).enumerate() {
                 let Some(buffer) = audio.buffer(place) else {
-                    // Unloaded, or never loaded: its voices end.
+                    // Empty: its voices end.
                     slots.fill(None);
                     continue;
                 };
