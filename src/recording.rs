@@ -17,7 +17,7 @@ pub struct RecordersConfig {
     /// Frames each recorder holds that [`Recordings`] has yet to hand out.
     /// Fewer with periods shorter than a block, since each chunk then
     /// carries only a period.
-    pub ring_length: FrameCount,
+    pub queue_length: FrameCount,
 }
 
 /// None, for tests and examples that record nothing.
@@ -25,7 +25,7 @@ impl Default for RecordersConfig {
     fn default() -> Self {
         Self {
             count: 0,
-            ring_length: FrameCount(0),
+            queue_length: FrameCount(0),
         }
     }
 }
@@ -131,7 +131,7 @@ impl Recorders {
     /// } = generations::create(generations::Config {
     ///     recorders: generations::RecordersConfig {
     ///         count: 1,
-    ///         ring_length: generations::FrameCount(24_000),
+    ///         queue_length: generations::FrameCount(24_000),
     ///     },
     ///     ..generations::Config::default()
     /// });
@@ -263,7 +263,10 @@ pub(crate) fn create(
     config: RecordersConfig,
     input_count: usize,
 ) -> (Recorders, realtime::Recorders, Recordings) {
-    let RecordersConfig { count, ring_length } = config;
+    let RecordersConfig {
+        count,
+        queue_length,
+    } = config;
     let mut states = Vec::with_capacity(count);
     let mut realtime_recorders = Vec::with_capacity(count);
     for _ in 0..count {
@@ -272,8 +275,8 @@ pub(crate) fn create(
         states.push(state);
     }
     // Sized for every recorder recording at once, a chunk each per block,
-    // so each still holds `ring_length` frames.
-    let chunks = count * ring_length.0.div_ceil(BLOCK_LENGTH.0);
+    // so each still holds `queue_length` frames.
+    let chunks = count * queue_length.0.div_ceil(BLOCK_LENGTH.0);
     let (producer, consumer) = RingBuffer::new(chunks);
     let realtime = realtime::Recorders::new(realtime_recorders.into_boxed_slice(), producer);
     let recorders = Recorders {

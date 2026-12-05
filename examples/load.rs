@@ -24,8 +24,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         capture_channels: device.capture_channels(),
         audio: generations::AudioConfig {
             count: 1,
-            voices: 8,
             ..generations::AudioConfig::default()
+        },
+        voices: generations::VoicesConfig {
+            per_audio: 8,
+            ..generations::VoicesConfig::default()
         },
         ..generations::Config::default()
     });
@@ -40,10 +43,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect();
 
-    let audio = control.audio().load(pluck, ChannelLayout::Mono)?;
+    let mut audio = control.audio().get(0).expect("one place");
+    audio.load(pluck, ChannelLayout::Mono)?;
+    let place = audio.id();
     println!("a pluck, in the middle");
     // Nothing holds the voice; it plays to its end.
-    control.voices().play(&audio)?;
+    control.voices().play(place)?;
     sleep(Duration::from_millis(700));
 
     // The audio thread queues its complaints; this is where they are read.

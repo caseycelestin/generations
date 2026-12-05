@@ -12,9 +12,8 @@
 //! control          Control, the door to one renderer
 //! format           the one fixed format: 48 kHz f32, mono or stereo, in
 //!                  RAM and on the render path alike
-//! audio, inputs,   one file per feature: its shared state, its
-//! recording        handles or views, and its real-time part; voices belong to
-//!                  loaded audio
+//! audio, inputs,   one file per feature: its shared state, its views,
+//! recording        and its real-time part; voices belong to audio places
 //! renderer, math   the audio thread
 //! (the caller)     owns the audio device and hands it the renderer to
 //!                  drive, and the samples it loads. The crate has no
@@ -62,7 +61,7 @@ mod renderer;
 mod sequencer;
 mod voice;
 
-pub use audio::{Audio, AudioConfig, AudioPool, LoadError};
+pub use audio::{Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError};
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
 };
@@ -73,7 +72,7 @@ pub use pattern::{Cell, NoteError, Pattern, Patterns, PatternsConfig, Track};
 pub use recording::{Chunk, RecordError, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};
-pub use voice::{VoiceError, VoiceId, Voices};
+pub use voice::{VoiceError, VoiceId, Voices, VoicesConfig};
 
 use renderer::RendererParts;
 
@@ -85,6 +84,7 @@ pub struct Config {
     pub capture_channels: usize,
     pub inputs: InputsConfig,
     pub audio: AudioConfig,
+    pub voices: VoicesConfig,
     pub recorders: RecordersConfig,
     pub patterns: PatternsConfig,
 }
@@ -97,6 +97,7 @@ impl Default for Config {
             capture_channels: 0,
             inputs: InputsConfig::default(),
             audio: AudioConfig::default(),
+            voices: VoicesConfig::default(),
             recorders: RecordersConfig::default(),
             patterns: PatternsConfig::default(),
         }
@@ -119,7 +120,7 @@ pub struct Created {
 ///
 /// # Panics
 ///
-/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.audio.voices`
+/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.voices.per_audio`
 /// is zero, or `config.patterns` has a step length or a step count not
 /// above zero, or more notes than 65,535.
 pub fn create(config: Config) -> Created {
@@ -127,22 +128,23 @@ pub fn create(config: Config) -> Created {
         capture_channels,
         inputs,
         audio,
+        voices,
         recorders,
         patterns,
     } = config;
     let (recorders_control, recorders_realtime, recordings) =
         recording::create(recorders, inputs.count);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
-    let (pool_control, pool) = audio::create(audio);
+    let (audio_control, audio_realtime) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
-    let (voices_control, voices_realtime) = voice::create(audio);
+    let (voices_control, voices_realtime) = voice::create(voices, audio.count);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     let (sequencer_control, sequencer_realtime) =
         sequencer::create(patterns.count, patterns_realtime);
     Created {
         control: Control::new(
             inputs_control,
-            pool_control,
+            audio_control,
             recorders_control,
             clock_control,
             patterns_control,
@@ -151,7 +153,7 @@ pub fn create(config: Config) -> Created {
         ),
         renderer: Renderer::new(RendererParts {
             inputs: inputs_realtime,
-            pool,
+            audio: audio_realtime,
             recorders: recorders_realtime,
             clock: clock_realtime,
             voices: voices_realtime,
@@ -180,6 +182,23 @@ mod tests {
         InputChannels { left, right }
     }
 
+    /// Loads mono `samples` into `place`, for a voice or a track to name.
+    fn load(control: &mut Control, place: usize, samples: Vec<f32>) -> AudioPlaceId {
+        let mut place = control.audio().get(place).unwrap();
+        place.load(samples, ChannelLayout::Mono).unwrap();
+        place.id()
+    }
+
+    fn one_voice_each() -> Config {
+        Config {
+            voices: VoicesConfig {
+                per_audio: 1,
+                ..VoicesConfig::default()
+            },
+            ..Config::default()
+        }
+    }
+
     #[test]
     fn a_loaded_audio_plays_to_its_end() {
         let Created {
@@ -187,11 +206,8 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let audio = control
-            .audio()
-            .load(vec![0.5; 2], ChannelLayout::Mono)
-            .unwrap();
-        control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.5; 2]);
+        control.voices().play(place).unwrap();
         let mut out = vec![0.0; 3 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.5, 0.5, 0.5, 0.5, 0.0, 0.0]);
@@ -204,11 +220,8 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        let voice = control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        let voice = control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         control.voices().stop(voice).unwrap();
@@ -225,11 +238,8 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        let voice = control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        let voice = control.voices().play(place).unwrap();
         control.voices().stop(voice).unwrap();
 
         let mut out = vec![0.5; 4 * 2];
@@ -244,21 +254,12 @@ mod tests {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            audio: AudioConfig {
-                voices: 1,
-                ..AudioConfig::default()
-            },
-            ..Config::default()
-        });
-        let audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        let first = control.voices().play(&audio).unwrap();
+        } = create(one_voice_each());
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        let first = control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
         // The only voice is cut for the second, so the first's id is stale.
-        control.voices().play(&audio).unwrap();
+        control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         control.voices().stop(first).unwrap();
@@ -275,23 +276,20 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            audio: AudioConfig {
-                voices: 2,
-                ..AudioConfig::default()
+            voices: VoicesConfig {
+                per_audio: 2,
+                ..VoicesConfig::default()
             },
             ..Config::default()
         });
-        let audio = control
-            .audio()
-            .load(vec![0.25; 64], ChannelLayout::Mono)
-            .unwrap();
-        let first = control.voices().play(&audio).unwrap();
-        control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.25; 64]);
+        let first = control.voices().play(place).unwrap();
+        control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         control.voices().stop(first).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
-        control.voices().play(&audio).unwrap();
+        control.voices().play(place).unwrap();
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -304,46 +302,71 @@ mod tests {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            audio: AudioConfig {
-                voices: 1,
-                ..AudioConfig::default()
-            },
-            ..Config::default()
-        });
-        let audio = control
-            .audio()
-            .load(vec![0.1, 0.2, 0.3, 0.4], ChannelLayout::Mono)
-            .unwrap();
-        control.voices().play(&audio).unwrap();
+        } = create(one_voice_each());
+        let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4]);
+        control.voices().play(place).unwrap();
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
 
-        control.voices().play(&audio).unwrap();
+        control.voices().play(place).unwrap();
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
     }
 
     #[test]
-    fn an_unloaded_audio_falls_silent() {
+    fn a_cleared_place_falls_silent() {
         let Created {
             mut control,
             mut renderer,
             ..
         } = create(Config::default());
-        let audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        drop(audio);
+        control.audio().get(0).unwrap().clear().unwrap();
         let mut out = vec![0.5; 4 * 2];
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_replaced_place_ends_its_voices() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        control.voices().play(place).unwrap();
+        renderer.render(&[], &mut [0.0; 8 * 2]);
+
+        // Shorter than the playhead, which would panic were it kept.
+        load(&mut control, 0, vec![0.25; 4]);
+        let mut out = vec![0.5; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_play_sent_with_a_load_plays_the_new_audio() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        load(&mut control, 0, vec![0.25; 64]);
+        control.voices().play(place).unwrap();
+        let mut out = vec![0.0; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.25; 4 * 2]);
     }
 
     #[test]
@@ -360,13 +383,10 @@ mod tests {
             },
             ..Config::default()
         });
-        let click = control
-            .audio()
-            .load(vec![0.5], ChannelLayout::Mono)
-            .unwrap();
+        let click = load(&mut control, 0, vec![0.5]);
         let mut pattern = control.patterns().get(0).unwrap();
         let mut track = pattern.track(0).unwrap();
-        track.set_audio(&click);
+        track.set_audio(click);
         for step in [0, 1, 15] {
             track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
         }
@@ -401,15 +421,12 @@ mod tests {
             },
             ..Config::default()
         });
-        let click = control
-            .audio()
-            .load(vec![0.5], ChannelLayout::Mono)
-            .unwrap();
+        let click = load(&mut control, 0, vec![0.5]);
         // A clicks on step 0, B on step 8, so each is told apart by when.
         for (index, step) in [(0, 0), (1, 8)] {
             let mut pattern = control.patterns().get(index).unwrap();
             let mut track = pattern.track(0).unwrap();
-            track.set_audio(&click);
+            track.set_audio(click);
             track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
         }
         let mut heard = Vec::new();
@@ -439,6 +456,35 @@ mod tests {
     }
 
     #[test]
+    fn there_is_no_place_past_the_last() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
+            audio: AudioConfig {
+                count: 1,
+                ..AudioConfig::default()
+            },
+            ..Config::default()
+        });
+        assert!(control.audio().get(0).is_some());
+        assert!(control.audio().get(1).is_none());
+    }
+
+    #[test]
+    fn an_id_turns_back_into_its_place() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config::default());
+        let id = control.audio().get(3).unwrap().id();
+        assert_eq!(id.index(), 3);
+        assert_eq!(control.audio().get(id.index()).unwrap().id(), id);
+    }
+
+    #[test]
     fn load_refuses_part_of_a_frame_and_hands_the_samples_back() {
         let Created {
             mut control,
@@ -447,62 +493,94 @@ mod tests {
         } = create(Config::default());
         let error = control
             .audio()
+            .get(0)
+            .unwrap()
             .load(vec![0.5; 3], ChannelLayout::Stereo)
             .unwrap_err();
         assert!(matches!(error, LoadError::PartFrame(_)));
         assert_eq!(error.into_samples(), vec![0.5; 3]);
     }
 
+    fn queue_of(queue_length: usize) -> Config {
+        Config {
+            audio: AudioConfig {
+                queue_length,
+                ..AudioConfig::default()
+            },
+            ..Config::default()
+        }
+    }
+
     #[test]
-    fn load_refuses_while_every_place_is_held() {
+    fn a_full_queue_refuses_a_load_and_hands_the_samples_back() {
         let Created {
             mut control,
             renderer: _renderer,
             ..
-        } = create(Config {
-            audio: AudioConfig {
-                count: 1,
-                ..AudioConfig::default()
-            },
-            ..Config::default()
-        });
-        let _held = control
-            .audio()
-            .load(vec![0.5; 2], ChannelLayout::Mono)
-            .unwrap();
+        } = create(queue_of(1));
+        load(&mut control, 0, vec![0.5; 2]);
         let error = control
             .audio()
+            .get(1)
+            .unwrap()
             .load(vec![0.25; 2], ChannelLayout::Mono)
             .unwrap_err();
-        assert!(matches!(error, LoadError::Full(_)));
+        assert!(matches!(error, LoadError::QueueFull(_)));
         assert_eq!(error.into_samples(), vec![0.25; 2]);
     }
 
     #[test]
-    fn an_unloaded_place_is_free_again() {
+    fn a_full_queue_refuses_a_clear() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(queue_of(1));
+        load(&mut control, 0, vec![0.5; 2]);
+        let error = control.audio().get(0).unwrap().clear().unwrap_err();
+        assert_eq!(error, ClearError::QueueFull);
+    }
+
+    #[test]
+    fn once_the_renderer_answers_the_queue_has_room_again() {
         let Created {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            audio: AudioConfig {
-                count: 1,
-                ..AudioConfig::default()
-            },
-            ..Config::default()
-        });
-        let held = control
-            .audio()
-            .load(vec![0.5; 2], ChannelLayout::Mono)
-            .unwrap();
-        drop(held);
+        } = create(queue_of(1));
+        load(&mut control, 0, vec![0.5; 2]);
         renderer.render(&[], &mut [0.0; 4 * 2]);
-        assert!(
-            control
-                .audio()
-                .load(vec![0.25; 2], ChannelLayout::Mono)
-                .is_ok()
-        );
+        let mut place = control.audio().get(0).unwrap();
+        assert!(place.load(vec![0.25; 2], ChannelLayout::Mono).is_ok());
+    }
+
+    #[test]
+    fn clearing_an_empty_place_is_still_answered() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(queue_of(1));
+        control.audio().get(0).unwrap().clear().unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        assert!(control.audio().get(0).unwrap().clear().is_ok());
+    }
+
+    #[test]
+    fn answers_from_several_blocks_are_all_taken_back() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(queue_of(2));
+        load(&mut control, 0, vec![0.5; 2]);
+        load(&mut control, 1, vec![0.5; 2]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        // Both answers come back before either load is refused.
+        load(&mut control, 0, vec![0.25; 2]);
+        load(&mut control, 1, vec![0.25; 2]);
     }
 
     #[test]
@@ -682,7 +760,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -701,7 +779,7 @@ mod tests {
             inputs: InputsConfig { count: 1 },
             recorders: RecordersConfig {
                 count: 2,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -734,7 +812,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -761,7 +839,7 @@ mod tests {
             inputs: InputsConfig { count: 1 },
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(256),
+                queue_length: FrameCount(256),
             },
             ..Config::default()
         });
@@ -805,7 +883,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -832,7 +910,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -862,7 +940,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -885,7 +963,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -919,7 +997,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });

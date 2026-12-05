@@ -138,7 +138,7 @@ pub(crate) mod realtime {
                     let pattern = index.and_then(|index| patterns.get(index));
                     pattern.into_iter().flat_map(move |pattern| {
                         pattern.notes_on(step).map(move |note| Event::Play {
-                            audio: note.audio,
+                            place: note.place,
                             // No id names a sequenced note.
                             number: 0,
                             offset,

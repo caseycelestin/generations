@@ -1,7 +1,4 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
-
-use rtrb::{Producer, RingBuffer};
+use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
 use crate::format::ChannelLayout;
@@ -9,12 +6,11 @@ use crate::format::ChannelLayout;
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct AudioConfig {
-    /// How many audio can be loaded at once.
+    /// How many places there are, each holding at most one audio.
     pub count: usize,
-    /// Voices each loaded audio has of its own. Above zero.
-    pub voices: usize,
-    /// Plays and stops that can wait between two blocks.
-    pub voice_events: usize,
+    /// Loads and clears sent whose replies the control side has not yet
+    /// taken back; in practice, those sent within one block.
+    pub queue_length: usize,
 }
 
 /// Small sizes for tests and examples: a little loaded audio.
@@ -22,68 +18,24 @@ impl Default for AudioConfig {
     fn default() -> Self {
         Self {
             count: 8,
-            voices: 4,
-            voice_events: 256,
+            queue_length: 8,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum Lifecycle {
-    /// Free for `load`.
-    Idle,
-    /// The renderer has its buffer.
-    Loaded,
-    /// Its handle is gone; only the renderer moves it on, to `Idle`, once
-    /// it has dropped its buffer.
-    UnloadRequested,
-}
-
-impl Lifecycle {
-    fn from_u8(value: u8) -> Self {
-        match value {
-            v if v == Self::Idle as u8 => Self::Idle,
-            v if v == Self::Loaded as u8 => Self::Loaded,
-            v if v == Self::UnloadRequested as u8 => Self::UnloadRequested,
-            _ => unreachable!("only a Lifecycle is stored"),
-        }
-    }
-}
-
-/// The control side keeps a clone, so the renderer never frees it.
 #[derive(Debug)]
 pub(crate) struct AudioBuffer {
     pub(crate) samples: Vec<f32>,
     pub(crate) layout: ChannelLayout,
 }
 
-#[derive(Debug)]
-struct AudioState {
-    /// A `Lifecycle` as its `u8`, since no atomic holds an enum.
-    lifecycle: AtomicU8,
-}
-
-#[derive(Debug)]
-#[must_use = "dropping it unloads the audio"]
-pub struct Audio {
-    state: Arc<AudioState>,
-    /// The index its load filled, for a pattern track to name it by.
-    pub(crate) place: usize,
-}
-
-impl Drop for Audio {
-    fn drop(&mut self) {
-        // Retried if the renderer moves it meanwhile, since its buffer may
-        // not have arrived yet. Relaxed: nothing is published through it.
-        let lifecycle = &self.state.lifecycle;
-        let _ = lifecycle.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-            let next = match Lifecycle::from_u8(current) {
-                Lifecycle::Idle | Lifecycle::Loaded => Lifecycle::UnloadRequested,
-                Lifecycle::UnloadRequested => return None,
-            };
-            Some(next as u8)
-        });
+impl AudioBuffer {
+    /// Whole frames only; refused samples come back in the error.
+    pub(crate) fn new(samples: Vec<f32>, layout: ChannelLayout) -> Result<Self, LoadError> {
+        if !samples.len().is_multiple_of(layout.count()) {
+            return Err(LoadError::PartFrame(samples));
+        }
+        Ok(Self { samples, layout })
     }
 }
 
@@ -92,46 +44,95 @@ impl Drop for Audio {
 pub enum LoadError {
     #[error("the samples end part-way through a frame")]
     PartFrame(Vec<f32>),
-    #[error("every place for loaded audio is held")]
-    Full(Vec<f32>),
+    #[error("too many loads and clears are waiting for the renderer")]
+    QueueFull(Vec<f32>),
 }
 
 impl LoadError {
     pub fn into_samples(self) -> Vec<f32> {
         match self {
-            Self::PartFrame(samples) | Self::Full(samples) => samples,
+            Self::PartFrame(samples) | Self::QueueFull(samples) => samples,
         }
     }
 }
 
-/// Only the control side has it.
-#[derive(Debug)]
-struct Place {
-    state: Arc<AudioState>,
-    /// The control side's clone, so the renderer's is never the last.
-    buffer: Option<Arc<AudioBuffer>>,
+/// Nothing was cleared; the place is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ClearError {
+    #[error("too many loads and clears are waiting for the renderer")]
+    QueueFull,
 }
 
 #[derive(Debug)]
-pub struct AudioPool {
-    places: Box<[Place]>,
-    producer: Producer<(usize, Arc<AudioBuffer>)>,
+pub struct Audio {
+    loads: Producer<(usize, Option<AudioBuffer>)>,
+    /// One per message sent: what the renderer replaced, dropped here.
+    returns: Consumer<Option<AudioBuffer>>,
+    count: usize,
+    queue_length: usize,
+    /// Messages sent whose replies are not yet drained. Kept at most the
+    /// queue length, so neither ring can fill and the renderer's reply
+    /// always has room.
+    owed: usize,
 }
 
-impl AudioPool {
-    fn new(states: Box<[Arc<AudioState>]>, producer: Producer<(usize, Arc<AudioBuffer>)>) -> Self {
-        let places = states
-            .into_iter()
-            .map(|state| Place {
-                state,
-                buffer: None,
-            })
-            .collect();
-        Self { places, producer }
+impl Audio {
+    fn new(
+        loads: Producer<(usize, Option<AudioBuffer>)>,
+        returns: Consumer<Option<AudioBuffer>>,
+        count: usize,
+        queue_length: usize,
+    ) -> Self {
+        Self {
+            loads,
+            returns,
+            count,
+            queue_length,
+            owed: 0,
+        }
     }
 
-    /// The engine holds `samples` until the audio is unloaded; a refused
-    /// load hands them back.
+    /// Drops every reply on this side, so the renderer never frees.
+    fn drain(&mut self) {
+        while self.returns.pop().is_ok() {
+            self.owed -= 1;
+        }
+    }
+
+    /// `None` past the last place.
+    pub fn get(&mut self, index: usize) -> Option<AudioPlace<'_>> {
+        (index < self.count).then_some(AudioPlace { audio: self, index })
+    }
+}
+
+/// Names a place, not what is loaded there, so every copy plays whatever
+/// the place holds now. Only [`Audio`] makes one, so it is always in range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AudioPlaceId(usize);
+
+impl AudioPlaceId {
+    /// The place's number, to save or show; [`Audio::get`] turns it back.
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// A borrowed view for loading one place, not a handle: places always
+/// exist, so nothing is held or freed.
+#[derive(Debug)]
+pub struct AudioPlace<'a> {
+    audio: &'a mut Audio,
+    index: usize,
+}
+
+impl AudioPlace<'_> {
+    /// For a voice or a track to name this place by, once the view is gone.
+    pub fn id(&self) -> AudioPlaceId {
+        AudioPlaceId(self.index)
+    }
+
+    /// Replaces what the place holds from the renderer's next block; a
+    /// refused load hands the samples back.
     ///
     /// ```no_run
     /// use generations::ChannelLayout;
@@ -141,155 +142,123 @@ impl AudioPool {
     ///     mut renderer,
     ///     ..
     /// } = generations::create(generations::Config::default());
-    /// let pluck = control
-    ///     .audio()
-    ///     .load(vec![0.5; 48_000], ChannelLayout::Mono)?;
-    /// let voice = control.voices().play(&pluck)?;
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 48_000], ChannelLayout::Mono)?;
+    /// let place = audio.id();
+    /// let voice = control.voices().play(place)?;
     ///
     /// // Heard from the renderer's next block until it is stopped.
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
     /// control.voices().stop(voice)?;
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    ///
+    /// // Empty again from the next block.
+    /// control.audio().get(0).expect("still there").clear()?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<Audio, LoadError> {
-        if !samples.len().is_multiple_of(layout.count()) {
-            return Err(LoadError::PartFrame(samples));
+    pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {
+        self.audio.drain();
+        let buffer = AudioBuffer::new(samples, layout)?;
+        if self.audio.owed == self.audio.queue_length {
+            return Err(LoadError::QueueFull(buffer.samples));
         }
-        // Free once only the two sides' lists hold the state, and the
-        // renderer has dropped its buffer.
-        let free = self.places.iter_mut().enumerate().find(|(_, place)| {
-            // Acquire: pairs with the store that frees the place.
-            place.state.lifecycle.load(Ordering::Acquire) == Lifecycle::Idle as u8
-                && Arc::strong_count(&place.state) == 2
-                && place
-                    .buffer
-                    .as_ref()
-                    .is_none_or(|buffer| Arc::strong_count(buffer) == 1)
-        });
-        let Some((index, free)) = free else {
-            return Err(LoadError::Full(samples));
-        };
-        let buffer = Arc::new(AudioBuffer { samples, layout });
-        // Drops the old buffer here, on the control side.
-        free.buffer = Some(Arc::clone(&buffer));
-        self.producer
-            .push((index, buffer))
-            .expect("the ring holds one message per place");
-        Ok(Audio {
-            state: Arc::clone(&free.state),
-            place: index,
-        })
+        self.audio
+            .loads
+            .push((self.index, Some(buffer)))
+            .expect("owed below the queue length leaves room");
+        self.audio.owed += 1;
+        Ok(())
+    }
+
+    /// Empties the place from the renderer's next block.
+    pub fn clear(&mut self) -> Result<(), ClearError> {
+        self.audio.drain();
+        if self.audio.owed == self.audio.queue_length {
+            return Err(ClearError::QueueFull);
+        }
+        self.audio
+            .loads
+            .push((self.index, None))
+            .expect("owed below the queue length leaves room");
+        self.audio.owed += 1;
+        Ok(())
     }
 }
 
-pub(crate) fn create(config: AudioConfig) -> (AudioPool, realtime::AudioPool) {
+pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
     let count = config.count;
-    let states: Box<[Arc<AudioState>]> = (0..count)
-        .map(|_| {
-            Arc::new(AudioState {
-                lifecycle: AtomicU8::new(Lifecycle::Idle as u8),
-            })
-        })
-        .collect();
-    // A place is refilled only after the renderer has taken its last
-    // message, so a ring of one per place is never full.
-    let (producer, consumer) = RingBuffer::new(count);
-    let realtime = realtime::AudioPool::new(states.clone(), consumer);
-    (AudioPool::new(states, producer), realtime)
+    let (loads_control, loads_realtime) = RingBuffer::new(config.queue_length);
+    let (returns_realtime, returns_control) = RingBuffer::new(config.queue_length);
+    let realtime = realtime::Audio::new(count, loads_realtime, returns_realtime);
+    (
+        Audio::new(loads_control, returns_control, count, config.queue_length),
+        realtime,
+    )
 }
 
 pub(crate) mod realtime {
-    use std::sync::Arc;
-    use std::sync::atomic::Ordering;
-
-    use rtrb::Consumer;
+    use rtrb::{Consumer, Producer};
 
     use super::AudioBuffer;
-    use super::{AudioState, Lifecycle};
 
     #[derive(Debug)]
-    struct Audio {
-        state: Arc<AudioState>,
-        buffer: Option<Arc<AudioBuffer>>,
+    struct AudioPlace {
+        buffer: Option<AudioBuffer>,
+    }
+
+    impl AudioPlace {
+        fn new() -> Self {
+            Self { buffer: None }
+        }
+
+        /// Hands back what it held rather than dropping it, so it is freed
+        /// on the control side.
+        fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
+            std::mem::replace(&mut self.buffer, buffer)
+        }
+    }
+
+    #[derive(Debug)]
+    pub(crate) struct Audio {
+        /// In `create`'s order, so a message's index names the same place
+        /// on both sides; never resized.
+        places: Box<[AudioPlace]>,
+        loads: Consumer<(usize, Option<AudioBuffer>)>,
+        /// Never full: the control side sends only while it has room for
+        /// every reply.
+        returns: Producer<Option<AudioBuffer>>,
     }
 
     impl Audio {
-        fn new(state: Arc<AudioState>) -> Self {
-            Self {
-                state,
-                buffer: None,
-            }
-        }
-
-        fn load(&mut self, buffer: Arc<AudioBuffer>) {
-            self.buffer = Some(buffer);
-            // Fails if the handle was dropped before its buffer arrived,
-            // leaving the unload it asked for. Relaxed: nothing is published
-            // through it.
-            let _ = self.state.lifecycle.compare_exchange(
-                Lifecycle::Idle as u8,
-                Lifecycle::Loaded as u8,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            );
-        }
-
-        /// Only once its handle asked.
-        fn unload(&mut self) {
-            let lifecycle = self.state.lifecycle.load(Ordering::Relaxed);
-            if lifecycle != Lifecycle::UnloadRequested as u8 {
-                return;
-            }
-            self.buffer = None;
-            // Release: the control side sees the buffer dropped before it
-            // sees the audio free.
-            self.state
-                .lifecycle
-                .store(Lifecycle::Idle as u8, Ordering::Release);
-        }
-    }
-
-    #[derive(Debug)]
-    pub(crate) struct AudioPool {
-        /// In `create`'s order, so a message's index names the same audio
-        /// on both sides; never resized.
-        audio: Box<[Audio]>,
-        consumer: Consumer<(usize, Arc<AudioBuffer>)>,
-    }
-
-    impl AudioPool {
         pub(super) fn new(
-            states: Box<[Arc<AudioState>]>,
-            consumer: Consumer<(usize, Arc<AudioBuffer>)>,
+            count: usize,
+            loads: Consumer<(usize, Option<AudioBuffer>)>,
+            returns: Producer<Option<AudioBuffer>>,
         ) -> Self {
-            let audio = states.into_iter().map(Audio::new).collect();
-            Self { audio, consumer }
-        }
-
-        /// Takes in every buffer loaded since the last block.
-        pub(crate) fn receive(&mut self) {
-            while let Ok((index, buffer)) = self.consumer.pop() {
-                let audio = &mut self.audio[index];
-                // The control side refills an audio only once this side has
-                // dropped its buffer, so nothing is dropped here.
-                debug_assert!(audio.buffer.is_none(), "a loaded audio is refilled");
-                audio.load(buffer);
+            let places = (0..count).map(|_| AudioPlace::new()).collect();
+            Self {
+                places,
+                loads,
+                returns,
             }
         }
 
-        /// After `receive`, so an audio unloaded before its buffer arrived
-        /// is freed in the same block.
-        pub(crate) fn unload(&mut self) {
-            for audio in &mut self.audio {
-                audio.unload();
+        /// Takes in every load and clear since the last block, replying to
+        /// each with what it replaced. `replaced` hears each place changed,
+        /// so voices reading its old audio can end.
+        pub(crate) fn receive(&mut self, mut replaced: impl FnMut(usize)) {
+            while let Ok((index, buffer)) = self.loads.pop() {
+                let old = self.places[index].replace(buffer);
+                self.returns
+                    .push(old)
+                    .expect("the control side leaves room for every reply");
+                replaced(index);
             }
         }
 
-        /// `None` from the block its audio is unloaded in, so a voice of it
-        /// ends before the place can be loaded again.
+        /// `None` while the place is empty.
         pub(crate) fn buffer(&self, place: usize) -> Option<&AudioBuffer> {
-            self.audio[place].buffer.as_deref()
+            self.places[place].buffer.as_ref()
         }
     }
 }

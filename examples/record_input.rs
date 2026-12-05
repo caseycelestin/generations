@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
         recorders: generations::RecordersConfig {
             count: 1,
-            ring_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
+            queue_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
         },
         ..generations::Config::default()
     });
@@ -78,8 +78,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let recording = collector.join().expect("the drain thread ran");
 
     println!("playing back {} frames", recording.len() / 2);
-    let played = control.audio().load(recording, ChannelLayout::Stereo)?;
-    control.voices().play(&played)?;
+    let mut audio = control.audio().get(0).expect("one place");
+    audio.load(recording, ChannelLayout::Stereo)?;
+    let played = audio.id();
+    control.voices().play(played)?;
     sleep(Duration::from_millis(3200));
 
     // The audio thread queues its complaints; this is where they are read.

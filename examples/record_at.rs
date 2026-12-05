@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
         recorders: generations::RecordersConfig {
             count: 1,
-            ring_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
+            queue_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
         },
         patterns: PatternsConfig {
             steps: 32,
@@ -61,8 +61,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect();
     // Loaded first: a pattern view borrows `control` until it is dropped.
-    let kick = control.audio().load(kick, ChannelLayout::Mono)?;
-    let blip = control.audio().load(blip, ChannelLayout::Mono)?;
+    let mut audio = control.audio().get(0).expect("3 places");
+    audio.load(kick, ChannelLayout::Mono)?;
+    let kick_place = audio.id();
+    let mut audio = control.audio().get(1).expect("3 places");
+    audio.load(blip, ChannelLayout::Mono)?;
+    let blip_place = audio.id();
 
     let patterns = control.patterns();
     let mut pattern = patterns.get(0).expect("4 patterns");
@@ -70,12 +74,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Every 4th 16th is a beat: the first bar's on one track, the second's
     // on another.
     let mut track = pattern.track(0).expect("4 tracks");
-    track.set_audio(&kick);
+    track.set_audio(kick_place);
     for step in [0, 4, 8, 12] {
         track.cell(step, 0).expect("32 steps").set(velocity)?;
     }
     let mut track = pattern.track(1).expect("4 tracks");
-    track.set_audio(&blip);
+    track.set_audio(blip_place);
     for step in [16, 20, 24, 28] {
         track.cell(step, 0).expect("32 steps").set(velocity)?;
     }
@@ -126,8 +130,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let bar = 2 * SAMPLE_RATE as usize;
     recording.truncate(bar * 2);
     println!("playing back {} frames", recording.len() / 2);
-    let played = control.audio().load(recording, ChannelLayout::Stereo)?;
-    control.voices().play(&played)?;
+    let mut audio = control.audio().get(2).expect("3 places");
+    audio.load(recording, ChannelLayout::Stereo)?;
+    let played = audio.id();
+    control.voices().play(played)?;
     sleep(Duration::from_millis(2200));
 
     // The audio thread queues its complaints; this is where they are read.

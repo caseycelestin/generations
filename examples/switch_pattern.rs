@@ -51,22 +51,26 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect();
     // Loaded first: a pattern view borrows `control` until it is dropped.
-    let kick = control.audio().load(kick, ChannelLayout::Mono)?;
-    let hat = control.audio().load(hat, ChannelLayout::Mono)?;
+    let mut audio = control.audio().get(0).expect("2 places");
+    audio.load(kick, ChannelLayout::Mono)?;
+    let kick_place = audio.id();
+    let mut audio = control.audio().get(1).expect("2 places");
+    audio.load(hat, ChannelLayout::Mono)?;
+    let hat_place = audio.id();
 
     let patterns = control.patterns();
     let velocity = NonZeroU8::MAX;
     // Pattern 0: a kick on every beat.
     let mut kicks = patterns.get(0).expect("the default has 4 patterns");
     let mut track = kicks.track(0).expect("and 4 tracks");
-    track.set_audio(&kick);
+    track.set_audio(kick_place);
     for step in [0, 4, 8, 12] {
         track.cell(step, 0).expect("16 steps").set(velocity)?;
     }
     // Pattern 1: a hat on the same beats, so only the sound changes.
     let mut hats = patterns.get(1).expect("the default has 4 patterns");
     let mut track = hats.track(0).expect("and 4 tracks");
-    track.set_audio(&hat);
+    track.set_audio(hat_place);
     for step in [0, 4, 8, 12] {
         track.cell(step, 0).expect("16 steps").set(velocity)?;
     }

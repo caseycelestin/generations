@@ -3,14 +3,32 @@ use std::num::NonZeroU8;
 use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
-use crate::audio::{Audio, AudioConfig};
+use crate::audio::AudioPlaceId;
 use crate::format::FramePos;
+
+/// Fixed for the run.
+#[derive(Debug, Clone, Copy)]
+pub struct VoicesConfig {
+    /// Voices each audio place has of its own. Above zero.
+    pub per_audio: usize,
+    /// Plays and stops that can wait between two blocks.
+    pub queue_length: usize,
+}
+
+impl Default for VoicesConfig {
+    fn default() -> Self {
+        Self {
+            per_audio: 4,
+            queue_length: 256,
+        }
+    }
+}
 
 /// One play, never reused, so a stale id names no voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VoiceId {
-    /// The place of the audio it plays, so a lookup scans only its voices.
-    audio: usize,
+    /// The place it plays, so a lookup scans only that place's voices.
+    place: usize,
     number: u32,
 }
 
@@ -19,8 +37,8 @@ pub struct VoiceId {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Event {
     Play {
-        /// The place of the audio to play.
-        audio: usize,
+        /// The place to play.
+        place: usize,
         /// 0 for a voice no id names, so no stop matches it.
         number: u32,
         /// From the block's first frame.
@@ -38,21 +56,23 @@ pub struct Voices {
 }
 
 impl Voices {
-    pub fn play(&mut self, audio: &Audio) -> Result<VoiceId, VoiceError> {
+    pub fn play(&mut self, place: AudioPlaceId) -> Result<VoiceId, VoiceError> {
         // Past `u32::MAX` it starts again at 1, since 0 is never an id.
         let number = self.played.wrapping_add(1).max(1);
         let id = VoiceId {
-            audio: audio.place,
+            place: place.index(),
             number,
         };
         // Played now: from the block's first frame, at full velocity.
         let event = Event::Play {
-            audio: audio.place,
+            place: place.index(),
             number,
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
         };
-        self.producer.push(event).map_err(|_| VoiceError::Full)?;
+        self.producer
+            .push(event)
+            .map_err(|_| VoiceError::QueueFull)?;
         // Counted only once sent, so a refused play uses no number.
         self.played = number;
         Ok(id)
@@ -63,7 +83,7 @@ impl Voices {
     pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
         self.producer
             .push(Event::Stop(id))
-            .map_err(|_| VoiceError::Full)
+            .map_err(|_| VoiceError::QueueFull)
     }
 }
 
@@ -71,19 +91,18 @@ impl Voices {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum VoiceError {
     #[error("more plays and stops are waiting than the renderer can take")]
-    Full,
+    QueueFull,
 }
 
-/// `voices` for each of the `count` audio places.
-pub(crate) fn create(config: AudioConfig) -> (Voices, realtime::Voices) {
-    let AudioConfig {
-        count,
-        voices,
-        voice_events,
+/// `per_audio` voices for each of the `audio_count` audio places.
+pub(crate) fn create(config: VoicesConfig, audio_count: usize) -> (Voices, realtime::Voices) {
+    let VoicesConfig {
+        per_audio,
+        queue_length,
     } = config;
-    assert!(voices > 0, "an audio needs at least one voice");
-    let (producer, consumer) = RingBuffer::new(voice_events);
-    let realtime = realtime::Voices::new(consumer, count, voices);
+    assert!(per_audio > 0, "an audio needs at least one voice");
+    let (producer, consumer) = RingBuffer::new(queue_length);
+    let realtime = realtime::Voices::new(consumer, audio_count, per_audio);
     let voices = Voices {
         producer,
         played: 0,
@@ -98,7 +117,7 @@ pub(crate) mod realtime {
 
     use super::Event;
     use crate::audio::AudioBuffer;
-    use crate::audio::realtime::AudioPool;
+    use crate::audio::realtime::Audio;
     use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 
     /// A sounding voice; a free slot holds none.
@@ -157,7 +176,7 @@ pub(crate) mod realtime {
         consumer: Consumer<Event>,
         /// Each audio place's voices in turn, `create`'s count to each.
         slots: Box<[Option<Voice>]>,
-        /// To find an audio's slots: `audio * voices_per_audio` onward.
+        /// To find a place's slots: `place * voices_per_audio` onward.
         voices_per_audio: usize,
         /// Voices started so far, each stamped with it as `started`.
         started: u64,
@@ -166,12 +185,12 @@ pub(crate) mod realtime {
     impl Voices {
         pub(super) fn new(
             consumer: Consumer<Event>,
-            audio: usize,
+            places: usize,
             voices_per_audio: usize,
         ) -> Self {
             Self {
                 consumer,
-                slots: vec![None; audio * voices_per_audio].into_boxed_slice(),
+                slots: vec![None; places * voices_per_audio].into_boxed_slice(),
                 voices_per_audio,
                 started: 0,
             }
@@ -189,12 +208,12 @@ pub(crate) mod realtime {
         pub(crate) fn handle(&mut self, event: Event) {
             match event {
                 Event::Play {
-                    audio,
+                    place,
                     number,
                     offset,
                     velocity,
                 } => {
-                    let first = audio * self.voices_per_audio;
+                    let first = place * self.voices_per_audio;
                     let slots = &mut self.slots[first..first + self.voices_per_audio];
                     // `None` sorts first, so a free slot is taken; with
                     // none free the oldest is cut, since a play must
@@ -213,7 +232,7 @@ pub(crate) mod realtime {
                     self.started += 1;
                 }
                 Event::Stop(id) => {
-                    let first = id.audio * self.voices_per_audio;
+                    let first = id.place * self.voices_per_audio;
                     let slots = &mut self.slots[first..first + self.voices_per_audio];
                     let playing = slots
                         .iter_mut()
@@ -225,12 +244,19 @@ pub(crate) mod realtime {
             }
         }
 
+        /// Ends every voice of `place`, once its audio is replaced: a
+        /// playhead may be past the new audio's end.
+        pub(crate) fn end(&mut self, place: usize) {
+            let first = place * self.voices_per_audio;
+            self.slots[first..first + self.voices_per_audio].fill(None);
+        }
+
         /// Adds every sounding voice into `scratch`, after `receive` and
-        /// after `audio` has unloaded.
-        pub(crate) fn render(&mut self, scratch: &mut [StereoSample], audio: &AudioPool) {
+        /// after `audio` has taken the block's loads and clears.
+        pub(crate) fn render(&mut self, scratch: &mut [StereoSample], audio: &Audio) {
             for (place, slots) in self.slots.chunks_mut(self.voices_per_audio).enumerate() {
                 let Some(buffer) = audio.buffer(place) else {
-                    // Unloaded, or never loaded: its voices end.
+                    // Empty: its voices end.
                     slots.fill(None);
                     continue;
                 };

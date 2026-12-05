@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 
 use thiserror::Error;
 
-use crate::audio::Audio;
+use crate::audio::AudioPlaceId;
 use crate::clock::{PPQN, TickCount};
 
 /// The same for every pattern, fixed for the run.
@@ -56,27 +56,26 @@ impl PatternState {
 /// Sized at `create` and never grown, so an edit is a store into a slot.
 #[derive(Debug)]
 pub(crate) struct TrackState {
-    /// The place index of the audio every note plays, or `NO_AUDIO` while
-    /// deactivated. A place reloaded with other audio plays that instead.
-    audio: AtomicUsize,
+    /// The place every note plays, or `NO_PLACE` while deactivated. A place
+    /// reloaded with other audio plays that instead.
+    place: AtomicUsize,
     /// Step after step, `create`'s notes per step to each. A slot holds a
     /// note pool entry's position, or `EMPTY`.
     slots: Box<[AtomicU16]>,
 }
 
 impl TrackState {
-    /// No place has this index, so the renderer's range check skips the
-    /// track.
-    const NO_AUDIO: usize = usize::MAX;
+    /// No place has this index, so `place` reads it as deactivated.
+    const NO_PLACE: usize = usize::MAX;
 
     /// No entry has this position, since the pool is capped below it.
     const EMPTY: u16 = u16::MAX;
 
     /// The renderer's; `None` while deactivated.
-    fn audio(&self) -> Option<usize> {
+    fn place(&self) -> Option<usize> {
         // Relaxed: nothing else is published with it.
-        let audio = self.audio.load(Ordering::Relaxed);
-        (audio != Self::NO_AUDIO).then_some(audio)
+        let place = self.place.load(Ordering::Relaxed);
+        (place != Self::NO_PLACE).then_some(place)
     }
 
     /// The renderer's: the entry slot `index` names, if any.
@@ -89,7 +88,7 @@ impl TrackState {
 
     fn new(steps: usize, notes_per_step: usize) -> Self {
         Self {
-            audio: AtomicUsize::new(Self::NO_AUDIO),
+            place: AtomicUsize::new(Self::NO_PLACE),
             slots: iter::repeat_with(|| AtomicU16::new(Self::EMPTY))
                 .take(steps * notes_per_step)
                 .collect(),
@@ -131,14 +130,14 @@ impl Patterns {
     /// } =
     ///     generations::create(generations::Config::default());
     /// // Loaded first: a view borrows `control` until it is dropped.
-    /// let kick = control
-    ///     .audio()
-    ///     .load(vec![0.5; 4_800], ChannelLayout::Mono)?;
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 4_800], ChannelLayout::Mono)?;
+    /// let place = audio.id();
     ///
     /// let mut patterns = control.patterns();
     /// let mut pattern = patterns.get(0).expect("the default has 4 patterns");
     /// let mut track = pattern.track(0).expect("and 4 tracks");
-    /// track.set_audio(&kick);
+    /// track.set_audio(place);
     ///
     /// // A kick on every beat of a bar of 16ths.
     /// let velocity = NonZeroU8::new(100).expect("not zero");
@@ -201,12 +200,11 @@ pub struct Track<'a> {
 }
 
 impl Track<'_> {
-    /// Every note plays `audio` from the renderer's next block. Once its
-    /// handle drops, its place can be loaded again, and the track plays
-    /// whatever is loaded there.
-    pub fn set_audio(&self, audio: &Audio) {
+    /// Every note plays whatever `place` holds, from the renderer's next
+    /// block.
+    pub fn set_audio(&self, place: AudioPlaceId) {
         // Relaxed: nothing else is published with it.
-        self.state.audio.store(audio.place, Ordering::Relaxed);
+        self.state.place.store(place.index(), Ordering::Relaxed);
     }
 
     /// `None` past the last step, or past the last slot of a step.
@@ -227,8 +225,8 @@ impl Track<'_> {
     pub fn clear_audio(&self) {
         // Relaxed: nothing else is published with it.
         self.state
-            .audio
-            .store(TrackState::NO_AUDIO, Ordering::Relaxed);
+            .place
+            .store(TrackState::NO_PLACE, Ordering::Relaxed);
     }
 }
 
@@ -253,7 +251,7 @@ impl Cell<'_> {
         let free = entries
             .iter()
             .position(|entry| entry.velocity.load(Ordering::Relaxed) == 0)
-            .ok_or(NoteError::Full)?;
+            .ok_or(NoteError::OutOfNotes)?;
         entries[free]
             .velocity
             .store(velocity.get(), Ordering::Relaxed);
@@ -280,8 +278,8 @@ impl Cell<'_> {
 /// No note was set; the cell is as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum NoteError {
-    #[error("every note in the pool is in use")]
-    Full,
+    #[error("every note the patterns can hold is in use")]
+    OutOfNotes,
 }
 
 pub(crate) fn create(config: PatternsConfig) -> (Patterns, realtime::Patterns) {
@@ -376,8 +374,8 @@ pub(crate) mod realtime {
     /// One note on a step, which gives it its time.
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct Note {
-        /// The place of the audio it plays, its track's.
-        pub(crate) audio: usize,
+        /// The place it plays, its track's.
+        pub(crate) place: usize,
         pub(crate) velocity: NonZeroU8,
     }
 
@@ -397,14 +395,14 @@ pub(crate) mod realtime {
             let notes_per_step = self.notes_per_step;
             let step_start = step * notes_per_step;
             self.state.tracks.iter().flat_map(move |track| {
-                // A deactivated track yields no audio, so none of its notes.
-                track.audio().into_iter().flat_map(move |audio| {
+                // A deactivated track yields no place, so none of its notes.
+                track.place().into_iter().flat_map(move |place| {
                     (step_start..step_start + notes_per_step).filter_map(move |slot| {
                         let position = track.note(slot)?;
                         // 0 if cleared since the position was read.
                         let velocity = entries[position].velocity.load(Ordering::Relaxed);
                         Some(Note {
-                            audio,
+                            place,
                             velocity: NonZeroU8::new(velocity)?,
                         })
                     })
