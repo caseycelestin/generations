@@ -22,11 +22,12 @@ impl Default for InputsConfig {
     }
 }
 
-/// The capture device's channels an input reads, counted from zero.
+/// The capture device's channels an input reads, counted from zero. `u32`
+/// so a pair packs into one atomic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputChannels {
-    pub left: usize,
-    pub right: usize,
+    pub left: u32,
+    pub right: u32,
 }
 
 #[derive(Debug)]
@@ -50,11 +51,10 @@ impl InputState {
         }
     }
 
-    /// `None` reads no channels. Channels are checked against the capture
-    /// device first, so each fits a `u32`.
+    /// `None` reads no channels.
     fn set_channels(&self, channels: Option<InputChannels>) {
         let packed = match channels {
-            Some(channels) => (channels.left as u64) << 32 | channels.right as u64,
+            Some(channels) => u64::from(channels.left) << 32 | u64::from(channels.right),
             None => Self::NO_CHANNELS,
         };
         // Relaxed: the pair is one value, and nothing else is published with it.
@@ -67,8 +67,8 @@ impl InputState {
             return None;
         }
         Some(InputChannels {
-            left: (packed >> 32) as usize,
-            right: (packed & u64::from(u32::MAX)) as usize,
+            left: (packed >> 32) as u32,
+            right: packed as u32,
         })
     }
 }
@@ -234,9 +234,17 @@ pub(crate) mod realtime {
             };
             // The renderer hands over the same frames as `scratch`.
             let stride = capture.len() / scratch.len();
+            // Channels are the caller's to match to the device; one past it
+            // is silence rather than a panic. Also covers no capture at all.
+            let left = channels.left as usize;
+            let right = channels.right as usize;
+            if left.max(right) >= stride {
+                scratch.fill([0.0; 2]);
+                return;
+            }
             let frames = capture.chunks_exact(stride);
             for (into, frame) in scratch.iter_mut().zip(frames) {
-                *into = [frame[channels.left], frame[channels.right]];
+                *into = [frame[left], frame[right]];
             }
         }
 
