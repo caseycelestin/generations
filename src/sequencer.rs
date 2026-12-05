@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use thiserror::Error;
 
-use crate::pattern::realtime::PatternPool;
+use crate::pattern::realtime::Patterns;
 
 /// Shared by the sequencer and the renderer. Only the control side stores it.
 #[derive(Debug)]
@@ -73,7 +73,7 @@ pub enum SequencerError {
 
 pub(crate) fn create(
     pattern_count: usize,
-    patterns: PatternPool,
+    patterns: Patterns,
 ) -> (Sequencer, realtime::Sequencer) {
     let state = Arc::new(SequencerState::new());
     let realtime = realtime::Sequencer::new(Arc::clone(&state), patterns);
@@ -90,21 +90,21 @@ pub(crate) mod realtime {
     use super::SequencerState;
     use crate::clock::realtime::TickRange;
     use crate::clock::{ClockDuration, ClockPos, TickPos};
-    use crate::pattern::realtime::PatternPool;
+    use crate::pattern::realtime::Patterns;
     use crate::voice::Event;
 
     /// Only reads the state.
     #[derive(Debug)]
     pub(crate) struct Sequencer {
         state: Arc<SequencerState>,
-        patterns: PatternPool,
+        patterns: Patterns,
         /// Takes the requested pattern at each loop point, so a switch lands
         /// on the frame of the pass's first step.
         playing: Option<usize>,
     }
 
     impl Sequencer {
-        pub(super) fn new(state: Arc<SequencerState>, patterns: PatternPool) -> Self {
+        pub(super) fn new(state: Arc<SequencerState>, patterns: Patterns) -> Self {
             Self {
                 state,
                 patterns,
