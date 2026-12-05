@@ -253,7 +253,7 @@ impl Cell<'_> {
         let free = entries
             .iter()
             .position(|entry| entry.velocity.load(Ordering::Relaxed) == 0)
-            .ok_or(NoteError::Full)?;
+            .ok_or(NoteError::OutOfNotes)?;
         entries[free]
             .velocity
             .store(velocity.get(), Ordering::Relaxed);
@@ -280,8 +280,8 @@ impl Cell<'_> {
 /// No note was set; the cell is as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum NoteError {
-    #[error("every note in the pool is in use")]
-    Full,
+    #[error("every note the patterns can hold is in use")]
+    OutOfNotes,
 }
 
 pub(crate) fn create(config: PatternsConfig) -> (Patterns, realtime::Patterns) {
