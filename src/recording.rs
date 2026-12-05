@@ -9,6 +9,27 @@ use crate::format::{FrameCount, StereoSample};
 use crate::inputs::MAX_INPUTS;
 use crate::renderer::BLOCK_LENGTH;
 
+/// Fixed for the run.
+#[derive(Debug, Clone, Copy)]
+pub struct RecordersConfig {
+    /// How many recorders there are, each recording one tap at a time.
+    pub count: usize,
+    /// Frames each recorder holds that [`Recordings`] has yet to hand out.
+    /// Fewer with periods shorter than a block, since each chunk then
+    /// carries only a period.
+    pub ring_length: FrameCount,
+}
+
+/// None, for tests and examples that record nothing.
+impl Default for RecordersConfig {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            ring_length: FrameCount(0),
+        }
+    }
+}
+
 /// Where in the render a recorder takes its audio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tap {
@@ -108,8 +129,10 @@ impl Recorders {
     ///     mut renderer,
     ///     mut recordings,
     /// } = generations::create(generations::Config {
-    ///     recorders: 1,
-    ///     ring_length: generations::FrameCount(24_000),
+    ///     recorders: generations::RecordersConfig {
+    ///         count: 1,
+    ///         ring_length: generations::FrameCount(24_000),
+    ///     },
     ///     ..generations::Config::default()
     /// });
     /// let recorder = control.recorders().get(0).expect("one recorder");
@@ -237,10 +260,10 @@ impl Recordings {
 }
 
 pub(crate) fn create(
-    count: usize,
-    ring_length: FrameCount,
+    config: RecordersConfig,
     input_count: usize,
 ) -> (Recorders, realtime::Recorders, Recordings) {
+    let RecordersConfig { count, ring_length } = config;
     let mut states = Vec::with_capacity(count);
     let mut realtime_recorders = Vec::with_capacity(count);
     for _ in 0..count {

@@ -22,8 +22,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..
     } = generations::create(generations::Config {
         capture_channels: device.capture_channels(),
-        audio: 1,
-        voices: 2,
+        audio: generations::AudioConfig {
+            count: 1,
+            voices: 2,
+            ..generations::AudioConfig::default()
+        },
         ..generations::Config::default()
     });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;

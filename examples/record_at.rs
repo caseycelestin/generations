@@ -26,9 +26,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         mut recordings,
     } = generations::create(generations::Config {
         capture_channels: device.capture_channels(),
-        audio: 3,
-        recorders: 1,
-        ring_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
+        audio: generations::AudioConfig {
+            count: 3,
+            ..generations::AudioConfig::default()
+        },
+        recorders: generations::RecordersConfig {
+            count: 1,
+            ring_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
+        },
         patterns: PatternsConfig {
             steps: 32,
             ..PatternsConfig::default()

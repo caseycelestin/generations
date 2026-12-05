@@ -3,7 +3,7 @@ use std::num::NonZeroU8;
 use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
-use crate::audio::Audio;
+use crate::audio::{Audio, AudioConfig};
 use crate::format::FramePos;
 
 /// One play, never reused, so a stale id names no voice.
@@ -74,12 +74,16 @@ pub enum VoiceError {
     Full,
 }
 
-/// `voices` for each of `audio` places; `events` is how many plays and
-/// stops can wait between two blocks.
-pub(crate) fn create(audio: usize, voices: usize, events: usize) -> (Voices, realtime::Voices) {
+/// `voices` for each of the `count` audio places.
+pub(crate) fn create(config: AudioConfig) -> (Voices, realtime::Voices) {
+    let AudioConfig {
+        count,
+        voices,
+        voice_events,
+    } = config;
     assert!(voices > 0, "an audio needs at least one voice");
-    let (producer, consumer) = RingBuffer::new(events);
-    let realtime = realtime::Voices::new(consumer, audio, voices);
+    let (producer, consumer) = RingBuffer::new(voice_events);
+    let realtime = realtime::Voices::new(consumer, count, voices);
     let voices = Voices {
         producer,
         played: 0,

@@ -6,6 +6,28 @@ use thiserror::Error;
 
 use crate::format::ChannelLayout;
 
+/// Fixed for the run.
+#[derive(Debug, Clone, Copy)]
+pub struct AudioConfig {
+    /// How many audio can be loaded at once.
+    pub count: usize,
+    /// Voices each loaded audio has of its own. Above zero.
+    pub voices: usize,
+    /// Plays and stops that can wait between two blocks.
+    pub voice_events: usize,
+}
+
+/// Small sizes for tests and examples: a little loaded audio.
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            count: 8,
+            voices: 4,
+            voice_events: 256,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Lifecycle {
@@ -161,7 +183,8 @@ impl AudioPool {
     }
 }
 
-pub(crate) fn create(count: usize) -> (AudioPool, realtime::AudioPool) {
+pub(crate) fn create(config: AudioConfig) -> (AudioPool, realtime::AudioPool) {
+    let count = config.count;
     let states: Box<[Arc<AudioState>]> = (0..count)
         .map(|_| {
             Arc::new(AudioState {

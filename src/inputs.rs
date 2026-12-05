@@ -8,6 +8,20 @@ use thiserror::Error;
 /// channels and the time each block has run out far sooner.
 pub const MAX_INPUTS: usize = 1 << 27;
 
+/// Fixed for the run.
+#[derive(Debug, Clone, Copy)]
+pub struct InputsConfig {
+    /// How many inputs can be open at once; at most [`MAX_INPUTS`].
+    pub count: usize,
+}
+
+/// None, for tests and examples without an input device.
+impl Default for InputsConfig {
+    fn default() -> Self {
+        Self { count: 0 }
+    }
+}
+
 /// The capture device's channels an input reads, counted from zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputChannels {
@@ -79,7 +93,7 @@ impl Inputs {
     ///     ..
     /// } = generations::create(generations::Config {
     ///     capture_channels: 1,
-    ///     inputs: 1,
+    ///     inputs: generations::InputsConfig { count: 1 },
     ///     ..generations::Config::default()
     /// });
     /// let input = control.inputs().get(0).expect("one input");
@@ -144,7 +158,8 @@ pub enum InputError {
     NoSuchChannel,
 }
 
-pub(crate) fn create(count: usize, capture_channels: usize) -> (Inputs, realtime::Inputs) {
+pub(crate) fn create(config: InputsConfig, capture_channels: usize) -> (Inputs, realtime::Inputs) {
+    let InputsConfig { count } = config;
     assert!(count <= MAX_INPUTS, "more inputs than MAX_INPUTS");
     let states: Box<[Arc<InputState>]> = (0..count).map(|_| Arc::new(InputState::new())).collect();
     let realtime = realtime::Inputs::new(states.clone(), capture_channels);
