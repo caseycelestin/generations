@@ -23,7 +23,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         mut renderer,
         mut recordings,
     } = generations::create(generations::Config {
-        capture_channels: device.capture_channels(),
         inputs: generations::InputsConfig { count: 1 },
         audio: generations::AudioConfig {
             count: 1,
@@ -40,7 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Mono: the same channel on both sides. Not monitored, so nothing is
     // heard while it records.
     let input = control.inputs().get(0).expect("one input");
-    input.set_channels(InputChannels { left: 0, right: 0 })?;
+    input.set_channels(InputChannels { left: 0, right: 0 });
     let input_place = input.id();
 
     // Empties the ring every 10 ms until told the recording is over;

@@ -163,14 +163,14 @@ mod tests {
     use super::*;
     use crate::format::ChannelLayout;
 
-    fn mono(channel: usize) -> InputChannels {
+    fn mono(channel: u32) -> InputChannels {
         InputChannels {
             left: channel,
             right: channel,
         }
     }
 
-    fn stereo(left: usize, right: usize) -> InputChannels {
+    fn stereo(left: u32, right: u32) -> InputChannels {
         InputChannels { left, right }
     }
 
@@ -593,37 +593,46 @@ mod tests {
     }
 
     #[test]
-    fn without_capture_channels_every_set_is_refused() {
+    fn an_input_with_no_capture_is_silent() {
         let Created {
             mut control,
-            renderer: _renderer,
+            mut renderer,
             ..
         } = create(Config {
             inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
-        assert_eq!(input.set_channels(mono(0)), Err(InputError::NoSuchChannel));
+        input.set_channels(mono(0));
+        input.set_monitoring(true);
+        let mut out = [1.0; 4 * 2];
+        renderer.render(&[], &mut out);
+        assert_eq!(out, [0.0; 4 * 2]);
     }
 
     #[test]
-    fn a_channel_past_the_device_is_refused() {
+    fn a_channel_past_the_device_is_silent() {
         let Created {
             mut control,
-            renderer: _renderer,
+            mut renderer,
             ..
         } = create(Config {
-            capture_channels: 2,
             inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
-        assert_eq!(input.set_channels(mono(2)), Err(InputError::NoSuchChannel));
-        assert_eq!(
-            input.set_channels(stereo(0, 2)),
-            Err(InputError::NoSuchChannel)
-        );
-        assert_eq!(input.set_channels(mono(1)), Ok(()));
+        input.set_monitoring(true);
+        // One frame of a two-channel device.
+        let capture = [0.25, 0.5];
+        let mut out = [0.0; 2];
+        for channels in [stereo(0, 2), mono(u32::MAX)] {
+            input.set_channels(channels);
+            renderer.render(&capture, &mut out);
+            assert_eq!(out, [0.0; 2]);
+        }
+        input.set_channels(mono(1));
+        renderer.render(&capture, &mut out);
+        assert_eq!(out, [0.5; 2]);
     }
 
     #[test]
@@ -633,7 +642,6 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            capture_channels: 4,
             inputs: InputsConfig { count: 4 },
             ..Config::default()
         });
@@ -643,8 +651,8 @@ mod tests {
         for index in 0..4 {
             inputs.get(index).unwrap().set_monitoring(true);
         }
-        inputs.get(0).unwrap().set_channels(stereo(0, 1)).unwrap();
-        inputs.get(1).unwrap().set_channels(stereo(2, 3)).unwrap();
+        inputs.get(0).unwrap().set_channels(stereo(0, 1));
+        inputs.get(1).unwrap().set_channels(stereo(2, 3));
         let mut out = [0.0; 2];
         renderer.render(&capture, &mut out);
         assert_eq!(out, [5.0 / 16.0, 10.0 / 16.0]);
@@ -653,8 +661,7 @@ mod tests {
             inputs
                 .get(channel)
                 .unwrap()
-                .set_channels(mono(channel))
-                .unwrap();
+                .set_channels(mono(channel as u32));
         }
         renderer.render(&capture, &mut out);
         assert_eq!(out, [15.0 / 16.0; 2]);
@@ -667,12 +674,11 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            capture_channels: 1,
             inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
-        input.set_channels(mono(0)).unwrap();
+        input.set_channels(mono(0));
         input.set_monitoring(true);
         let mut out = [0.0; 4 * 2];
         renderer.render(&[0.5; 4], &mut out);
@@ -690,12 +696,11 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            capture_channels: 1,
             inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
-        input.set_channels(mono(0)).unwrap();
+        input.set_channels(mono(0));
         let mut out = [0.0; 4 * 2];
         renderer.render(&[0.5; 4], &mut out);
         assert_eq!(out, [0.0; 4 * 2]);
@@ -747,7 +752,6 @@ mod tests {
             mut renderer,
             mut recordings,
         } = create(Config {
-            capture_channels: 1,
             inputs: InputsConfig { count: 1 },
             recorders: RecordersConfig {
                 count: 2,
@@ -757,7 +761,7 @@ mod tests {
         });
         // Not monitored, so the input is recorded but the main out is silent.
         let input = control.inputs().get(0).unwrap();
-        input.set_channels(mono(0)).unwrap();
+        input.set_channels(mono(0));
         let place = input.id();
         let recorders = control.recorders();
         recorders.get(0).unwrap().record(Tap::Input(place));
@@ -804,7 +808,6 @@ mod tests {
             mut renderer,
             mut recordings,
         } = create(Config {
-            capture_channels: 1,
             inputs: InputsConfig { count: 1 },
             recorders: RecordersConfig {
                 count: 1,
@@ -813,7 +816,7 @@ mod tests {
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
-        input.set_channels(mono(0)).unwrap();
+        input.set_channels(mono(0));
         let place = input.id();
         let recorder = control.recorders().get(0).unwrap();
         recorder.record_at(Tap::Input(place), TickPos(2));

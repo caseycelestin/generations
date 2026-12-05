@@ -21,7 +21,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         mut renderer,
         ..
     } = generations::create(generations::Config {
-        capture_channels: device.capture_channels(),
         inputs: generations::InputsConfig { count: 1 },
         audio: generations::AudioConfig {
             count: 0,
@@ -33,7 +32,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let input = control.inputs().get(0).expect("one input");
     // Mono: the same channel on both sides.
-    input.set_channels(InputChannels { left: 0, right: 0 })?;
+    input.set_channels(InputChannels { left: 0, right: 0 });
     input.set_monitoring(true);
     println!("monitoring channel 0, in the middle");
     sleep(Duration::from_secs(3));
