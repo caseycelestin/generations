@@ -252,6 +252,34 @@ impl AudioPlace<'_> {
     }
 
     /// The frame voices started from now on play from; at most the end.
+    ///
+    /// ```no_run
+    /// use generations::{ChannelLayout, FramePos};
+    ///
+    /// let generations::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     ..
+    /// } = generations::create(generations::Config::default());
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 48_000], ChannelLayout::Mono)?;
+    ///
+    /// // The middle half. The end first: the start may not pass it.
+    /// audio.set_end(FramePos(36_000))?;
+    /// audio.set_start(FramePos(12_000))?;
+    /// let place = audio.id();
+    /// control.voices().play(place)?;
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    ///
+    /// // Heard on the voice already sounding, which stops there.
+    /// control
+    ///     .audio()
+    ///     .get(0)
+    ///     .expect("still there")
+    ///     .set_end(FramePos(24_000))?;
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set_start(&self, start: FramePos) -> Result<(), PointError> {
         let entry = &self.audio.entries[self.index];
         if start > entry.state.end() {

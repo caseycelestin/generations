@@ -12,7 +12,8 @@ crate (`cargo doc --open`); how it got this way is in git.
   - Audio loaded into places the caller names through `control.audio()`,
     played and stopped through `control.voices()` by a place's
     `AudioPlaceId`, each place with voices of its own, mixed in blocks to
-    a stereo main out.
+    a stereo main out. A place's start and end set which part of its
+    audio its voices play.
   - Inputs set to capture channels through `control.inputs()`, each
     heard through the main out when monitored.
   - Recording the main out or any input, each recorder from its own tap,
@@ -116,8 +117,9 @@ might be tried again.
 - **Audio is places the caller names, made at `create`,** as inputs and
   patterns are: `control.audio().get(i)` hands out an `AudioPlace` view
   whose `load` and `clear` send the place's index with `Some` buffer or
-  `None` on a ring, so both are one operation to the renderer. Nothing
-  is shared between the sides but the rings. Rejected: an owned `Audio`
+  `None` on a ring, so both are one operation to the renderer. Buffers
+  cross only on the rings; a place's settings are atomics both sides
+  hold. Rejected: an owned `Audio`
   handle taking a free place and unloading on drop, with a lifecycle in
   atomics, and an empty buffer standing for a clear.
 - **A buffer is moved, never shared,** and freed only on the control
@@ -136,6 +138,37 @@ might be tried again.
   second load to a waiting place, so a load could never be refused, was
   weighed and left: it needs state per place, and a burst within a block
   is a caller's bug.
+- **A place has a start and an end, defaults every voice of it plays
+  between,** set by `set_start` and `set_end` on its view and held in
+  two atomics. They are the place's so that a pressed and a sequenced
+  note are trimmed alike with nothing added to an event or a pattern.
+  Rejected: the points carried in the play event and kept by the voice,
+  which the sequencer could only fill from new fields in every pattern;
+  and both packed into one atomic as an input's channels are, which
+  narrows a frame to `u32` to prevent one wrong note when a block reads
+  between two stores.
+- **The end is read each block and the start when a voice begins,** so a
+  moved end is heard on sounding voices and a moved start from the next
+  play. The end is read once a place, so its voices stop on one frame. A
+  play is handled with the realtime audio at hand to find its start;
+  a voice taking its start on its first render, and voices holding the
+  states themselves, were weighed and left.
+- **Points are frames, checked on the control side:** a start past the
+  end and an end past the audio are refused with `PointError`, so moving
+  a whole region sets the far point first. A fraction of the length was
+  rejected as not exact to a frame, which a loop will need, and clamping
+  on the audio thread for hiding a caller's mistake. The audio's length
+  is kept for the check in a control-side entry beside the shared state,
+  not in it: the renderer goes by the buffer it holds and must never
+  slice by a length set a block before that audio arrives.
+- **A load sets the points to the whole of the new audio and a clear to
+  none,** since frames describe one sound. They are seen a block before
+  the buffer at most, so a voice whose playhead is past the end or the
+  buffer ends before it reads.
+- **A stop and an end point are ends a voice is meant to reach; a steal
+  and a load or clear are not.** The first two will fade once there is
+  an envelope; the others may click. No fade is built yet, so every end
+  can click.
 - **`AudioBuffer::new` holds the whole-frames check,** so every buffer is
   valid however it is made; `load` takes samples and a layout and calls
   it. The buffer stays crate-private, its fields `pub(crate)`, until a
@@ -481,6 +514,14 @@ Not planned yet; kept so they are not forgotten.
   stored as a new generation. Replayable recipes as presets after that.
 - Offline bounce: a renderer driven in a loop with timestamped requests,
   its output stored as a new root.
+- An amplitude envelope on a place, attack and release, so a stop and an
+  end point fade; a fixed fade-out was left for it.
+- A step's own start and end over its place's, copied into the voice
+  when its note starts and fixed for that note, and the same on a press,
+  for one audio chopped across pads. A sounding note following an edit
+  to its step is forgone.
+- `set_points(start, end)` moving both in one call, and the points read
+  back, when a caller needs them.
 - Busses, each a new tap point; master gain and limiter.
 - A mono output device folding the stereo mix at the end (level
   undecided).
