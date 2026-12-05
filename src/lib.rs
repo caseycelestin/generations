@@ -79,9 +79,6 @@ use renderer::RendererParts;
 /// Everything [`create`] sizes, fixed for the run, grouped by feature.
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
-    /// The width of the capture `render` is handed each period, zero without
-    /// an input device. A fact of the device, not a size of one feature.
-    pub capture_channels: usize,
     pub inputs: InputsConfig,
     pub audio: AudioConfig,
     pub voices: VoicesConfig,
@@ -89,12 +86,11 @@ pub struct Config {
     pub patterns: PatternsConfig,
 }
 
-/// Small sizes for tests and examples: no input device, no recorders, and
-/// a little loaded audio. A real program sets what it needs.
+/// Small sizes for tests and examples: no recorders, and a little loaded
+/// audio. A real program sets what it needs.
 impl Default for Config {
     fn default() -> Self {
         Self {
-            capture_channels: 0,
             inputs: InputsConfig::default(),
             audio: AudioConfig::default(),
             voices: VoicesConfig::default(),
@@ -125,7 +121,6 @@ pub struct Created {
 /// above zero, or more notes than 65,535.
 pub fn create(config: Config) -> Created {
     let Config {
-        capture_channels,
         inputs,
         audio,
         voices,
@@ -156,7 +151,6 @@ pub fn create(config: Config) -> Created {
             clock: clock_realtime,
             voices: voices_realtime,
             sequencer: sequencer_realtime,
-            capture_channels,
         }),
         recordings,
     }

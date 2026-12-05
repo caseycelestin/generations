@@ -20,8 +20,6 @@ pub(crate) const BLOCK_LENGTH: FrameCount = FrameCount(64);
 /// restart the callback must hand the renderer back when dropped.
 #[derive(Debug)]
 pub struct Renderer {
-    /// Per frame of `render`'s capture; zero without an input device.
-    capture_channels: usize,
     inputs: Inputs,
     audio: Audio,
     recorders: Recorders,
@@ -41,7 +39,6 @@ pub(crate) struct RendererParts {
     pub(crate) clock: Clock,
     pub(crate) voices: Voices,
     pub(crate) sequencer: Sequencer,
-    pub(crate) capture_channels: usize,
 }
 
 impl Renderer {
@@ -55,10 +52,8 @@ impl Renderer {
             clock,
             voices,
             sequencer,
-            capture_channels,
         } = parts;
         Self {
-            capture_channels,
             inputs,
             audio,
             recorders,
@@ -74,12 +69,16 @@ impl Renderer {
     /// the input device's frames for the same period, interleaved.
     pub fn render(&mut self, capture: &[f32], out: &mut [f32]) {
         debug_assert_eq!(out.len() % OUTPUT_CHANNELS, 0, "output is not whole frames");
+        let frames = out.len() / OUTPUT_CHANNELS;
+        // The capture covers the same frames, so its width is what is left;
+        // none with no output to cut it by.
+        let capture_channels = capture.len().checked_div(frames).unwrap_or(0);
         debug_assert_eq!(
             capture.len(),
-            (out.len() / OUTPUT_CHANNELS) * self.capture_channels,
+            frames * capture_channels,
             "capture and output are not the same frames"
         );
-        for (out_block, capture_block) in blocks(out, capture, self.capture_channels) {
+        for (out_block, capture_block) in blocks(out, capture, capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
             let range = self.clock.advance(FrameCount(out_block.len()));
