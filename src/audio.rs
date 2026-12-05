@@ -56,13 +56,6 @@ impl LoadError {
     }
 }
 
-/// Nothing was cleared; the place is as it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum ClearError {
-    #[error("too many loads and clears are waiting for the renderer")]
-    QueueFull,
-}
-
 #[derive(Debug)]
 pub struct Audio {
     loads: Producer<(usize, Option<AudioBuffer>)>,
@@ -185,6 +178,13 @@ impl AudioPlace<'_> {
     }
 }
 
+/// Nothing was cleared; the place is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ClearError {
+    #[error("too many loads and clears are waiting for the renderer")]
+    QueueFull,
+}
+
 pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
     let count = config.count;
     let (loads_control, loads_realtime) = RingBuffer::new(config.queue_length);
@@ -200,23 +200,6 @@ pub(crate) mod realtime {
     use rtrb::{Consumer, Producer};
 
     use super::AudioBuffer;
-
-    #[derive(Debug)]
-    struct AudioPlace {
-        buffer: Option<AudioBuffer>,
-    }
-
-    impl AudioPlace {
-        fn new() -> Self {
-            Self { buffer: None }
-        }
-
-        /// Hands back what it held rather than dropping it, so it is freed
-        /// on the control side.
-        fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
-            std::mem::replace(&mut self.buffer, buffer)
-        }
-    }
 
     #[derive(Debug)]
     pub(crate) struct Audio {
@@ -259,6 +242,23 @@ pub(crate) mod realtime {
         /// `None` while the place is empty.
         pub(crate) fn buffer(&self, place: usize) -> Option<&AudioBuffer> {
             self.places[place].buffer.as_ref()
+        }
+    }
+
+    #[derive(Debug)]
+    struct AudioPlace {
+        buffer: Option<AudioBuffer>,
+    }
+
+    impl AudioPlace {
+        fn new() -> Self {
+            Self { buffer: None }
+        }
+
+        /// Hands back what it held rather than dropping it, so it is freed
+        /// on the control side.
+        fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
+            std::mem::replace(&mut self.buffer, buffer)
         }
     }
 }

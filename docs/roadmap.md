@@ -467,9 +467,6 @@ might be tried again.
   convenience arrives with a caller.
 - **Nothing is settled by having been written.** A step is designed from
   its decision, and existing code changes to fit.
-- **Examples show one feature each on a device,** as plain demonstration
-  code. Refusals and edge cases belong in tests; a new feature also gets a
-  `no_run` doc example on its API.
 - **Tests wait for a design to settle;** until then a feature is checked
   by ear on its example.
 - **cpal is pinned to master** for duplex streams, back to a release when

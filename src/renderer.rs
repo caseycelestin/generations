@@ -30,17 +30,6 @@ pub struct Renderer {
     scratch: Box<[StereoSample]>,
 }
 
-/// The realtime halves `create` makes, named so none can be passed in
-/// another's place.
-pub(crate) struct RendererParts {
-    pub(crate) inputs: Inputs,
-    pub(crate) audio: Audio,
-    pub(crate) recorders: Recorders,
-    pub(crate) clock: Clock,
-    pub(crate) voices: Voices,
-    pub(crate) sequencer: Sequencer,
-}
-
 impl Renderer {
     /// Allocates everything the renderer holds for its life, here, on the
     /// control side.
@@ -108,6 +97,17 @@ impl Renderer {
             self.recorders.record(Tap::MainOut, out_block, range);
         }
     }
+}
+
+/// The realtime halves `create` makes, named so none can be passed in
+/// another's place.
+pub(crate) struct RendererParts {
+    pub(crate) inputs: Inputs,
+    pub(crate) audio: Audio,
+    pub(crate) recorders: Recorders,
+    pub(crate) clock: Clock,
+    pub(crate) voices: Voices,
+    pub(crate) sequencer: Sequencer,
 }
 
 /// A period cut into blocks, each output block with its capture.

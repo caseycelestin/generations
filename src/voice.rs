@@ -120,57 +120,6 @@ pub(crate) mod realtime {
     use crate::audio::realtime::Audio;
     use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 
-    /// A sounding voice; a free slot holds none.
-    #[derive(Debug, Clone, Copy)]
-    struct Voice {
-        /// Its id's number, which a stop must match.
-        number: u32,
-        /// From the renderer's own count, so the lowest is the oldest to
-        /// steal.
-        started: u64,
-        playhead: FramePos,
-        /// Frames of the next block to stay silent for before it sounds; 0
-        /// once it has.
-        wait: FrameCount,
-        velocity: NonZeroU8,
-    }
-
-    impl Voice {
-        /// Adds this block of it into `scratch`; false once it has ended.
-        fn render(&mut self, scratch: &mut [StereoSample], buffer: &AudioBuffer) -> bool {
-            let channels = buffer.layout.count();
-            let frames = buffer.samples.len() / channels;
-            // An offset is inside its block; clamped anyway, so a bad one
-            // never panics here.
-            let wait = self.wait.0.min(scratch.len());
-            let out = &mut scratch[wait..];
-            // Linear for now, so the top velocity is full level.
-            let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
-            // Past the buffer's end it adds nothing.
-            let end = (self.playhead.0 + out.len()).min(frames);
-            let samples = &buffer.samples[self.playhead.0 * channels..end * channels];
-            match buffer.layout {
-                // Both sides at the voice's level.
-                ChannelLayout::Mono => {
-                    for (frame, &sample) in out.iter_mut().zip(samples) {
-                        frame[0] += sample * gain;
-                        frame[1] += sample * gain;
-                    }
-                }
-                ChannelLayout::Stereo => {
-                    let (pairs, _) = samples.as_chunks::<2>();
-                    for (frame, pair) in out.iter_mut().zip(pairs) {
-                        frame[0] += pair[0] * gain;
-                        frame[1] += pair[1] * gain;
-                    }
-                }
-            }
-            self.playhead = FramePos(end);
-            self.wait = FrameCount(0);
-            end < frames
-        }
-    }
-
     #[derive(Debug)]
     pub(crate) struct Voices {
         consumer: Consumer<Event>,
@@ -268,6 +217,57 @@ pub(crate) mod realtime {
                     }
                 }
             }
+        }
+    }
+
+    /// A sounding voice; a free slot holds none.
+    #[derive(Debug, Clone, Copy)]
+    struct Voice {
+        /// Its id's number, which a stop must match.
+        number: u32,
+        /// From the renderer's own count, so the lowest is the oldest to
+        /// steal.
+        started: u64,
+        playhead: FramePos,
+        /// Frames of the next block to stay silent for before it sounds; 0
+        /// once it has.
+        wait: FrameCount,
+        velocity: NonZeroU8,
+    }
+
+    impl Voice {
+        /// Adds this block of it into `scratch`; false once it has ended.
+        fn render(&mut self, scratch: &mut [StereoSample], buffer: &AudioBuffer) -> bool {
+            let channels = buffer.layout.count();
+            let frames = buffer.samples.len() / channels;
+            // An offset is inside its block; clamped anyway, so a bad one
+            // never panics here.
+            let wait = self.wait.0.min(scratch.len());
+            let out = &mut scratch[wait..];
+            // Linear for now, so the top velocity is full level.
+            let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
+            // Past the buffer's end it adds nothing.
+            let end = (self.playhead.0 + out.len()).min(frames);
+            let samples = &buffer.samples[self.playhead.0 * channels..end * channels];
+            match buffer.layout {
+                // Both sides at the voice's level.
+                ChannelLayout::Mono => {
+                    for (frame, &sample) in out.iter_mut().zip(samples) {
+                        frame[0] += sample * gain;
+                        frame[1] += sample * gain;
+                    }
+                }
+                ChannelLayout::Stereo => {
+                    let (pairs, _) = samples.as_chunks::<2>();
+                    for (frame, pair) in out.iter_mut().zip(pairs) {
+                        frame[0] += pair[0] * gain;
+                        frame[1] += pair[1] * gain;
+                    }
+                }
+            }
+            self.playhead = FramePos(end);
+            self.wait = FrameCount(0);
+            end < frames
         }
     }
 }
