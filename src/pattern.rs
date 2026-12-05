@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 
 use thiserror::Error;
 
-use crate::audio::Audio;
+use crate::audio::AudioPlaceId;
 use crate::clock::{PPQN, TickCount};
 
 /// The same for every pattern, fixed for the run.
@@ -201,12 +201,11 @@ pub struct Track<'a> {
 }
 
 impl Track<'_> {
-    /// Every note plays `audio` from the renderer's next block. Once its
-    /// handle drops, its place can be loaded again, and the track plays
-    /// whatever is loaded there.
-    pub fn set_audio(&self, audio: &Audio) {
+    /// Every note plays whatever `place` holds, from the renderer's next
+    /// block.
+    pub fn set_audio(&self, place: AudioPlaceId) {
         // Relaxed: nothing else is published with it.
-        self.state.audio.store(audio.place, Ordering::Relaxed);
+        self.state.audio.store(place.index(), Ordering::Relaxed);
     }
 
     /// `None` past the last step, or past the last slot of a step.

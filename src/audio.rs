@@ -104,6 +104,18 @@ impl Audio {
     }
 }
 
+/// Names a place, not what is loaded there, so every copy plays whatever
+/// the place holds now. Only [`Audio`] makes one, so it is always in range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AudioPlaceId(usize);
+
+impl AudioPlaceId {
+    /// The place's number, to save or show; [`Audio::get`] turns it back.
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// A borrowed view for loading one place, not a handle: places always
 /// exist, so nothing is held or freed.
 #[derive(Debug)]
@@ -113,6 +125,11 @@ pub struct AudioPlace<'a> {
 }
 
 impl AudioPlace<'_> {
+    /// For a voice or a track to name this place by, once the view is gone.
+    pub fn id(&self) -> AudioPlaceId {
+        AudioPlaceId(self.index)
+    }
+
     /// Replaces what the place holds from the renderer's next block; a
     /// refused load hands the samples back.
     pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {

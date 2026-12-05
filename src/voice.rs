@@ -3,7 +3,7 @@ use std::num::NonZeroU8;
 use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
-use crate::audio::Audio;
+use crate::audio::AudioPlaceId;
 use crate::format::FramePos;
 
 /// Fixed for the run.
@@ -56,16 +56,16 @@ pub struct Voices {
 }
 
 impl Voices {
-    pub fn play(&mut self, audio: &Audio) -> Result<VoiceId, VoiceError> {
+    pub fn play(&mut self, place: AudioPlaceId) -> Result<VoiceId, VoiceError> {
         // Past `u32::MAX` it starts again at 1, since 0 is never an id.
         let number = self.played.wrapping_add(1).max(1);
         let id = VoiceId {
-            audio: audio.place,
+            audio: place.index(),
             number,
         };
         // Played now: from the block's first frame, at full velocity.
         let event = Event::Play {
-            audio: audio.place,
+            audio: place.index(),
             number,
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
