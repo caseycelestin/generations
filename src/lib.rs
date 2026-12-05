@@ -62,7 +62,7 @@ mod renderer;
 mod sequencer;
 mod voice;
 
-pub use audio::{Audio, AudioConfig, AudioPool, LoadError};
+pub use audio::{Audio, AudioConfig, LoadError};
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
 };

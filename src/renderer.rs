@@ -1,7 +1,7 @@
 //! The audio thread: turns what the control side sends into periods of
 //! output. An offline bounce runs the same code with no deadline.
 
-use crate::audio::realtime::AudioPool;
+use crate::audio::realtime::Audio;
 use crate::clock::realtime::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::realtime::Inputs;
@@ -22,7 +22,7 @@ pub struct Renderer {
     /// Per frame of `render`'s capture; zero without an input device.
     capture_channels: usize,
     inputs: Inputs,
-    pool: AudioPool,
+    pool: Audio,
     recorders: Recorders,
     clock: Clock,
     voices: Voices,
@@ -35,7 +35,7 @@ pub struct Renderer {
 /// another's place.
 pub(crate) struct RendererParts {
     pub(crate) inputs: Inputs,
-    pub(crate) pool: AudioPool,
+    pub(crate) pool: Audio,
     pub(crate) recorders: Recorders,
     pub(crate) clock: Clock,
     pub(crate) voices: Voices,
@@ -83,7 +83,6 @@ impl Renderer {
             let scratch = &mut self.scratch[..out_block.len()];
             let range = self.clock.advance(FrameCount(out_block.len()));
             self.pool.receive();
-            self.pool.unload();
             self.voices.receive();
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.

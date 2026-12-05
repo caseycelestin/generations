@@ -1,4 +1,4 @@
-use crate::audio::AudioPool;
+use crate::audio::Audio;
 use crate::clock::Clock;
 use crate::inputs::Inputs;
 use crate::pattern::Patterns;
@@ -11,7 +11,7 @@ use crate::voice::Voices;
 #[derive(Debug)]
 pub struct Control {
     inputs: Inputs,
-    pool: AudioPool,
+    pool: Audio,
     recorders: Recorders,
     clock: Clock,
     patterns: Patterns,
@@ -22,7 +22,7 @@ pub struct Control {
 impl Control {
     pub(crate) fn new(
         inputs: Inputs,
-        pool: AudioPool,
+        pool: Audio,
         recorders: Recorders,
         clock: Clock,
         patterns: Patterns,
@@ -40,7 +40,7 @@ impl Control {
         }
     }
 
-    pub fn audio(&mut self) -> &mut AudioPool {
+    pub fn audio(&mut self) -> &mut Audio {
         &mut self.pool
     }
 
