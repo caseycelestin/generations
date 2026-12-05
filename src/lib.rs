@@ -182,6 +182,23 @@ mod tests {
         InputChannels { left, right }
     }
 
+    /// Loads mono `samples` into `place`, for a voice or a track to name.
+    fn load(control: &mut Control, place: usize, samples: Vec<f32>) -> AudioPlaceId {
+        let mut place = control.audio().get(place).unwrap();
+        place.load(samples, ChannelLayout::Mono).unwrap();
+        place.id()
+    }
+
+    fn one_voice_each() -> Config {
+        Config {
+            voices: VoicesConfig {
+                per_audio: 1,
+                ..VoicesConfig::default()
+            },
+            ..Config::default()
+        }
+    }
+
     #[test]
     fn a_loaded_audio_plays_to_its_end() {
         let Created {
@@ -189,11 +206,8 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let audio = control
-            .audio()
-            .load(vec![0.5; 2], ChannelLayout::Mono)
-            .unwrap();
-        control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.5; 2]);
+        control.voices().play(place).unwrap();
         let mut out = vec![0.0; 3 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.5, 0.5, 0.5, 0.5, 0.0, 0.0]);
@@ -206,11 +220,8 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        let voice = control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        let voice = control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         control.voices().stop(voice).unwrap();
@@ -227,11 +238,8 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        let voice = control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        let voice = control.voices().play(place).unwrap();
         control.voices().stop(voice).unwrap();
 
         let mut out = vec![0.5; 4 * 2];
@@ -246,21 +254,12 @@ mod tests {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            audio: AudioConfig {
-                voices: 1,
-                ..AudioConfig::default()
-            },
-            ..Config::default()
-        });
-        let audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        let first = control.voices().play(&audio).unwrap();
+        } = create(one_voice_each());
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        let first = control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
         // The only voice is cut for the second, so the first's id is stale.
-        control.voices().play(&audio).unwrap();
+        control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         control.voices().stop(first).unwrap();
@@ -277,23 +276,20 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            audio: AudioConfig {
-                voices: 2,
-                ..AudioConfig::default()
+            voices: VoicesConfig {
+                per_audio: 2,
+                ..VoicesConfig::default()
             },
             ..Config::default()
         });
-        let audio = control
-            .audio()
-            .load(vec![0.25; 64], ChannelLayout::Mono)
-            .unwrap();
-        let first = control.voices().play(&audio).unwrap();
-        control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.25; 64]);
+        let first = control.voices().play(place).unwrap();
+        control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         control.voices().stop(first).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
-        control.voices().play(&audio).unwrap();
+        control.voices().play(place).unwrap();
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -306,46 +302,71 @@ mod tests {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            audio: AudioConfig {
-                voices: 1,
-                ..AudioConfig::default()
-            },
-            ..Config::default()
-        });
-        let audio = control
-            .audio()
-            .load(vec![0.1, 0.2, 0.3, 0.4], ChannelLayout::Mono)
-            .unwrap();
-        control.voices().play(&audio).unwrap();
+        } = create(one_voice_each());
+        let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4]);
+        control.voices().play(place).unwrap();
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
 
-        control.voices().play(&audio).unwrap();
+        control.voices().play(place).unwrap();
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
     }
 
     #[test]
-    fn an_unloaded_audio_falls_silent() {
+    fn a_cleared_place_falls_silent() {
         let Created {
             mut control,
             mut renderer,
             ..
         } = create(Config::default());
-        let audio = control
-            .audio()
-            .load(vec![0.5; 64], ChannelLayout::Mono)
-            .unwrap();
-        control.voices().play(&audio).unwrap();
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        control.voices().play(place).unwrap();
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        drop(audio);
+        control.audio().get(0).unwrap().clear().unwrap();
         let mut out = vec![0.5; 4 * 2];
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_replaced_place_ends_its_voices() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        control.voices().play(place).unwrap();
+        renderer.render(&[], &mut [0.0; 8 * 2]);
+
+        // Shorter than the playhead, which would panic were it kept.
+        load(&mut control, 0, vec![0.25; 4]);
+        let mut out = vec![0.5; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_play_sent_with_a_load_plays_the_new_audio() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let place = load(&mut control, 0, vec![0.5; 64]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        load(&mut control, 0, vec![0.25; 64]);
+        control.voices().play(place).unwrap();
+        let mut out = vec![0.0; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.25; 4 * 2]);
     }
 
     #[test]
@@ -362,13 +383,10 @@ mod tests {
             },
             ..Config::default()
         });
-        let click = control
-            .audio()
-            .load(vec![0.5], ChannelLayout::Mono)
-            .unwrap();
+        let click = load(&mut control, 0, vec![0.5]);
         let mut pattern = control.patterns().get(0).unwrap();
         let mut track = pattern.track(0).unwrap();
-        track.set_audio(&click);
+        track.set_audio(click);
         for step in [0, 1, 15] {
             track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
         }
@@ -403,15 +421,12 @@ mod tests {
             },
             ..Config::default()
         });
-        let click = control
-            .audio()
-            .load(vec![0.5], ChannelLayout::Mono)
-            .unwrap();
+        let click = load(&mut control, 0, vec![0.5]);
         // A clicks on step 0, B on step 8, so each is told apart by when.
         for (index, step) in [(0, 0), (1, 8)] {
             let mut pattern = control.patterns().get(index).unwrap();
             let mut track = pattern.track(0).unwrap();
-            track.set_audio(&click);
+            track.set_audio(click);
             track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
         }
         let mut heard = Vec::new();
@@ -441,6 +456,35 @@ mod tests {
     }
 
     #[test]
+    fn there_is_no_place_past_the_last() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config {
+            audio: AudioConfig {
+                count: 1,
+                ..AudioConfig::default()
+            },
+            ..Config::default()
+        });
+        assert!(control.audio().get(0).is_some());
+        assert!(control.audio().get(1).is_none());
+    }
+
+    #[test]
+    fn an_id_turns_back_into_its_place() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config::default());
+        let id = control.audio().get(3).unwrap().id();
+        assert_eq!(id.index(), 3);
+        assert_eq!(control.audio().get(id.index()).unwrap().id(), id);
+    }
+
+    #[test]
     fn load_refuses_part_of_a_frame_and_hands_the_samples_back() {
         let Created {
             mut control,
@@ -449,31 +493,36 @@ mod tests {
         } = create(Config::default());
         let error = control
             .audio()
+            .get(0)
+            .unwrap()
             .load(vec![0.5; 3], ChannelLayout::Stereo)
             .unwrap_err();
         assert!(matches!(error, LoadError::PartFrame(_)));
         assert_eq!(error.into_samples(), vec![0.5; 3]);
     }
 
+    fn queue_of(queue_length: usize) -> Config {
+        Config {
+            audio: AudioConfig {
+                queue_length,
+                ..AudioConfig::default()
+            },
+            ..Config::default()
+        }
+    }
+
     #[test]
-    fn load_refuses_while_every_place_is_held() {
+    fn a_full_queue_refuses_a_load_and_hands_the_samples_back() {
         let Created {
             mut control,
             renderer: _renderer,
             ..
-        } = create(Config {
-            audio: AudioConfig {
-                count: 1,
-                ..AudioConfig::default()
-            },
-            ..Config::default()
-        });
-        let _held = control
-            .audio()
-            .load(vec![0.5; 2], ChannelLayout::Mono)
-            .unwrap();
+        } = create(queue_of(1));
+        load(&mut control, 0, vec![0.5; 2]);
         let error = control
             .audio()
+            .get(1)
+            .unwrap()
             .load(vec![0.25; 2], ChannelLayout::Mono)
             .unwrap_err();
         assert!(matches!(error, LoadError::QueueFull(_)));
@@ -481,30 +530,57 @@ mod tests {
     }
 
     #[test]
-    fn an_unloaded_place_is_free_again() {
+    fn a_full_queue_refuses_a_clear() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(queue_of(1));
+        load(&mut control, 0, vec![0.5; 2]);
+        let error = control.audio().get(0).unwrap().clear().unwrap_err();
+        assert_eq!(error, ClearError::QueueFull);
+    }
+
+    #[test]
+    fn once_the_renderer_answers_the_queue_has_room_again() {
         let Created {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            audio: AudioConfig {
-                count: 1,
-                ..AudioConfig::default()
-            },
-            ..Config::default()
-        });
-        let held = control
-            .audio()
-            .load(vec![0.5; 2], ChannelLayout::Mono)
-            .unwrap();
-        drop(held);
+        } = create(queue_of(1));
+        load(&mut control, 0, vec![0.5; 2]);
         renderer.render(&[], &mut [0.0; 4 * 2]);
-        assert!(
-            control
-                .audio()
-                .load(vec![0.25; 2], ChannelLayout::Mono)
-                .is_ok()
-        );
+        let mut place = control.audio().get(0).unwrap();
+        assert!(place.load(vec![0.25; 2], ChannelLayout::Mono).is_ok());
+    }
+
+    #[test]
+    fn clearing_an_empty_place_is_still_answered() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(queue_of(1));
+        control.audio().get(0).unwrap().clear().unwrap();
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        assert!(control.audio().get(0).unwrap().clear().is_ok());
+    }
+
+    #[test]
+    fn answers_from_several_blocks_are_all_taken_back() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(queue_of(2));
+        load(&mut control, 0, vec![0.5; 2]);
+        load(&mut control, 1, vec![0.5; 2]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
+
+        // Both answers come back before either load is refused.
+        load(&mut control, 0, vec![0.25; 2]);
+        load(&mut control, 1, vec![0.25; 2]);
     }
 
     #[test]
