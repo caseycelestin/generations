@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
@@ -56,12 +59,35 @@ impl LoadError {
     }
 }
 
+/// One place's settings, stored by the control side and read by the
+/// renderer each block. They are the place's, not its audio's: a load
+/// leaves them as they were.
+#[derive(Debug)]
+pub(crate) struct AudioPlaceState {
+    /// The frame a voice plays from.
+    start: AtomicUsize,
+    /// One past the last frame a voice plays; past the audio's end plays to
+    /// it.
+    end: AtomicUsize,
+}
+
+impl AudioPlaceState {
+    /// The whole of whatever the place holds.
+    fn new() -> Self {
+        Self {
+            start: AtomicUsize::new(0),
+            end: AtomicUsize::new(usize::MAX),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Audio {
     loads: Producer<(usize, Option<AudioBuffer>)>,
     /// One per message sent: what the renderer replaced, dropped here.
     returns: Consumer<Option<AudioBuffer>>,
-    count: usize,
+    /// By index, the same on both sides.
+    states: Box<[Arc<AudioPlaceState>]>,
     queue_length: usize,
     /// Messages sent whose replies are not yet drained. Kept at most the
     /// queue length, so neither ring can fill and the renderer's reply
@@ -73,13 +99,13 @@ impl Audio {
     fn new(
         loads: Producer<(usize, Option<AudioBuffer>)>,
         returns: Consumer<Option<AudioBuffer>>,
-        count: usize,
+        states: Box<[Arc<AudioPlaceState>]>,
         queue_length: usize,
     ) -> Self {
         Self {
             loads,
             returns,
-            count,
+            states,
             queue_length,
             owed: 0,
         }
@@ -94,7 +120,7 @@ impl Audio {
 
     /// `None` past the last place.
     pub fn get(&mut self, index: usize) -> Option<AudioPlace<'_>> {
-        (index < self.count).then_some(AudioPlace { audio: self, index })
+        (index < self.states.len()).then_some(AudioPlace { audio: self, index })
     }
 }
 
@@ -189,17 +215,20 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
     let count = config.count;
     let (loads_control, loads_realtime) = RingBuffer::new(config.queue_length);
     let (returns_realtime, returns_control) = RingBuffer::new(config.queue_length);
-    let realtime = realtime::Audio::new(count, loads_realtime, returns_realtime);
-    (
-        Audio::new(loads_control, returns_control, count, config.queue_length),
-        realtime,
-    )
+    let states: Box<[Arc<AudioPlaceState>]> = (0..count)
+        .map(|_| Arc::new(AudioPlaceState::new()))
+        .collect();
+    let realtime = realtime::Audio::new(states.clone(), loads_realtime, returns_realtime);
+    let control = Audio::new(loads_control, returns_control, states, config.queue_length);
+    (control, realtime)
 }
 
 pub(crate) mod realtime {
+    use std::sync::Arc;
+
     use rtrb::{Consumer, Producer};
 
-    use super::AudioBuffer;
+    use super::{AudioBuffer, AudioPlaceState};
 
     #[derive(Debug)]
     pub(crate) struct Audio {
@@ -214,11 +243,11 @@ pub(crate) mod realtime {
 
     impl Audio {
         pub(super) fn new(
-            count: usize,
+            states: Box<[Arc<AudioPlaceState>]>,
             loads: Consumer<(usize, Option<AudioBuffer>)>,
             returns: Producer<Option<AudioBuffer>>,
         ) -> Self {
-            let places = (0..count).map(|_| AudioPlace::new()).collect();
+            let places = states.into_iter().map(AudioPlace::new).collect();
             Self {
                 places,
                 loads,
@@ -248,11 +277,15 @@ pub(crate) mod realtime {
     #[derive(Debug)]
     struct AudioPlace {
         buffer: Option<AudioBuffer>,
+        state: Arc<AudioPlaceState>,
     }
 
     impl AudioPlace {
-        fn new() -> Self {
-            Self { buffer: None }
+        fn new(state: Arc<AudioPlaceState>) -> Self {
+            Self {
+                buffer: None,
+                state,
+            }
         }
 
         /// Hands back what it held rather than dropping it, so it is freed
