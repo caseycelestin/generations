@@ -114,8 +114,27 @@ impl Inputs {
         let state = self.states.get(index)?;
         Some(Input {
             state,
+            index,
             capture_channels: self.capture_channels,
         })
+    }
+}
+
+/// Names a place, not its channels, so a tap on it records whatever the
+/// input reads then. Only [`Inputs`] makes one, so it is always in range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InputId(usize);
+
+impl InputId {
+    /// For the renderer, which names inputs by the places that exist, and
+    /// for reading one back from a recorder's packed state.
+    pub(crate) fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// The place's number, to save or show; [`Inputs::get`] turns it back.
+    pub fn index(self) -> usize {
+        self.0
     }
 }
 
@@ -124,11 +143,17 @@ impl Inputs {
 #[derive(Debug)]
 pub struct Input<'a> {
     state: &'a InputState,
+    index: usize,
     /// The capture device's, so channels past it are refused.
     capture_channels: usize,
 }
 
 impl Input<'_> {
+    /// For a recorder to tap this input by, once the view is gone.
+    pub fn id(&self) -> InputId {
+        InputId(self.index)
+    }
+
     /// Read from the renderer's next block.
     pub fn set_channels(&self, channels: InputChannels) -> Result<(), InputError> {
         if channels.left.max(channels.right) >= self.capture_channels {

@@ -4,6 +4,7 @@
 use crate::audio::realtime::Audio;
 use crate::clock::realtime::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
+use crate::inputs::InputId;
 use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
 use crate::recording::Tap;
@@ -98,7 +99,8 @@ impl Renderer {
             for (index, input) in self.inputs.iter().enumerate() {
                 input.render(capture_block, scratch);
                 // Here, before the next input overwrites scratch.
-                self.recorders.record(Tap::Input(index), scratch, range);
+                self.recorders
+                    .record(Tap::Input(InputId::new(index)), scratch, range);
                 if input.monitoring() {
                     add(out_block, scratch);
                 }

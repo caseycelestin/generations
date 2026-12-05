@@ -68,6 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ];
     let patterns = control.patterns();
     let mut pattern = patterns.get(0).expect("the default has 4 patterns");
+    let pattern_place = pattern.id();
     for (index, (place, hits)) in beat.into_iter().enumerate() {
         let mut track = pattern.track(index).expect("and 4 tracks");
         track.set_audio(place);
@@ -77,7 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     control.clock().set_tempo(Tempo::new(100.0)?);
-    control.sequencer().queue(0)?;
+    control.sequencer().queue(pattern_place);
     control.clock().start();
     println!("looping; press Enter to stop");
     stdin().read_line(&mut String::new())?;

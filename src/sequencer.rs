@@ -1,8 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use thiserror::Error;
-
+use crate::pattern::PatternId;
 use crate::pattern::realtime::Patterns;
 
 /// Shared by the sequencer and the renderer. Only the control side stores it.
@@ -28,8 +27,7 @@ impl SequencerState {
         (requested != Self::NONE).then_some(requested)
     }
 
-    /// `index` is checked against the pattern count first, so it is never
-    /// `NONE`.
+    /// `index` comes from a `PatternId`, so it is never `NONE`.
     fn store_requested(&self, index: Option<usize>) {
         let requested = index.unwrap_or(Self::NONE);
         // Relaxed: nothing else is published with it.
@@ -42,20 +40,14 @@ impl SequencerState {
 #[derive(Debug)]
 pub struct Sequencer {
     state: Arc<SequencerState>,
-    /// To refuse an index past the last pattern.
-    pattern_count: usize,
 }
 
 impl Sequencer {
-    /// Pattern `index` plays from the next pass, once the one playing
-    /// ends, and loops until another is queued. A later call before then
-    /// replaces this one; from a stop, the next pass is at tick 0.
-    pub fn queue(&self, index: usize) -> Result<(), SequencerError> {
-        if index >= self.pattern_count {
-            return Err(SequencerError::NoSuchPattern);
-        }
-        self.state.store_requested(Some(index));
-        Ok(())
+    /// `pattern` plays from the next pass, once the one playing ends, and
+    /// loops until another is queued. A later call before then replaces
+    /// this one; from a stop, the next pass is at tick 0.
+    pub fn queue(&self, pattern: PatternId) {
+        self.state.store_requested(Some(pattern.index()));
     }
 
     /// Nothing plays from the next pass, once the one playing ends.
@@ -64,20 +56,10 @@ impl Sequencer {
     }
 }
 
-/// Nothing changed; the request is as it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum SequencerError {
-    #[error("no pattern has that index")]
-    NoSuchPattern,
-}
-
-pub(crate) fn create(pattern_count: usize, patterns: Patterns) -> (Sequencer, realtime::Sequencer) {
+pub(crate) fn create(patterns: Patterns) -> (Sequencer, realtime::Sequencer) {
     let state = Arc::new(SequencerState::new());
     let realtime = realtime::Sequencer::new(Arc::clone(&state), patterns);
-    let sequencer = Sequencer {
-        state,
-        pattern_count,
-    };
+    let sequencer = Sequencer { state };
     (sequencer, realtime)
 }
 
@@ -186,7 +168,7 @@ pub(crate) mod realtime {
             for (bpm, block) in ties.chain(sweep) {
                 let config = PatternsConfig::default();
                 let (_, patterns) = pattern::create(config);
-                let (_, sequencer) = super::super::create(config.count, patterns);
+                let (_, sequencer) = super::super::create(patterns);
                 let (control, mut clock) = clock::create();
                 control.set_tempo(Tempo::new(bpm).unwrap());
                 control.start();

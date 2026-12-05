@@ -22,9 +22,9 @@ crate (`cargo doc --open`); how it got this way is in git.
     `control.clock()`, that moves on each block.
   - Patterns of steps, edited through `control.patterns()`: each track
     names one audio place, and each step holds notes with a velocity.
-  - A sequencer that loops a pattern from tick 0, queued through
-    `control.sequencer()` to start at the end of the pass playing, each
-    note on its nearest frame.
+  - A sequencer that loops a pattern from tick 0, queued by its
+    `PatternId` through `control.sequencer()` to start at the end of the
+    pass playing, each note on its nearest frame.
 - **Examples:** one per feature, over cpal, in `examples/`.
 
 ## Next
@@ -157,15 +157,19 @@ might be tried again.
   `Recorder`) carry their own verbs and errors and never hold a
   `Control`; every check comes before anything is sent. `play` and `stop`
   live on `Voices`, which holds the voice ring's one producer.
-- **A place is named by an `AudioPlaceId`,** `Copy`, made only by
-  `AudioPlace::id`, so it is always in range: `play` and `set_audio` take
-  one and check nothing. It names a place, not a load, so every copy
-  plays whatever the place holds now, as a sampler's pad does when its
-  sample is swapped; `index()` turns it back into a number to save.
-  Plain `usize` with the place count copied into voices and patterns,
-  each checking it, was built and dropped. Rejected: a generational id,
-  which breaks a swap and a save, and a token fetched before every verb,
-  audio's own included.
+- **A place named outside its feature is named by an id:**
+  `AudioPlaceId`, `PatternId` and `InputId`, each `Copy` and made by its
+  view's `id`, so it is always in range: `play`, `set_audio`, `queue` and
+  `Tap::Input` take one and check nothing. An id names a place, not what
+  it holds, so every copy plays whatever the place holds now, as a
+  sampler's pad does when its sample is swapped; `index()` turns it back
+  into a number to save. The renderer, which walks the inputs that
+  exist, makes an `InputId` through a crate-private `new`: the id guards
+  the crate's callers, as std's `ThreadId` does. Plain `usize` with
+  counts copied into voices, patterns, the sequencer and recorders, each
+  checking it, was built and dropped, as were a generational id, which
+  breaks a swap and a save, a token fetched before every verb, and a
+  realtime twin of `Tap` holding a bare index.
 - **Voices belong to audio places,** `per_audio` each in `VoicesConfig`;
   zero panics in `create` rather than at the first play.
   A play takes a free voice and, with none free, cuts that place's
@@ -230,12 +234,11 @@ might be tried again.
   beside the tap with a take number; messages to a recorder the renderer
   owns; and a 128-bit atomic to keep an `f64` start.
 - **A tap is a point in the render:** `MainOut` after the clip, or
-  `Input(i)` after that input renders, monitored or not, before the next
+  `Input(id)` after that input renders, monitored or not, before the next
   input overwrites the scratch. The renderer records at each tap point,
   and each recorder takes only its own. One call per block with the main
   out was rejected, as was gathering every source into its own buffer
-  first. `record` refuses an input past the last; an input with no
-  channels records silence. `record` or `record_at` on a recorder already
+  first. An input with no channels records silence. `record` or `record_at` on a recorder already
   armed or recording replaces what was set, in the same stream with no
   gap; refusing until stopped was rejected as the app's call to make.
 - **Every recorder's audio goes through one ring of chunks.** A chunk is
@@ -279,9 +282,9 @@ might be tried again.
   module's `create`: `InputsConfig`, `AudioConfig`, `VoicesConfig`,
   `RecordersConfig` and `PatternsConfig`, each with its own `Default`,
   at the top of its module. `capture_channels` stays at the
-  top, a fact of the device rather than a size of one feature. Sizes one
-  feature needs from another, such as the input count a recorder checks
-  and the place count voices are sized by, are passed beside its config. Sizes are checked where they are used,
+  top, a fact of the device rather than a size of one feature. A size one
+  feature needs from another, such as the place count voices are sized
+  by, is passed beside its config. Sizes are checked where they are used,
   in `create`, which panics on a bad one. A flat list ordered by feature
   was rejected for leaving the grouping to the docs.
 - **A queue's size is its `queue_length`,** and a queue that cannot
@@ -289,8 +292,8 @@ might be tried again.
   naming the queue so it is not read as audio or places being full. Bare
   `Full`, `RingFull` (the mechanism) and `TooManyWaiting` were rejected.
   The note pool, which is not a queue, runs `OutOfNotes`.
-- **A count beside a collection says it is one:** `input_count`,
-  `voices_per_audio`, `step_count`. Sizes in `Config` and its
+- **A count beside a collection says it is one:** `audio_count`,
+  `step_count`. Sizes in `Config` and its
   feature structs keep plain plurals, since everything there is a
   size.
 - **One file per feature.** A feature's data, views and audio-thread part
@@ -423,8 +426,8 @@ might be tried again.
   the place in a pass comes from the clock alone. Playing once was
   dropped until a use for it turns up.
 - **A change waits for the end of the pass, made on the audio thread:**
-  `queue` and `stop_at_end` store a requested index in an atomic, checked
-  against the count when set; the sequencer keeps the playing pattern
+  `queue` and `stop_at_end` store a requested index in an atomic; the
+  sequencer keeps the playing pattern
   itself and takes the request where a pass starts in a block, so the
   switch lands on that step's frame. A switch made on the control side
   was rejected, as it lands wherever its write falls between blocks.

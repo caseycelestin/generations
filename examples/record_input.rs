@@ -39,11 +39,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Mono: the same channel on both sides. Not monitored, so nothing is
     // heard while it records.
-    control
-        .inputs()
-        .get(0)
-        .expect("one input")
-        .set_channels(InputChannels { left: 0, right: 0 })?;
+    let input = control.inputs().get(0).expect("one input");
+    input.set_channels(InputChannels { left: 0, right: 0 })?;
+    let input_place = input.id();
 
     // Empties the ring every 10 ms until told the recording is over;
     // frames a full ring lost are padded so the take keeps its length.
@@ -69,7 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .recorders()
         .get(0)
         .expect("one recorder")
-        .record(Tap::Input(0))?;
+        .record(Tap::Input(input_place));
     sleep(Duration::from_secs(3));
     control.recorders().get(0).expect("one recorder").stop();
     // A few periods for the renderer to push its last frames.
