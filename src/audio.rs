@@ -1,10 +1,10 @@
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
-use crate::format::ChannelLayout;
+use crate::format::{ChannelLayout, FramePos};
 
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -60,8 +60,8 @@ impl LoadError {
 }
 
 /// One place's settings, stored by the control side and read by the
-/// renderer each block. They are the place's, not its audio's: a load
-/// leaves them as they were.
+/// renderer each block. A load sets them back to the whole of the new
+/// audio.
 #[derive(Debug)]
 pub(crate) struct AudioPlaceState {
     /// The frame a voice plays from.
@@ -78,6 +78,24 @@ impl AudioPlaceState {
             start: AtomicUsize::new(0),
             end: AtomicUsize::new(usize::MAX),
         }
+    }
+
+    // Relaxed throughout: each value is a whole change on its own.
+
+    fn start(&self) -> FramePos {
+        FramePos(self.start.load(Ordering::Relaxed))
+    }
+
+    fn set_start(&self, start: FramePos) {
+        self.start.store(start.0, Ordering::Relaxed);
+    }
+
+    fn end(&self) -> FramePos {
+        FramePos(self.end.load(Ordering::Relaxed))
+    }
+
+    fn set_end(&self, end: FramePos) {
+        self.end.store(end.0, Ordering::Relaxed);
     }
 }
 
@@ -181,11 +199,17 @@ impl AudioPlace<'_> {
         if self.audio.owed == self.audio.queue_length {
             return Err(LoadError::QueueFull(buffer.samples));
         }
+        let frames = buffer.samples.len() / buffer.layout.count();
         self.audio
             .loads
             .push((self.index, Some(buffer)))
             .expect("owed below the queue length leaves room");
         self.audio.owed += 1;
+        // New audio plays whole; the renderer sees this a block before the
+        // audio at most.
+        let state = &self.audio.states[self.index];
+        state.set_start(FramePos(0));
+        state.set_end(FramePos(frames));
         Ok(())
     }
 
