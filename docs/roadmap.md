@@ -135,8 +135,8 @@ might be tried again.
   since the control side holds no voices.
 - **A pool is a stock of interchangeable things,** where a request takes
   any free one: `AudioPool` and `NotePool`. Fixed places the caller names
-  by index are a plain plural, so `Inputs`, not `InputPool`. `PatternPool`
-  predates the rule; whether it becomes `Patterns` is open.
+  by index are a plain plural, so `Inputs` and `Patterns`, not
+  `InputPool` or `PatternPool`.
 - **Each struct does its own work.** A pool only delegates: an audio
   loads and unloads itself, and a voice renders itself, while `Voices`
   alone frees its slots.
@@ -358,7 +358,7 @@ might be tried again.
   muted or unmuted, were rejected.
 - **Step length, steps and notes per step are set once, the same for
   every pattern,** in `PatternsConfig`; the step length and count are
-  read on the audio thread from the pattern pool. The step length is a
+  read on the audio thread from `Patterns`. The step length is a
   whole `TickCount` and each step's tick a `TickPos`, scheduled on the
   grid as a recorder's start is, so a length between ticks, such as a
   septuplet at 960, cannot be set. A per-pattern or
@@ -416,7 +416,7 @@ might be tried again.
   given `Voices`, so it only reads patterns and the clock.
 - **Events come out as an iterator** the renderer loops over into voices:
   `sequencer.events(range)` reads the playing pattern through a
-  read-only `Pattern` view over the pattern pool it holds. The pattern gives the
+  read-only `Pattern` view over the `Patterns` it holds. The pattern gives the
   notes on a step, with no time or voice types; the sequencer makes each
   a play at its step's frame.
   A closure passed in was rejected, since it read as a hook for changing

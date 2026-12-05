@@ -69,7 +69,7 @@ pub use clock::{
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
 pub use inputs::{Input, InputChannels, InputError, Inputs, InputsConfig, MAX_INPUTS};
-pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
+pub use pattern::{Cell, NoteError, Pattern, Patterns, PatternsConfig, Track};
 pub use recording::{Chunk, RecordError, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};

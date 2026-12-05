@@ -107,7 +107,7 @@ pub(crate) struct NoteState {
 }
 
 #[derive(Debug)]
-pub struct PatternPool {
+pub struct Patterns {
     /// Made at `create` and never freed: setting a pattern stores into its
     /// place.
     places: Box<[Arc<PatternState>]>,
@@ -116,7 +116,7 @@ pub struct PatternPool {
     notes_per_step: usize,
 }
 
-impl PatternPool {
+impl Patterns {
     /// `None` past the last pattern.
     ///
     /// ```no_run
@@ -284,7 +284,7 @@ pub enum NoteError {
     Full,
 }
 
-pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternPool) {
+pub(crate) fn create(config: PatternsConfig) -> (Patterns, realtime::Patterns) {
     let PatternsConfig {
         step_length,
         count: patterns,
@@ -301,14 +301,14 @@ pub(crate) fn create(config: PatternsConfig) -> (PatternPool, realtime::PatternP
         iter::repeat_with(|| Arc::new(PatternState::new(tracks, steps, notes_per_step)))
             .take(patterns)
             .collect();
-    let realtime = realtime::PatternPool::new(
+    let realtime = realtime::Patterns::new(
         places.clone(),
         Arc::clone(&entries),
         step_length,
         steps,
         notes_per_step,
     );
-    let control = PatternPool {
+    let control = Patterns {
         places,
         notes: NotePool { entries },
         notes_per_step,
@@ -328,7 +328,7 @@ pub(crate) mod realtime {
     /// them. The rest is set once at `create` and the same for every
     /// pattern, so plain values.
     #[derive(Debug)]
-    pub(crate) struct PatternPool {
+    pub(crate) struct Patterns {
         places: Box<[Arc<PatternState>]>,
         entries: Arc<[NoteState]>,
         /// The ticks from one step's start to the next.
@@ -337,7 +337,7 @@ pub(crate) mod realtime {
         notes_per_step: usize,
     }
 
-    impl PatternPool {
+    impl Patterns {
         pub(super) fn new(
             places: Box<[Arc<PatternState>]>,
             entries: Arc<[NoteState]>,
