@@ -47,9 +47,16 @@ impl LoadError {
     }
 }
 
+/// Nothing was cleared; the place is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ClearError {
+    #[error("too many loads and clears are waiting for the renderer")]
+    QueueFull,
+}
+
 #[derive(Debug)]
 pub struct Audio {
-    loads: Producer<(usize, Arc<AudioBuffer>)>,
+    loads: Producer<(usize, Option<Arc<AudioBuffer>>)>,
     /// One per message sent: what the renderer replaced, dropped here.
     returns: Consumer<Option<Arc<AudioBuffer>>>,
     count: usize,
@@ -57,7 +64,7 @@ pub struct Audio {
 
 impl Audio {
     fn new(
-        loads: Producer<(usize, Arc<AudioBuffer>)>,
+        loads: Producer<(usize, Option<Arc<AudioBuffer>>)>,
         returns: Consumer<Option<Arc<AudioBuffer>>>,
         count: usize,
     ) -> Self {
@@ -95,7 +102,19 @@ impl AudioPlace<'_> {
         let buffer = Arc::new(AudioBuffer { samples, layout });
         self.audio
             .loads
-            .push((self.index, buffer))
+            .push((self.index, Some(buffer)))
+            .expect("a slot was checked for above");
+        Ok(())
+    }
+
+    /// Empties the place from the renderer's next block.
+    pub fn clear(&mut self) -> Result<(), ClearError> {
+        if self.audio.loads.slots() == 0 {
+            return Err(ClearError::QueueFull);
+        }
+        self.audio
+            .loads
+            .push((self.index, None))
             .expect("a slot was checked for above");
         Ok(())
     }
@@ -136,7 +155,7 @@ pub(crate) mod realtime {
         /// In `create`'s order, so a message's index names the same audio
         /// on both sides; never resized.
         audio: Box<[AudioPlace]>,
-        loads: Consumer<(usize, Arc<AudioBuffer>)>,
+        loads: Consumer<(usize, Option<Arc<AudioBuffer>>)>,
         /// Never full: the control side sends only while it has room for
         /// every reply.
         returns: Producer<Option<Arc<AudioBuffer>>>,
@@ -145,7 +164,7 @@ pub(crate) mod realtime {
     impl Audio {
         pub(super) fn new(
             count: usize,
-            loads: Consumer<(usize, Arc<AudioBuffer>)>,
+            loads: Consumer<(usize, Option<Arc<AudioBuffer>>)>,
             returns: Producer<Option<Arc<AudioBuffer>>>,
         ) -> Self {
             let audio = (0..count).map(|_| AudioPlace::new()).collect();
