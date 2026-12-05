@@ -43,12 +43,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect();
     // Loaded first: a pattern view borrows `control` until it is dropped.
-    let kick = control.audio().load(kick, ChannelLayout::Mono)?;
+    let mut audio = control.audio().get(0).expect("one place");
+    audio.load(kick, ChannelLayout::Mono)?;
+    let place = audio.id();
 
     let patterns = control.patterns();
     let mut pattern = patterns.get(0).expect("the default has 4 patterns");
     let mut track = pattern.track(0).expect("and 4 tracks");
-    track.set_audio(&kick);
+    track.set_audio(place);
     // Every 4th 16th is a beat; the first at full velocity, the rest at half.
     let accent = NonZeroU8::MAX;
     let beat = NonZeroU8::new(128).expect("not zero");

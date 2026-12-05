@@ -45,23 +45,32 @@ fn main() -> Result<(), Box<dyn Error>> {
     // A short burst of noise.
     let hat = sound(0.05, |t, noise| 0.2 * noise * (-90.0 * t).exp());
     // Loaded first: a pattern view borrows `control` until it is dropped.
-    let kick = control.audio().load(kick, ChannelLayout::Mono)?;
-    let snare = control.audio().load(snare, ChannelLayout::Mono)?;
-    let hat = control.audio().load(hat, ChannelLayout::Mono)?;
+    let mut audio = control.audio().get(0).expect("3 places");
+    audio.load(kick, ChannelLayout::Mono)?;
+    let kick_place = audio.id();
+    let mut audio = control.audio().get(1).expect("3 places");
+    audio.load(snare, ChannelLayout::Mono)?;
+    let snare_place = audio.id();
+    let mut audio = control.audio().get(2).expect("3 places");
+    audio.load(hat, ChannelLayout::Mono)?;
+    let hat_place = audio.id();
 
     let loud = NonZeroU8::MAX;
     let soft = NonZeroU8::new(110).expect("not zero");
     // One track a sound; each step is a 16th.
     let beat = [
-        (&kick, vec![(0, loud), (7, soft), (10, loud)]),
-        (&snare, vec![(4, loud), (12, loud), (15, soft)]),
-        (&hat, (0..16).step_by(2).map(|step| (step, soft)).collect()),
+        (kick_place, vec![(0, loud), (7, soft), (10, loud)]),
+        (snare_place, vec![(4, loud), (12, loud), (15, soft)]),
+        (
+            hat_place,
+            (0..16).step_by(2).map(|step| (step, soft)).collect(),
+        ),
     ];
     let patterns = control.patterns();
     let mut pattern = patterns.get(0).expect("the default has 4 patterns");
-    for (index, (audio, hits)) in beat.into_iter().enumerate() {
+    for (index, (place, hits)) in beat.into_iter().enumerate() {
         let mut track = pattern.track(index).expect("and 4 tracks");
-        track.set_audio(audio);
+        track.set_audio(place);
         for (step, velocity) in hits {
             track.cell(step, 0).expect("16 steps").set(velocity)?;
         }

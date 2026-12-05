@@ -24,8 +24,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         capture_channels: device.capture_channels(),
         audio: generations::AudioConfig {
             count: 1,
-            voices: 2,
             ..generations::AudioConfig::default()
+        },
+        voices: generations::VoicesConfig {
+            per_audio: 2,
+            ..generations::VoicesConfig::default()
         },
         ..generations::Config::default()
     });
@@ -42,16 +45,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             0.2 * (TAU * phase).sin()
         })
         .collect();
-    let audio = control.audio().load(sweep, ChannelLayout::Mono)?;
+    let mut audio = control.audio().get(0).expect("one place");
+    audio.load(sweep, ChannelLayout::Mono)?;
+    let place = audio.id();
 
     println!("two voices of one sweep, a second apart");
-    control.voices().play(&audio)?;
+    control.voices().play(place)?;
     sleep(Duration::from_secs(1));
-    control.voices().play(&audio)?;
+    control.voices().play(place)?;
     sleep(Duration::from_secs(1));
 
     println!("a third cuts the oldest");
-    control.voices().play(&audio)?;
+    control.voices().play(place)?;
     sleep(Duration::from_millis(4200));
 
     // The audio thread queues its complaints; this is where they are read.

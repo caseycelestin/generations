@@ -38,10 +38,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             0.3 * (TAU * 220.0 * t).sin()
         })
         .collect();
-    let audio = control.audio().load(tone, ChannelLayout::Mono)?;
+    let mut audio = control.audio().get(0).expect("one place");
+    audio.load(tone, ChannelLayout::Mono)?;
+    let place = audio.id();
 
     println!("a held tone, stopped after a second");
-    let voice = control.voices().play(&audio)?;
+    let voice = control.voices().play(place)?;
     sleep(Duration::from_secs(1));
     control.voices().stop(voice)?;
     sleep(Duration::from_millis(500));

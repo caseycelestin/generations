@@ -40,14 +40,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Half a second of each note, decaying from half scale.
     let frames = SAMPLE_RATE as usize / 2;
     let mut plucks = Vec::new();
-    for pitch in [440.0, 554.4, 659.3] {
+    for (index, pitch) in [440.0, 554.4, 659.3].into_iter().enumerate() {
         let pluck = (0..frames)
             .map(|i| {
                 let t = i as f32 / SAMPLE_RATE as f32;
                 0.5 * (TAU * pitch * t).sin() * (-6.0 * t).exp()
             })
             .collect();
-        plucks.push(control.audio().load(pluck, ChannelLayout::Mono)?);
+        let mut audio = control.audio().get(index).expect("4 places");
+        audio.load(pluck, ChannelLayout::Mono)?;
+        plucks.push(audio.id());
     }
 
     // Empties the ring every 10 ms, well inside the half second it holds,
@@ -74,7 +76,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("recording the plucks");
     let recorder = control.recorders().get(0).expect("one recorder");
     recorder.record(Tap::MainOut)?;
-    for pluck in &plucks {
+    for &pluck in &plucks {
         control.voices().play(pluck)?;
         sleep(Duration::from_millis(400));
     }
@@ -86,8 +88,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let recording = collector.join().expect("the drain thread ran");
 
     println!("playing back {} frames", recording.len() / 2);
-    let played = control.audio().load(recording, ChannelLayout::Stereo)?;
-    control.voices().play(&played)?;
+    let mut audio = control.audio().get(3).expect("4 places");
+    audio.load(recording, ChannelLayout::Stereo)?;
+    let played = audio.id();
+    control.voices().play(played)?;
     sleep(Duration::from_millis(2200));
 
     // The audio thread queues its complaints; this is where they are read.
