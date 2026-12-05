@@ -60,6 +60,11 @@ pub struct Audio {
     /// One per message sent: what the renderer replaced, dropped here.
     returns: Consumer<Option<Arc<AudioBuffer>>>,
     count: usize,
+    queue_length: usize,
+    /// Messages sent whose replies are not yet drained. Kept at most the
+    /// queue length, so neither ring can fill and the renderer's reply
+    /// always has room.
+    owed: usize,
 }
 
 impl Audio {
@@ -67,11 +72,21 @@ impl Audio {
         loads: Producer<(usize, Option<Arc<AudioBuffer>>)>,
         returns: Consumer<Option<Arc<AudioBuffer>>>,
         count: usize,
+        queue_length: usize,
     ) -> Self {
         Self {
             loads,
             returns,
             count,
+            queue_length,
+            owed: 0,
+        }
+    }
+
+    /// Drops every reply on this side, so the renderer never frees.
+    fn drain(&mut self) {
+        while self.returns.pop().is_ok() {
+            self.owed -= 1;
         }
     }
 
@@ -93,29 +108,33 @@ impl AudioPlace<'_> {
     /// Replaces what the place holds from the renderer's next block; a
     /// refused load hands the samples back.
     pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {
+        self.audio.drain();
         if !samples.len().is_multiple_of(layout.count()) {
             return Err(LoadError::PartFrame(samples));
         }
-        if self.audio.loads.slots() == 0 {
+        if self.audio.owed == self.audio.queue_length {
             return Err(LoadError::QueueFull(samples));
         }
         let buffer = Arc::new(AudioBuffer { samples, layout });
         self.audio
             .loads
             .push((self.index, Some(buffer)))
-            .expect("a slot was checked for above");
+            .expect("owed below the queue length leaves room");
+        self.audio.owed += 1;
         Ok(())
     }
 
     /// Empties the place from the renderer's next block.
     pub fn clear(&mut self) -> Result<(), ClearError> {
-        if self.audio.loads.slots() == 0 {
+        self.audio.drain();
+        if self.audio.owed == self.audio.queue_length {
             return Err(ClearError::QueueFull);
         }
         self.audio
             .loads
             .push((self.index, None))
-            .expect("a slot was checked for above");
+            .expect("owed below the queue length leaves room");
+        self.audio.owed += 1;
         Ok(())
     }
 }
@@ -125,7 +144,10 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
     let (loads_control, loads_realtime) = RingBuffer::new(config.queue_length);
     let (returns_realtime, returns_control) = RingBuffer::new(config.queue_length);
     let realtime = realtime::Audio::new(count, loads_realtime, returns_realtime);
-    (Audio::new(loads_control, returns_control, count), realtime)
+    (
+        Audio::new(loads_control, returns_control, count, config.queue_length),
+        realtime,
+    )
 }
 
 pub(crate) mod realtime {
