@@ -130,14 +130,14 @@ impl Patterns {
     /// } =
     ///     generations::create(generations::Config::default());
     /// // Loaded first: a view borrows `control` until it is dropped.
-    /// let kick = control
-    ///     .audio()
-    ///     .load(vec![0.5; 4_800], ChannelLayout::Mono)?;
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 4_800], ChannelLayout::Mono)?;
+    /// let place = audio.id();
     ///
     /// let mut patterns = control.patterns();
     /// let mut pattern = patterns.get(0).expect("the default has 4 patterns");
     /// let mut track = pattern.track(0).expect("and 4 tracks");
-    /// track.set_audio(&kick);
+    /// track.set_audio(place);
     ///
     /// // A kick on every beat of a bar of 16ths.
     /// let velocity = NonZeroU8::new(100).expect("not zero");

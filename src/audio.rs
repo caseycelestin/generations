@@ -133,6 +133,29 @@ impl AudioPlace<'_> {
 
     /// Replaces what the place holds from the renderer's next block; a
     /// refused load hands the samples back.
+    ///
+    /// ```no_run
+    /// use generations::ChannelLayout;
+    ///
+    /// let generations::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     ..
+    /// } = generations::create(generations::Config::default());
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 48_000], ChannelLayout::Mono)?;
+    /// let place = audio.id();
+    /// let voice = control.voices().play(place)?;
+    ///
+    /// // Heard from the renderer's next block until it is stopped.
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// control.voices().stop(voice)?;
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    ///
+    /// // Empty again from the next block.
+    /// control.audio().get(0).expect("still there").clear()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {
         self.audio.drain();
         let buffer = AudioBuffer::new(samples, layout)?;
