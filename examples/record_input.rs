@@ -24,10 +24,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         mut recordings,
     } = generations::create(generations::Config {
         capture_channels: device.capture_channels(),
-        inputs: 1,
-        audio: 1,
-        recorders: 1,
-        ring_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
+        inputs: generations::InputsConfig { count: 1 },
+        audio: generations::AudioConfig {
+            count: 1,
+            ..generations::AudioConfig::default()
+        },
+        recorders: generations::RecordersConfig {
+            count: 1,
+            ring_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
+        },
         ..generations::Config::default()
     });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;

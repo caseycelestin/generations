@@ -62,41 +62,30 @@ mod renderer;
 mod sequencer;
 mod voice;
 
-pub use audio::{Audio, AudioPool, LoadError};
+pub use audio::{Audio, AudioConfig, AudioPool, LoadError};
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
 };
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
-pub use inputs::{Input, InputChannels, InputError, Inputs, MAX_INPUTS};
+pub use inputs::{Input, InputChannels, InputError, Inputs, InputsConfig, MAX_INPUTS};
 pub use pattern::{Cell, NoteError, Pattern, PatternPool, PatternsConfig, Track};
-pub use recording::{Chunk, RecordError, Recorder, Recorders, Recordings, Tap};
+pub use recording::{Chunk, RecordError, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};
 pub use voice::{VoiceError, VoiceId, Voices};
 
 use renderer::RendererParts;
 
-/// Everything [`create`] sizes, fixed for the run.
+/// Everything [`create`] sizes, fixed for the run, grouped by feature.
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
     /// The width of the capture `render` is handed each period, zero without
-    /// an input device.
+    /// an input device. A fact of the device, not a size of one feature.
     pub capture_channels: usize,
-    /// How many inputs can be open at once; at most [`MAX_INPUTS`].
-    pub inputs: usize,
-    /// How many audio can be loaded at once.
-    pub audio: usize,
-    /// Voices each loaded audio has of its own.
-    pub voices: usize,
-    /// Plays and stops that can wait between two blocks.
-    pub voice_events: usize,
-    /// How many recorders there are, each recording one tap at a time.
-    pub recorders: usize,
-    /// Frames each recorder holds that [`Recordings`] has yet to hand out.
-    /// Fewer with periods shorter than a block, since each chunk then
-    /// carries only a period.
-    pub ring_length: FrameCount,
+    pub inputs: InputsConfig,
+    pub audio: AudioConfig,
+    pub recorders: RecordersConfig,
     pub patterns: PatternsConfig,
 }
 
@@ -106,12 +95,9 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             capture_channels: 0,
-            inputs: 0,
-            audio: 8,
-            voices: 4,
-            voice_events: 256,
-            recorders: 0,
-            ring_length: FrameCount(0),
+            inputs: InputsConfig::default(),
+            audio: AudioConfig::default(),
+            recorders: RecordersConfig::default(),
             patterns: PatternsConfig::default(),
         }
     }
@@ -133,26 +119,23 @@ pub struct Created {
 ///
 /// # Panics
 ///
-/// If `config.inputs` is above [`MAX_INPUTS`], `config.voices` is zero, or
-/// `config.patterns` has a step length or a step count not above zero, or
-/// more notes than 65,535.
+/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.audio.voices`
+/// is zero, or `config.patterns` has a step length or a step count not
+/// above zero, or more notes than 65,535.
 pub fn create(config: Config) -> Created {
     let Config {
         capture_channels,
         inputs,
         audio,
-        voices,
-        voice_events,
         recorders,
-        ring_length,
         patterns,
     } = config;
     let (recorders_control, recorders_realtime, recordings) =
-        recording::create(recorders, ring_length, inputs);
+        recording::create(recorders, inputs.count);
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (pool_control, pool) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
-    let (voices_control, voices_realtime) = voice::create(audio, voices, voice_events);
+    let (voices_control, voices_realtime) = voice::create(audio);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     let (sequencer_control, sequencer_realtime) =
         sequencer::create(patterns.count, patterns_realtime);
@@ -262,7 +245,10 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            voices: 1,
+            audio: AudioConfig {
+                voices: 1,
+                ..AudioConfig::default()
+            },
             ..Config::default()
         });
         let audio = control
@@ -289,7 +275,10 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            voices: 2,
+            audio: AudioConfig {
+                voices: 2,
+                ..AudioConfig::default()
+            },
             ..Config::default()
         });
         let audio = control
@@ -316,7 +305,10 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            voices: 1,
+            audio: AudioConfig {
+                voices: 1,
+                ..AudioConfig::default()
+            },
             ..Config::default()
         });
         let audio = control
@@ -468,7 +460,10 @@ mod tests {
             renderer: _renderer,
             ..
         } = create(Config {
-            audio: 1,
+            audio: AudioConfig {
+                count: 1,
+                ..AudioConfig::default()
+            },
             ..Config::default()
         });
         let _held = control
@@ -490,7 +485,10 @@ mod tests {
             mut renderer,
             ..
         } = create(Config {
-            audio: 1,
+            audio: AudioConfig {
+                count: 1,
+                ..AudioConfig::default()
+            },
             ..Config::default()
         });
         let held = control
@@ -514,7 +512,7 @@ mod tests {
             renderer: _renderer,
             ..
         } = create(Config {
-            inputs: 1,
+            inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         assert!(control.inputs().get(0).is_some());
@@ -528,7 +526,7 @@ mod tests {
             renderer: _renderer,
             ..
         } = create(Config {
-            inputs: 1,
+            inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
@@ -543,7 +541,7 @@ mod tests {
             ..
         } = create(Config {
             capture_channels: 2,
-            inputs: 1,
+            inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
@@ -563,7 +561,7 @@ mod tests {
             ..
         } = create(Config {
             capture_channels: 4,
-            inputs: 4,
+            inputs: InputsConfig { count: 4 },
             ..Config::default()
         });
         // Powers of two, so every sum is exact.
@@ -597,7 +595,7 @@ mod tests {
             ..
         } = create(Config {
             capture_channels: 1,
-            inputs: 1,
+            inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
@@ -620,7 +618,7 @@ mod tests {
             ..
         } = create(Config {
             capture_channels: 1,
-            inputs: 1,
+            inputs: InputsConfig { count: 1 },
             ..Config::default()
         });
         let input = control.inputs().get(0).unwrap();
@@ -642,7 +640,10 @@ mod tests {
             renderer: _renderer,
             ..
         } = create(Config {
-            recorders: 1,
+            recorders: RecordersConfig {
+                count: 1,
+                ..RecordersConfig::default()
+            },
             ..Config::default()
         });
         assert!(control.recorders().get(0).is_some());
@@ -656,8 +657,11 @@ mod tests {
             renderer: _renderer,
             ..
         } = create(Config {
-            inputs: 1,
-            recorders: 1,
+            inputs: InputsConfig { count: 1 },
+            recorders: RecordersConfig {
+                count: 1,
+                ..RecordersConfig::default()
+            },
             ..Config::default()
         });
         let recorder = control.recorders().get(0).unwrap();
@@ -676,8 +680,10 @@ mod tests {
             mut recordings,
             ..
         } = create(Config {
-            recorders: 1,
-            ring_length: FrameCount(64),
+            recorders: RecordersConfig {
+                count: 1,
+                ring_length: FrameCount(64),
+            },
             ..Config::default()
         });
         renderer.render(&[], &mut [0.0; 4 * 2]);
@@ -692,9 +698,11 @@ mod tests {
             mut recordings,
         } = create(Config {
             capture_channels: 1,
-            inputs: 1,
-            recorders: 2,
-            ring_length: FrameCount(64),
+            inputs: InputsConfig { count: 1 },
+            recorders: RecordersConfig {
+                count: 2,
+                ring_length: FrameCount(64),
+            },
             ..Config::default()
         });
         // Not monitored, so the input is recorded but the main out is silent.
@@ -724,8 +732,10 @@ mod tests {
             mut renderer,
             mut recordings,
         } = create(Config {
-            recorders: 1,
-            ring_length: FrameCount(64),
+            recorders: RecordersConfig {
+                count: 1,
+                ring_length: FrameCount(64),
+            },
             ..Config::default()
         });
         let recorder = control.recorders().get(0).unwrap();
@@ -748,9 +758,11 @@ mod tests {
             mut recordings,
         } = create(Config {
             capture_channels: 1,
-            inputs: 1,
-            recorders: 1,
-            ring_length: FrameCount(256),
+            inputs: InputsConfig { count: 1 },
+            recorders: RecordersConfig {
+                count: 1,
+                ring_length: FrameCount(256),
+            },
             ..Config::default()
         });
         control
@@ -791,8 +803,10 @@ mod tests {
             mut renderer,
             mut recordings,
         } = create(Config {
-            recorders: 1,
-            ring_length: FrameCount(64),
+            recorders: RecordersConfig {
+                count: 1,
+                ring_length: FrameCount(64),
+            },
             ..Config::default()
         });
         control.clock().start();
@@ -816,8 +830,10 @@ mod tests {
             mut renderer,
             mut recordings,
         } = create(Config {
-            recorders: 1,
-            ring_length: FrameCount(64),
+            recorders: RecordersConfig {
+                count: 1,
+                ring_length: FrameCount(64),
+            },
             ..Config::default()
         });
         control
@@ -844,8 +860,10 @@ mod tests {
             mut renderer,
             mut recordings,
         } = create(Config {
-            recorders: 1,
-            ring_length: FrameCount(64),
+            recorders: RecordersConfig {
+                count: 1,
+                ring_length: FrameCount(64),
+            },
             ..Config::default()
         });
         let recorder = control.recorders().get(0).unwrap();
@@ -865,8 +883,10 @@ mod tests {
             mut renderer,
             mut recordings,
         } = create(Config {
-            recorders: 1,
-            ring_length: FrameCount(64),
+            recorders: RecordersConfig {
+                count: 1,
+                ring_length: FrameCount(64),
+            },
             ..Config::default()
         });
         control
@@ -897,8 +917,10 @@ mod tests {
             mut renderer,
             mut recordings,
         } = create(Config {
-            recorders: 1,
-            ring_length: FrameCount(64),
+            recorders: RecordersConfig {
+                count: 1,
+                ring_length: FrameCount(64),
+            },
             ..Config::default()
         });
         let recorder = control.recorders().get(0).unwrap();

@@ -52,10 +52,6 @@ Nothing chosen yet.
   another call on `Control`; an example fetches a recorder again to stop
   it. Open: whether they become shared borrows, as the views only store
   atomics.
-- **How `Config` is grouped.** Patterns nest as `PatternsConfig`; the
-  rest is one flat list. Open: a struct per feature (inputs, audio and
-  voices, recording) handed whole to its module's `create`, or the flat
-  list ordered by feature; the first costs nesting at every call site.
 - **A clock shared with the device.** A live press lands at the next
   block: measured at 2 to 5 ms on 64-frame periods, so not needed for
   pads. A device timestamp published by the renderer would let a MIDI
@@ -94,9 +90,7 @@ might be tried again.
   place. `Config` has small defaults for tests and examples. Sizes as
   const generics were tried and dropped: one size the caller could not
   choose at start-up, for no saving. Positional arguments were dropped
-  as they grew past what clippy allows and were easy to swap. A module's
-  sizes nest as one struct, as `PatternsConfig` does; the others are
-  still flat fields.
+  as they grew past what clippy allows and were easy to swap.
 - **The render side never allocates.** What it needs is allocated on the
   control side and handed over: live effects will be too.
 - **Memory the audio thread writes first is prefaulted** on the control
@@ -262,9 +256,18 @@ might be tried again.
   `Start` enum with an optional length, a function per combination, a
   builder and a struct of start and length were rejected for one
   argument and the `_at` suffix std and tokio use.
+- **`Config` is grouped by feature,** a struct each handed whole to its
+  module's `create`: `InputsConfig`, `AudioConfig` (voices included, as
+  they belong to an audio), `RecordersConfig` and `PatternsConfig`, each
+  with a `count` and its own `Default`. `capture_channels` stays at the
+  top, a fact of the device rather than a size of one feature. Sizes one
+  feature needs from another, such as the input count a recorder checks,
+  are passed beside its config. Sizes are checked where they are used,
+  in `create`, which panics on a bad one. A flat list ordered by feature
+  was rejected for leaving the grouping to the docs.
 - **A count beside a collection says it is one:** `input_count`,
-  `voices_per_audio`, `step_count`. Sizes in `Config` and
-  `PatternsConfig` keep plain plurals, since everything there is a
+  `voices_per_audio`, `step_count`. Sizes in `Config` and its
+  feature structs keep plain plurals, since everything there is a
   size.
 - **One file per feature.** A feature's data, handle and audio-thread part
   sit together; the audio-thread part in a `mod realtime`. The format is

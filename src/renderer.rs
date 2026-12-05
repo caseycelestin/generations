@@ -130,7 +130,7 @@ fn blocks<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::Audio;
+    use crate::audio::{Audio, AudioConfig};
     use crate::format::ChannelLayout;
     use crate::voice::VoiceId;
     use crate::{Config, Control, Created, create};
@@ -141,8 +141,11 @@ mod tests {
         let Created {
             control, renderer, ..
         } = create(Config {
-            audio: places,
-            voices: 1,
+            audio: AudioConfig {
+                count: places,
+                voices: 1,
+                ..AudioConfig::default()
+            },
             ..Config::default()
         });
         (control, renderer)
