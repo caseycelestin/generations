@@ -67,7 +67,7 @@ pub use clock::{
 };
 pub use control::Control;
 pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
-pub use inputs::{Input, InputChannels, InputError, Inputs, InputsConfig, MAX_INPUTS};
+pub use inputs::{Input, InputChannels, Inputs, InputsConfig, MAX_INPUTS};
 pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig, Track};
 pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
@@ -133,7 +133,7 @@ pub fn create(config: Config) -> Created {
         patterns,
     } = config;
     let (recorders_control, recorders_realtime, recordings) = recording::create(recorders);
-    let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
+    let (inputs_control, inputs_realtime) = inputs::create(inputs);
     let (audio_control, audio_realtime) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
     let (voices_control, voices_realtime) = voice::create(voices, audio.count);
