@@ -147,14 +147,15 @@ pub(crate) mod realtime {
 
         /// Takes every play and stop sent since the last block, in the
         /// order sent.
-        pub(crate) fn receive(&mut self) {
+        pub(crate) fn receive(&mut self, audio: &Audio) {
             while let Ok(event) = self.consumer.pop() {
-                self.handle(event);
+                self.handle(event, audio);
             }
         }
 
-        /// One play or stop, from the ring or the sequencer.
-        pub(crate) fn handle(&mut self, event: Event) {
+        /// One play or stop, from the ring or the sequencer. A play begins
+        /// at its place's start as it is now.
+        pub(crate) fn handle(&mut self, event: Event, audio: &Audio) {
             match event {
                 Event::Play {
                     place,
@@ -174,7 +175,7 @@ pub(crate) mod realtime {
                     *slot = Some(Voice {
                         number,
                         started: self.started,
-                        playhead: FramePos(0),
+                        playhead: audio.start(place),
                         wait: offset - FramePos(0),
                         velocity,
                     });
@@ -209,9 +210,12 @@ pub(crate) mod realtime {
                     slots.fill(None);
                     continue;
                 };
+                // Once a block, so every voice of the place stops at the
+                // same frame.
+                let end = audio.end(place);
                 for slot in slots.iter_mut() {
                     if let Some(voice) = slot
-                        && !voice.render(scratch, buffer)
+                        && !voice.render(scratch, buffer, end)
                     {
                         *slot = None;
                     }
@@ -236,19 +240,30 @@ pub(crate) mod realtime {
     }
 
     impl Voice {
-        /// Adds this block of it into `scratch`; false once it has ended.
-        fn render(&mut self, scratch: &mut [StereoSample], buffer: &AudioBuffer) -> bool {
+        /// Adds this block of it into `scratch`, up to `end` or the buffer's
+        /// end if that is sooner; false once it has ended.
+        fn render(
+            &mut self,
+            scratch: &mut [StereoSample],
+            buffer: &AudioBuffer,
+            end: FramePos,
+        ) -> bool {
             let channels = buffer.layout.count();
-            let frames = buffer.samples.len() / channels;
+            let frames = (buffer.samples.len() / channels).min(end.0);
+            // The points can be a block ahead of the buffer, so a playhead
+            // past it ends here rather than slicing backwards.
+            if self.playhead.0 >= frames {
+                return false;
+            }
             // An offset is inside its block; clamped anyway, so a bad one
             // never panics here.
             let wait = self.wait.0.min(scratch.len());
             let out = &mut scratch[wait..];
             // Linear for now, so the top velocity is full level.
             let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
-            // Past the buffer's end it adds nothing.
-            let end = (self.playhead.0 + out.len()).min(frames);
-            let samples = &buffer.samples[self.playhead.0 * channels..end * channels];
+            // Past its end it adds nothing.
+            let block_end = (self.playhead.0 + out.len()).min(frames);
+            let samples = &buffer.samples[self.playhead.0 * channels..block_end * channels];
             match buffer.layout {
                 // Both sides at the voice's level.
                 ChannelLayout::Mono => {
@@ -265,9 +280,9 @@ pub(crate) mod realtime {
                     }
                 }
             }
-            self.playhead = FramePos(end);
+            self.playhead = FramePos(block_end);
             self.wait = FrameCount(0);
-            end < frames
+            block_end < frames
         }
     }
 }

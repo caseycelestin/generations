@@ -310,6 +310,7 @@ pub(crate) mod realtime {
     use rtrb::{Consumer, Producer};
 
     use super::{AudioBuffer, AudioPlaceState};
+    use crate::format::FramePos;
 
     #[derive(Debug)]
     pub(crate) struct Audio {
@@ -352,6 +353,18 @@ pub(crate) mod realtime {
         /// `None` while the place is empty.
         pub(crate) fn buffer(&self, place: usize) -> Option<&AudioBuffer> {
             self.places[place].buffer.as_ref()
+        }
+
+        /// The frame a voice of `place` plays from.
+        pub(crate) fn start(&self, place: usize) -> FramePos {
+            self.places[place].state.start()
+        }
+
+        /// One past the last frame `place`'s voices play. Set a block before
+        /// the audio it was checked against arrives, so it can be past the
+        /// buffer held now.
+        pub(crate) fn end(&self, place: usize) -> FramePos {
+            self.places[place].state.end()
         }
     }
 
