@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // Room for the three plucks and the recording played back, and one
     // recorder whose ring holds half a second.
-    let ring_length = generations::FrameCount(SAMPLE_RATE as usize / 2);
+    let queue_length = generations::FrameCount(SAMPLE_RATE as usize / 2);
     let generations::Created {
         mut control,
         mut renderer,
@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
         recorders: generations::RecordersConfig {
             count: 1,
-            ring_length,
+            queue_length,
         },
         ..generations::Config::default()
     });

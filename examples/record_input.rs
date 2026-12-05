@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
         recorders: generations::RecordersConfig {
             count: 1,
-            ring_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
+            queue_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
         },
         ..generations::Config::default()
     });

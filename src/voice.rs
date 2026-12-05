@@ -3,8 +3,26 @@ use std::num::NonZeroU8;
 use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
-use crate::audio::{Audio, AudioConfig};
+use crate::audio::Audio;
 use crate::format::FramePos;
+
+/// Fixed for the run.
+#[derive(Debug, Clone, Copy)]
+pub struct VoicesConfig {
+    /// Voices each audio place has of its own. Above zero.
+    pub per_audio: usize,
+    /// Plays and stops that can wait between two blocks.
+    pub queue_length: usize,
+}
+
+impl Default for VoicesConfig {
+    fn default() -> Self {
+        Self {
+            per_audio: 4,
+            queue_length: 256,
+        }
+    }
+}
 
 /// One play, never reused, so a stale id names no voice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -52,7 +70,9 @@ impl Voices {
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
         };
-        self.producer.push(event).map_err(|_| VoiceError::Full)?;
+        self.producer
+            .push(event)
+            .map_err(|_| VoiceError::QueueFull)?;
         // Counted only once sent, so a refused play uses no number.
         self.played = number;
         Ok(id)
@@ -63,7 +83,7 @@ impl Voices {
     pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
         self.producer
             .push(Event::Stop(id))
-            .map_err(|_| VoiceError::Full)
+            .map_err(|_| VoiceError::QueueFull)
     }
 }
 
@@ -71,19 +91,18 @@ impl Voices {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum VoiceError {
     #[error("more plays and stops are waiting than the renderer can take")]
-    Full,
+    QueueFull,
 }
 
-/// `voices` for each of the `count` audio places.
-pub(crate) fn create(config: AudioConfig) -> (Voices, realtime::Voices) {
-    let AudioConfig {
-        count,
-        voices,
-        voice_events,
+/// `per_audio` voices for each of the `audio_count` audio places.
+pub(crate) fn create(config: VoicesConfig, audio_count: usize) -> (Voices, realtime::Voices) {
+    let VoicesConfig {
+        per_audio,
+        queue_length,
     } = config;
-    assert!(voices > 0, "an audio needs at least one voice");
-    let (producer, consumer) = RingBuffer::new(voice_events);
-    let realtime = realtime::Voices::new(consumer, count, voices);
+    assert!(per_audio > 0, "an audio needs at least one voice");
+    let (producer, consumer) = RingBuffer::new(queue_length);
+    let realtime = realtime::Voices::new(consumer, audio_count, per_audio);
     let voices = Voices {
         producer,
         played: 0,

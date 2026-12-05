@@ -10,12 +10,8 @@ use crate::format::ChannelLayout;
 pub struct AudioConfig {
     /// How many audio can be loaded at once.
     pub count: usize,
-    /// Voices each loaded audio has of its own. Above zero.
-    pub voices: usize,
-    /// Plays and stops that can wait between two blocks.
-    pub voice_events: usize,
     /// Loads and clears that can wait between two blocks.
-    pub load_events: usize,
+    pub queue_length: usize,
 }
 
 /// Small sizes for tests and examples: a little loaded audio.
@@ -23,9 +19,7 @@ impl Default for AudioConfig {
     fn default() -> Self {
         Self {
             count: 8,
-            voices: 4,
-            voice_events: 256,
-            load_events: 8,
+            queue_length: 8,
         }
     }
 }
@@ -41,14 +35,14 @@ pub(crate) struct AudioBuffer {
 pub enum LoadError {
     #[error("the samples end part-way through a frame")]
     PartFrame(Vec<f32>),
-    #[error("every place for loaded audio is held")]
-    Full(Vec<f32>),
+    #[error("too many loads and clears are waiting for the renderer")]
+    QueueFull(Vec<f32>),
 }
 
 impl LoadError {
     pub fn into_samples(self) -> Vec<f32> {
         match self {
-            Self::PartFrame(samples) | Self::Full(samples) => samples,
+            Self::PartFrame(samples) | Self::QueueFull(samples) => samples,
         }
     }
 }
@@ -88,10 +82,29 @@ pub struct AudioPlace<'a> {
     index: usize,
 }
 
+impl AudioPlace<'_> {
+    /// Replaces what the place holds from the renderer's next block; a
+    /// refused load hands the samples back.
+    pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {
+        if !samples.len().is_multiple_of(layout.count()) {
+            return Err(LoadError::PartFrame(samples));
+        }
+        if self.audio.loads.slots() == 0 {
+            return Err(LoadError::QueueFull(samples));
+        }
+        let buffer = Arc::new(AudioBuffer { samples, layout });
+        self.audio
+            .loads
+            .push((self.index, buffer))
+            .expect("a slot was checked for above");
+        Ok(())
+    }
+}
+
 pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
     let count = config.count;
-    let (loads_control, loads_realtime) = RingBuffer::new(config.load_events);
-    let (returns_realtime, returns_control) = RingBuffer::new(config.load_events);
+    let (loads_control, loads_realtime) = RingBuffer::new(config.queue_length);
+    let (returns_realtime, returns_control) = RingBuffer::new(config.queue_length);
     let realtime = realtime::Audio::new(count, loads_realtime, returns_realtime);
     (Audio::new(loads_control, returns_control, count), realtime)
 }

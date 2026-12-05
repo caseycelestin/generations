@@ -73,7 +73,7 @@ pub use pattern::{Cell, NoteError, Pattern, Patterns, PatternsConfig, Track};
 pub use recording::{Chunk, RecordError, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::{Sequencer, SequencerError};
-pub use voice::{VoiceError, VoiceId, Voices};
+pub use voice::{VoiceError, VoiceId, Voices, VoicesConfig};
 
 use renderer::RendererParts;
 
@@ -85,6 +85,7 @@ pub struct Config {
     pub capture_channels: usize,
     pub inputs: InputsConfig,
     pub audio: AudioConfig,
+    pub voices: VoicesConfig,
     pub recorders: RecordersConfig,
     pub patterns: PatternsConfig,
 }
@@ -97,6 +98,7 @@ impl Default for Config {
             capture_channels: 0,
             inputs: InputsConfig::default(),
             audio: AudioConfig::default(),
+            voices: VoicesConfig::default(),
             recorders: RecordersConfig::default(),
             patterns: PatternsConfig::default(),
         }
@@ -119,7 +121,7 @@ pub struct Created {
 ///
 /// # Panics
 ///
-/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.audio.voices`
+/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.voices.per_audio`
 /// is zero, or `config.patterns` has a step length or a step count not
 /// above zero, or more notes than 65,535.
 pub fn create(config: Config) -> Created {
@@ -127,6 +129,7 @@ pub fn create(config: Config) -> Created {
         capture_channels,
         inputs,
         audio,
+        voices,
         recorders,
         patterns,
     } = config;
@@ -135,7 +138,7 @@ pub fn create(config: Config) -> Created {
     let (inputs_control, inputs_realtime) = inputs::create(inputs, capture_channels);
     let (pool_control, pool) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
-    let (voices_control, voices_realtime) = voice::create(audio);
+    let (voices_control, voices_realtime) = voice::create(voices, audio.count);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     let (sequencer_control, sequencer_realtime) =
         sequencer::create(patterns.count, patterns_realtime);
@@ -474,7 +477,7 @@ mod tests {
             .audio()
             .load(vec![0.25; 2], ChannelLayout::Mono)
             .unwrap_err();
-        assert!(matches!(error, LoadError::Full(_)));
+        assert!(matches!(error, LoadError::QueueFull(_)));
         assert_eq!(error.into_samples(), vec![0.25; 2]);
     }
 
@@ -682,7 +685,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -701,7 +704,7 @@ mod tests {
             inputs: InputsConfig { count: 1 },
             recorders: RecordersConfig {
                 count: 2,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -734,7 +737,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -761,7 +764,7 @@ mod tests {
             inputs: InputsConfig { count: 1 },
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(256),
+                queue_length: FrameCount(256),
             },
             ..Config::default()
         });
@@ -805,7 +808,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -832,7 +835,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -862,7 +865,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -885,7 +888,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
@@ -919,7 +922,7 @@ mod tests {
         } = create(Config {
             recorders: RecordersConfig {
                 count: 1,
-                ring_length: FrameCount(64),
+                queue_length: FrameCount(64),
             },
             ..Config::default()
         });
