@@ -49,6 +49,7 @@ and nothing prints yet, so generations are not recorded.
   decisions that shape it.
 - [docs/decisions.md](docs/decisions.md): how the engine reached its
   shape, written once as of November 2026.
+- [docs/style.md](docs/style.md): how a module is laid out.
 - `cargo doc --open`: the architecture.
 
 ## Building

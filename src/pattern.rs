@@ -390,14 +390,6 @@ pub(crate) mod realtime {
         }
     }
 
-    /// One note on a step, which gives it its time.
-    #[derive(Debug, Clone, Copy)]
-    pub(crate) struct Note {
-        /// The place it plays, its track's.
-        pub(crate) place: usize,
-        pub(crate) velocity: NonZeroU8,
-    }
-
     /// A read-only view of one pattern, with the notes per step every
     /// pattern shares. Copied, not borrowed, so its iterators outlive it.
     #[derive(Debug, Clone, Copy)]
@@ -428,5 +420,13 @@ pub(crate) mod realtime {
                 })
             })
         }
+    }
+
+    /// One note on a step, which gives it its time.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Note {
+        /// The place it plays, its track's.
+        pub(crate) place: usize,
+        pub(crate) velocity: NonZeroU8,
     }
 }

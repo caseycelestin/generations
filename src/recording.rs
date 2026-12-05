@@ -39,6 +39,27 @@ pub enum Tap {
     Input(InputId),
 }
 
+/// One recorder's audio as one ring entry, at most a block, the most the
+/// realtime side writes of a recorder at a time.
+#[derive(Debug, Clone, Copy)]
+pub struct Chunk {
+    pub recorder: usize,
+    /// Dropped by a full ring since this recorder's last chunk, so the app
+    /// can pad the gap and keep counting. Frames lost at a take's end come
+    /// on a chunk of no audio.
+    pub lost: FrameCount,
+    /// How many of `samples` are audio; fewer than a block only at a take's
+    /// edges and in short blocks.
+    frames: FrameCount,
+    samples: [StereoSample; BLOCK_LENGTH.0],
+}
+
+impl Chunk {
+    pub fn audio(&self) -> &[StereoSample] {
+        &self.samples[..self.frames.0]
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RecordingState {
     /// What it records and from when, packed by `set` so a change is one
@@ -184,27 +205,6 @@ impl Recorder<'_> {
     }
 }
 
-/// One recorder's audio as one ring entry, at most a block, the most the
-/// realtime side writes of a recorder at a time.
-#[derive(Debug, Clone, Copy)]
-pub struct Chunk {
-    pub recorder: usize,
-    /// Dropped by a full ring since this recorder's last chunk, so the app
-    /// can pad the gap and keep counting. Frames lost at a take's end come
-    /// on a chunk of no audio.
-    pub lost: FrameCount,
-    /// How many of `samples` are audio; fewer than a block only at a take's
-    /// edges and in short blocks.
-    frames: FrameCount,
-    samples: [StereoSample; BLOCK_LENGTH.0],
-}
-
-impl Chunk {
-    pub fn audio(&self) -> &[StereoSample] {
-        &self.samples[..self.frames.0]
-    }
-}
-
 /// Every recorder's audio, read on a thread of its own or on the control
 /// side; either way often enough that the ring never fills between reads.
 #[derive(Debug)]
@@ -260,23 +260,6 @@ pub(crate) mod realtime {
     use crate::clock::realtime::TickRange;
     use crate::format::{FrameCount, FramePos, StereoSample};
     use crate::renderer::BLOCK_LENGTH;
-
-    #[derive(Debug)]
-    pub(crate) struct Recorder {
-        state: Arc<RecordingState>,
-        /// Frames dropped by a full ring since this recorder's last chunk
-        /// went in; carried on the next one that fits.
-        lost: FrameCount,
-    }
-
-    impl Recorder {
-        pub(crate) fn new(state: Arc<RecordingState>) -> Self {
-            Self {
-                state,
-                lost: FrameCount(0),
-            }
-        }
-    }
 
     #[derive(Debug)]
     pub(crate) struct Recorders {
@@ -348,6 +331,22 @@ pub(crate) mod realtime {
                     Ok(()) => recorder.lost = FrameCount(0),
                     Err(_) => recorder.lost += FrameCount(audio.len()),
                 }
+            }
+        }
+    }
+    #[derive(Debug)]
+    pub(crate) struct Recorder {
+        state: Arc<RecordingState>,
+        /// Frames dropped by a full ring since this recorder's last chunk
+        /// went in; carried on the next one that fits.
+        lost: FrameCount,
+    }
+
+    impl Recorder {
+        pub(crate) fn new(state: Arc<RecordingState>) -> Self {
+            Self {
+                state,
+                lost: FrameCount(0),
             }
         }
     }

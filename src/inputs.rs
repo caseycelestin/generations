@@ -1,11 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// The most inputs `create` makes, so any input's index fits the 27 bits a
-/// recorder packs it into. A ceiling of the packing, not advice: capture
-/// channels and the time each block has run out far sooner.
-pub const MAX_INPUTS: usize = 1 << 27;
-
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct InputsConfig {
@@ -19,6 +14,11 @@ impl Default for InputsConfig {
         Self { count: 0 }
     }
 }
+
+/// The most inputs `create` makes, so any input's index fits the 27 bits a
+/// recorder packs it into. A ceiling of the packing, not advice: capture
+/// channels and the time each block has run out far sooner.
+pub const MAX_INPUTS: usize = 1 << 27;
 
 /// The capture device's channels an input reads, counted from zero. `u32`
 /// so a pair packs into one atomic.
