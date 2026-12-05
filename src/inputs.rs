@@ -187,7 +187,7 @@ pub(crate) fn create(config: InputsConfig, capture_channels: usize) -> (Inputs, 
     let InputsConfig { count } = config;
     assert!(count <= MAX_INPUTS, "more inputs than MAX_INPUTS");
     let states: Box<[Arc<InputState>]> = (0..count).map(|_| Arc::new(InputState::new())).collect();
-    let realtime = realtime::Inputs::new(states.clone(), capture_channels);
+    let realtime = realtime::Inputs::new(states.clone());
     let inputs = Inputs {
         states,
         capture_channels,
@@ -208,14 +208,8 @@ pub(crate) mod realtime {
     }
 
     impl Inputs {
-        pub(crate) fn new(states: Box<[Arc<InputState>]>, capture_channels: usize) -> Self {
-            let inputs = states
-                .into_iter()
-                .map(|state| Input {
-                    state,
-                    capture_channels,
-                })
-                .collect();
+        pub(crate) fn new(states: Box<[Arc<InputState>]>) -> Self {
+            let inputs = states.into_iter().map(|state| Input { state }).collect();
             Self { inputs }
         }
 
@@ -227,8 +221,6 @@ pub(crate) mod realtime {
     #[derive(Debug)]
     pub(crate) struct Input {
         state: Arc<InputState>,
-        /// Samples per capture frame.
-        capture_channels: usize,
     }
 
     impl Input {
@@ -240,7 +232,9 @@ pub(crate) mod realtime {
                 scratch.fill([0.0; 2]);
                 return;
             };
-            let frames = capture.chunks_exact(self.capture_channels);
+            // The renderer hands over the same frames as `scratch`.
+            let stride = capture.len() / scratch.len();
+            let frames = capture.chunks_exact(stride);
             for (into, frame) in scratch.iter_mut().zip(frames) {
                 *into = [frame[channels.left], frame[channels.right]];
             }
