@@ -54,11 +54,6 @@ impl Device {
         Ok(Self { device, config })
     }
 
-    /// The width of a capture frame, which `generations::create` is given.
-    pub fn capture_channels(&self) -> usize {
-        usize::from(self.config.input_channels)
-    }
-
     /// `render` gets a period of interleaved capture and fills the same
     /// frames of interleaved stereo.
     pub fn start(

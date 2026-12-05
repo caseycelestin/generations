@@ -24,7 +24,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         mut renderer,
         ..
     } = generations::create(generations::Config {
-        capture_channels: device.capture_channels(),
         audio: generations::AudioConfig {
             count: 2,
             ..generations::AudioConfig::default()

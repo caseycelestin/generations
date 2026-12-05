@@ -94,9 +94,12 @@ might be tried again.
   realtime half `create` makes, so none can be passed in another's place;
   the renderer unpacks it rather than holding it.
 - **The device is the caller's.** The crate has no audio dependency and
-  `render(capture, out)` is handed one duplex period; a caller with
-  separate input and output clocks bridges them before `render`. A device
-  change means calling `create` again.
+  `render(capture, out)` is handed one duplex period, and the capture's
+  width is derived from the two slices, so nothing about the device is
+  configured; a caller with separate input and output clocks bridges
+  them before `render`. A device change means calling `create` again.
+  Rejected: the width in `Config` or passed to each `render`, a second
+  statement of what the slices already say.
 - **The render side never waits:** no disk, lock, allocation or error
   path, and frame counts rather than a device clock, so the same `render` runs
   offline.
@@ -213,7 +216,12 @@ might be tried again.
 - **Inputs name capture channels and own none,** always a left and a
   right; a mono source names one channel twice. `Mono` and `Stereo` were
   dropped: they render the same. Every input with channels renders each
-  block whether heard or not, so it can be recorded unmonitored. A change lands on a block boundary. Monitoring is off at
+  block whether heard or not, so it can be recorded unmonitored. A change lands on a block boundary.
+  Channels are the caller's to match to the device: one it lacks is
+  silence, checked on the audio thread each block against the capture's
+  width. A control-side check against a copied channel count, refusing
+  with `NoSuchChannel`, was dropped. Channels are `u32`, so a pair always
+  packs into one atomic. Monitoring is off at
   `create` and its own setting: changing or clearing channels leaves it as
   it was.
 - **Recorders are places made at `create` that always exist,** as inputs
@@ -281,8 +289,7 @@ might be tried again.
 - **`Config` is grouped by feature,** a struct each handed whole to its
   module's `create`: `InputsConfig`, `AudioConfig`, `VoicesConfig`,
   `RecordersConfig` and `PatternsConfig`, each with its own `Default`,
-  at the top of its module. `capture_channels` stays at the
-  top, a fact of the device rather than a size of one feature. A size one
+  at the top of its module. A size one
   feature needs from another, such as the place count voices are sized
   by, is passed beside its config. Sizes are checked where they are used,
   in `create`, which panics on a bad one. A flat list ordered by feature

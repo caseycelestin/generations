@@ -1,8 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use thiserror::Error;
-
 /// The most inputs `create` makes, so any input's index fits the 27 bits a
 /// recorder packs it into. A ceiling of the packing, not advice: capture
 /// channels and the time each block has run out far sooner.
@@ -22,11 +20,12 @@ impl Default for InputsConfig {
     }
 }
 
-/// The capture device's channels an input reads, counted from zero.
+/// The capture device's channels an input reads, counted from zero. `u32`
+/// so a pair packs into one atomic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputChannels {
-    pub left: usize,
-    pub right: usize,
+    pub left: u32,
+    pub right: u32,
 }
 
 #[derive(Debug)]
@@ -40,7 +39,8 @@ pub(crate) struct InputState {
 }
 
 impl InputState {
-    /// No pair packs to it, since no capture device has `u32::MAX` channels.
+    /// The pair `u32::MAX` twice packs to it too, which is past any device,
+    /// so it is silence either way.
     const NO_CHANNELS: u64 = u64::MAX;
 
     fn new() -> Self {
@@ -50,11 +50,10 @@ impl InputState {
         }
     }
 
-    /// `None` reads no channels. Channels are checked against the capture
-    /// device first, so each fits a `u32`.
+    /// `None` reads no channels.
     fn set_channels(&self, channels: Option<InputChannels>) {
         let packed = match channels {
-            Some(channels) => (channels.left as u64) << 32 | channels.right as u64,
+            Some(channels) => u64::from(channels.left) << 32 | u64::from(channels.right),
             None => Self::NO_CHANNELS,
         };
         // Relaxed: the pair is one value, and nothing else is published with it.
@@ -67,8 +66,8 @@ impl InputState {
             return None;
         }
         Some(InputChannels {
-            left: (packed >> 32) as usize,
-            right: (packed & u64::from(u32::MAX)) as usize,
+            left: (packed >> 32) as u32,
+            right: packed as u32,
         })
     }
 }
@@ -76,8 +75,6 @@ impl InputState {
 #[derive(Debug)]
 pub struct Inputs {
     states: Box<[Arc<InputState>]>,
-    /// The capture device's, handed to each view to refuse channels past it.
-    capture_channels: usize,
 }
 
 impl Inputs {
@@ -92,13 +89,12 @@ impl Inputs {
     ///     mut renderer,
     ///     ..
     /// } = generations::create(generations::Config {
-    ///     capture_channels: 1,
     ///     inputs: generations::InputsConfig { count: 1 },
     ///     ..generations::Config::default()
     /// });
     /// let input = control.inputs().get(0).expect("one input");
     /// // Mono: the same channel on both sides.
-    /// input.set_channels(InputChannels { left: 0, right: 0 })?;
+    /// input.set_channels(InputChannels { left: 0, right: 0 });
     /// input.set_monitoring(true);
     ///
     /// // A duplex callback would own the renderer: a period of capture in,
@@ -108,15 +104,10 @@ impl Inputs {
     /// // Silent from the renderer's next block; monitoring stays on.
     /// input.clear_channels();
     /// renderer.render(&[0.0; 512], &mut [0.0; 512 * 2]);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn get(&self, index: usize) -> Option<Input<'_>> {
         let state = self.states.get(index)?;
-        Some(Input {
-            state,
-            index,
-            capture_channels: self.capture_channels,
-        })
+        Some(Input { state, index })
     }
 }
 
@@ -144,8 +135,6 @@ impl InputId {
 pub struct Input<'a> {
     state: &'a InputState,
     index: usize,
-    /// The capture device's, so channels past it are refused.
-    capture_channels: usize,
 }
 
 impl Input<'_> {
@@ -154,13 +143,10 @@ impl Input<'_> {
         InputId(self.index)
     }
 
-    /// Read from the renderer's next block.
-    pub fn set_channels(&self, channels: InputChannels) -> Result<(), InputError> {
-        if channels.left.max(channels.right) >= self.capture_channels {
-            return Err(InputError::NoSuchChannel);
-        }
+    /// Read from the renderer's next block. A channel the device does not
+    /// have is silence; matching channels to the device is the caller's.
+    pub fn set_channels(&self, channels: InputChannels) {
         self.state.set_channels(Some(channels));
-        Ok(())
     }
 
     /// Silent from the renderer's next block.
@@ -175,23 +161,12 @@ impl Input<'_> {
     }
 }
 
-/// Nothing was set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum InputError {
-    /// Past the capture device's channels.
-    #[error("no such channel")]
-    NoSuchChannel,
-}
-
-pub(crate) fn create(config: InputsConfig, capture_channels: usize) -> (Inputs, realtime::Inputs) {
+pub(crate) fn create(config: InputsConfig) -> (Inputs, realtime::Inputs) {
     let InputsConfig { count } = config;
     assert!(count <= MAX_INPUTS, "more inputs than MAX_INPUTS");
     let states: Box<[Arc<InputState>]> = (0..count).map(|_| Arc::new(InputState::new())).collect();
-    let realtime = realtime::Inputs::new(states.clone(), capture_channels);
-    let inputs = Inputs {
-        states,
-        capture_channels,
-    };
+    let realtime = realtime::Inputs::new(states.clone());
+    let inputs = Inputs { states };
     (inputs, realtime)
 }
 
@@ -208,14 +183,8 @@ pub(crate) mod realtime {
     }
 
     impl Inputs {
-        pub(crate) fn new(states: Box<[Arc<InputState>]>, capture_channels: usize) -> Self {
-            let inputs = states
-                .into_iter()
-                .map(|state| Input {
-                    state,
-                    capture_channels,
-                })
-                .collect();
+        pub(crate) fn new(states: Box<[Arc<InputState>]>) -> Self {
+            let inputs = states.into_iter().map(|state| Input { state }).collect();
             Self { inputs }
         }
 
@@ -227,8 +196,6 @@ pub(crate) mod realtime {
     #[derive(Debug)]
     pub(crate) struct Input {
         state: Arc<InputState>,
-        /// Samples per capture frame.
-        capture_channels: usize,
     }
 
     impl Input {
@@ -240,9 +207,19 @@ pub(crate) mod realtime {
                 scratch.fill([0.0; 2]);
                 return;
             };
-            let frames = capture.chunks_exact(self.capture_channels);
+            // The renderer hands over the same frames as `scratch`.
+            let stride = capture.len() / scratch.len();
+            // Channels are the caller's to match to the device; one past it
+            // is silence rather than a panic. Also covers no capture at all.
+            let left = channels.left as usize;
+            let right = channels.right as usize;
+            if left.max(right) >= stride {
+                scratch.fill([0.0; 2]);
+                return;
+            }
+            let frames = capture.chunks_exact(stride);
             for (into, frame) in scratch.iter_mut().zip(frames) {
-                *into = [frame[channels.left], frame[channels.right]];
+                *into = [frame[left], frame[right]];
             }
         }
 
