@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
@@ -30,6 +28,16 @@ pub(crate) struct AudioBuffer {
     pub(crate) layout: ChannelLayout,
 }
 
+impl AudioBuffer {
+    /// Whole frames only; refused samples come back in the error.
+    pub(crate) fn new(samples: Vec<f32>, layout: ChannelLayout) -> Result<Self, LoadError> {
+        if !samples.len().is_multiple_of(layout.count()) {
+            return Err(LoadError::PartFrame(samples));
+        }
+        Ok(Self { samples, layout })
+    }
+}
+
 /// Nothing was loaded; the samples come back in it.
 #[derive(Debug, Error)]
 pub enum LoadError {
@@ -56,9 +64,9 @@ pub enum ClearError {
 
 #[derive(Debug)]
 pub struct Audio {
-    loads: Producer<(usize, Option<Arc<AudioBuffer>>)>,
+    loads: Producer<(usize, Option<AudioBuffer>)>,
     /// One per message sent: what the renderer replaced, dropped here.
-    returns: Consumer<Option<Arc<AudioBuffer>>>,
+    returns: Consumer<Option<AudioBuffer>>,
     count: usize,
     queue_length: usize,
     /// Messages sent whose replies are not yet drained. Kept at most the
@@ -69,8 +77,8 @@ pub struct Audio {
 
 impl Audio {
     fn new(
-        loads: Producer<(usize, Option<Arc<AudioBuffer>>)>,
-        returns: Consumer<Option<Arc<AudioBuffer>>>,
+        loads: Producer<(usize, Option<AudioBuffer>)>,
+        returns: Consumer<Option<AudioBuffer>>,
         count: usize,
         queue_length: usize,
     ) -> Self {
@@ -109,13 +117,10 @@ impl AudioPlace<'_> {
     /// refused load hands the samples back.
     pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {
         self.audio.drain();
-        if !samples.len().is_multiple_of(layout.count()) {
-            return Err(LoadError::PartFrame(samples));
-        }
+        let buffer = AudioBuffer::new(samples, layout)?;
         if self.audio.owed == self.audio.queue_length {
-            return Err(LoadError::QueueFull(samples));
+            return Err(LoadError::QueueFull(buffer.samples));
         }
-        let buffer = Arc::new(AudioBuffer { samples, layout });
         self.audio
             .loads
             .push((self.index, Some(buffer)))
@@ -151,15 +156,13 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
 }
 
 pub(crate) mod realtime {
-    use std::sync::Arc;
-
     use rtrb::{Consumer, Producer};
 
     use super::AudioBuffer;
 
     #[derive(Debug)]
     struct AudioPlace {
-        buffer: Option<Arc<AudioBuffer>>,
+        buffer: Option<AudioBuffer>,
     }
 
     impl AudioPlace {
@@ -167,8 +170,10 @@ pub(crate) mod realtime {
             Self { buffer: None }
         }
 
-        fn load(&mut self, buffer: Arc<AudioBuffer>) {
-            self.buffer = Some(buffer);
+        /// Hands back what it held rather than dropping it, so it is freed
+        /// on the control side.
+        fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
+            std::mem::replace(&mut self.buffer, buffer)
         }
     }
 
@@ -177,17 +182,17 @@ pub(crate) mod realtime {
         /// In `create`'s order, so a message's index names the same audio
         /// on both sides; never resized.
         audio: Box<[AudioPlace]>,
-        loads: Consumer<(usize, Option<Arc<AudioBuffer>>)>,
+        loads: Consumer<(usize, Option<AudioBuffer>)>,
         /// Never full: the control side sends only while it has room for
         /// every reply.
-        returns: Producer<Option<Arc<AudioBuffer>>>,
+        returns: Producer<Option<AudioBuffer>>,
     }
 
     impl Audio {
         pub(super) fn new(
             count: usize,
-            loads: Consumer<(usize, Option<Arc<AudioBuffer>>)>,
-            returns: Producer<Option<Arc<AudioBuffer>>>,
+            loads: Consumer<(usize, Option<AudioBuffer>)>,
+            returns: Producer<Option<AudioBuffer>>,
         ) -> Self {
             let audio = (0..count).map(|_| AudioPlace::new()).collect();
             Self {
@@ -197,21 +202,21 @@ pub(crate) mod realtime {
             }
         }
 
-        /// Takes in every buffer loaded since the last block.
+        /// Takes in every load and clear since the last block, replying to
+        /// each with what it replaced.
         pub(crate) fn receive(&mut self) {
             while let Ok((index, buffer)) = self.loads.pop() {
-                let audio = &mut self.audio[index];
-                // The control side refills an audio only once this side has
-                // dropped its buffer, so nothing is dropped here.
-                debug_assert!(audio.buffer.is_none(), "a loaded audio is refilled");
-                audio.load(buffer);
+                let replaced = self.audio[index].replace(buffer);
+                self.returns
+                    .push(replaced)
+                    .expect("the control side leaves room for every reply");
             }
         }
 
         /// `None` from the block its audio is unloaded in, so a voice of it
         /// ends before the place can be loaded again.
         pub(crate) fn buffer(&self, place: usize) -> Option<&AudioBuffer> {
-            self.audio[place].buffer.as_deref()
+            self.audio[place].buffer.as_ref()
         }
     }
 }
