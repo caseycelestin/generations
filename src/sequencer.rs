@@ -71,10 +71,7 @@ pub enum SequencerError {
     NoSuchPattern,
 }
 
-pub(crate) fn create(
-    pattern_count: usize,
-    patterns: Patterns,
-) -> (Sequencer, realtime::Sequencer) {
+pub(crate) fn create(pattern_count: usize, patterns: Patterns) -> (Sequencer, realtime::Sequencer) {
     let state = Arc::new(SequencerState::new());
     let realtime = realtime::Sequencer::new(Arc::clone(&state), patterns);
     let sequencer = Sequencer {
