@@ -244,6 +244,13 @@ pub(crate) mod realtime {
             }
         }
 
+        /// Ends every voice of `place`, once its audio is replaced: a
+        /// playhead may be past the new audio's end.
+        pub(crate) fn end(&mut self, place: usize) {
+            let first = place * self.voices_per_audio;
+            self.slots[first..first + self.voices_per_audio].fill(None);
+        }
+
         /// Adds every sounding voice into `scratch`, after `receive` and
         /// after `audio` has unloaded.
         pub(crate) fn render(&mut self, scratch: &mut [StereoSample], audio: &Audio) {

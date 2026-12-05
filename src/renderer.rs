@@ -82,7 +82,7 @@ impl Renderer {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
             let range = self.clock.advance(FrameCount(out_block.len()));
-            self.pool.receive();
+            self.pool.receive(|replaced| self.voices.end(replaced));
             self.voices.receive();
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.

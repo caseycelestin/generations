@@ -220,13 +220,15 @@ pub(crate) mod realtime {
         }
 
         /// Takes in every load and clear since the last block, replying to
-        /// each with what it replaced.
-        pub(crate) fn receive(&mut self) {
+        /// each with what it replaced. `replaced` hears each place changed,
+        /// so voices reading its old audio can end.
+        pub(crate) fn receive(&mut self, mut replaced: impl FnMut(usize)) {
             while let Ok((index, buffer)) = self.loads.pop() {
-                let replaced = self.audio[index].replace(buffer);
+                let old = self.audio[index].replace(buffer);
                 self.returns
-                    .push(replaced)
+                    .push(old)
                     .expect("the control side leaves room for every reply");
+                replaced(index);
             }
         }
 
