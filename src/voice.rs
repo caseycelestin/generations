@@ -111,14 +111,18 @@ pub(crate) fn create(config: VoicesConfig, audio_count: usize) -> (Voices, realt
 }
 
 pub(crate) mod realtime {
+    mod playhead;
+
     use rtrb::Consumer;
 
     use std::num::NonZeroU8;
 
+    use self::playhead::Playhead;
     use super::Event;
     use crate::audio::AudioBuffer;
     use crate::audio::realtime::Audio;
-    use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
+    use crate::format::{FrameCount, FramePos, StereoSample};
+    use crate::math::add;
 
     #[derive(Debug)]
     pub(crate) struct Voices {
@@ -175,7 +179,7 @@ pub(crate) mod realtime {
                     *slot = Some(Voice {
                         number,
                         started: self.started,
-                        playhead: audio.start(place),
+                        playhead: Playhead::new(audio.start(place)),
                         wait: offset - FramePos(0),
                         velocity,
                     });
@@ -201,21 +205,28 @@ pub(crate) mod realtime {
             self.slots[first..first + self.voices_per_audio].fill(None);
         }
 
-        /// Adds every sounding voice into `scratch`, after `receive` and
-        /// after `audio` has taken the block's loads and clears.
-        pub(crate) fn render(&mut self, scratch: &mut [StereoSample], audio: &Audio) {
+        /// Adds every sounding voice into `out`, after `receive` and after
+        /// `audio` has taken the block's loads and clears. `scratch` is
+        /// each voice's working space in turn, as long as `out` at least.
+        pub(crate) fn render(
+            &mut self,
+            out: &mut [StereoSample],
+            scratch: &mut [StereoSample],
+            audio: &Audio,
+        ) {
             for (place, slots) in self.slots.chunks_mut(self.voices_per_audio).enumerate() {
                 let Some(buffer) = audio.buffer(place) else {
                     // Empty: its voices end.
                     slots.fill(None);
                     continue;
                 };
-                // Once a block, so every voice of the place stops at the
-                // same frame.
+                // Once a block, so every voice of the place stops or goes
+                // back at the same frame.
+                let loop_start = audio.loop_start(place);
                 let end = audio.end(place);
                 for slot in slots.iter_mut() {
                     if let Some(voice) = slot
-                        && !voice.render(scratch, buffer, end)
+                        && !voice.render(out, scratch, buffer, loop_start, end)
                     {
                         *slot = None;
                     }
@@ -232,7 +243,7 @@ pub(crate) mod realtime {
         /// From the renderer's own count, so the lowest is the oldest to
         /// steal.
         started: u64,
-        playhead: FramePos,
+        playhead: Playhead,
         /// Frames of the next block to stay silent for before it sounds; 0
         /// once it has.
         wait: FrameCount,
@@ -240,49 +251,35 @@ pub(crate) mod realtime {
     }
 
     impl Voice {
-        /// Adds this block of it into `scratch`, up to `end` or the buffer's
-        /// end if that is sooner; false once it has ended.
+        /// Adds this block of it into `out`, up to `end` or the buffer's end
+        /// if that is sooner, going back to `loop_start` from there if
+        /// there is one; false once it has ended. `scratch` is its working
+        /// space, as long as `out` at least.
         fn render(
             &mut self,
+            out: &mut [StereoSample],
             scratch: &mut [StereoSample],
             buffer: &AudioBuffer,
+            loop_start: Option<FramePos>,
             end: FramePos,
         ) -> bool {
-            let channels = buffer.layout.count();
-            let frames = (buffer.samples.len() / channels).min(end.0);
-            // The points can be a block ahead of the buffer, so a playhead
-            // past it ends here rather than slicing backwards.
-            if self.playhead.0 >= frames {
-                return false;
-            }
             // An offset is inside its block; clamped anyway, so a bad one
             // never panics here.
-            let wait = self.wait.0.min(scratch.len());
-            let out = &mut scratch[wait..];
+            let wait = self.wait.0.min(out.len());
+            let out = &mut out[wait..];
+            self.wait = FrameCount(0);
+            let count = self
+                .playhead
+                .render(&mut scratch[..out.len()], buffer, loop_start, end);
+            let block = &mut scratch[..count.0];
             // Linear for now, so the top velocity is full level.
             let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
-            // Past its end it adds nothing.
-            let block_end = (self.playhead.0 + out.len()).min(frames);
-            let samples = &buffer.samples[self.playhead.0 * channels..block_end * channels];
-            match buffer.layout {
-                // Both sides at the voice's level.
-                ChannelLayout::Mono => {
-                    for (frame, &sample) in out.iter_mut().zip(samples) {
-                        frame[0] += sample * gain;
-                        frame[1] += sample * gain;
-                    }
-                }
-                ChannelLayout::Stereo => {
-                    let (pairs, _) = samples.as_chunks::<2>();
-                    for (frame, pair) in out.iter_mut().zip(pairs) {
-                        frame[0] += pair[0] * gain;
-                        frame[1] += pair[1] * gain;
-                    }
-                }
+            for sample in block.as_flattened_mut() {
+                *sample *= gain;
             }
-            self.playhead = FramePos(block_end);
-            self.wait = FrameCount(0);
-            block_end < frames
+            add(out, block);
+            // Short of the block, its audio ran out.
+            count.0 == out.len()
         }
     }
 }

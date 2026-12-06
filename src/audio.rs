@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
@@ -62,13 +62,15 @@ impl LoadError {
 /// One place's settings, stored by the control side and read by the
 /// renderer each block. The control side keeps the start at or before
 /// the end and the end inside the audio; a load sets them to the whole of
-/// the new audio.
+/// the new audio and turns looping off.
 #[derive(Debug)]
 pub(crate) struct AudioPlaceState {
     /// The frame a voice plays from.
     start: AtomicUsize,
     /// One past the last frame a voice plays.
     end: AtomicUsize,
+    /// Whether a voice at the end goes back to the start instead of ending.
+    looping: AtomicBool,
 }
 
 impl AudioPlaceState {
@@ -77,6 +79,7 @@ impl AudioPlaceState {
         Self {
             start: AtomicUsize::new(0),
             end: AtomicUsize::new(0),
+            looping: AtomicBool::new(false),
         }
     }
 
@@ -96,6 +99,14 @@ impl AudioPlaceState {
 
     fn set_end(&self, end: FramePos) {
         self.end.store(end.0, Ordering::Relaxed);
+    }
+
+    fn looping(&self) -> bool {
+        self.looping.load(Ordering::Relaxed)
+    }
+
+    fn set_looping(&self, looping: bool) {
+        self.looping.store(looping, Ordering::Relaxed);
     }
 }
 
@@ -230,6 +241,7 @@ impl AudioPlace<'_> {
         // audio at most.
         entry.state.set_start(FramePos(0));
         entry.state.set_end(FramePos(frames));
+        entry.state.set_looping(false);
         Ok(())
     }
 
@@ -301,6 +313,42 @@ impl AudioPlace<'_> {
         }
         entry.state.set_end(end);
         Ok(())
+    }
+
+    /// Whether a voice at the end goes back to the start instead of
+    /// ending, from the renderer's next block. Turned off, sounding voices
+    /// play out to the end.
+    ///
+    /// ```no_run
+    /// use generations::ChannelLayout;
+    ///
+    /// let generations::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     ..
+    /// } = generations::create(generations::Config::default());
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 300], ChannelLayout::Mono)?;
+    ///
+    /// // After the load, which turns it off.
+    /// audio.set_looping(true);
+    /// let place = audio.id();
+    /// control.voices().play(place)?;
+    /// // One play, round and round: the whole period is filled.
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    ///
+    /// // This time round is the voice's last. To cut it short, stop it.
+    /// control
+    ///     .audio()
+    ///     .get(0)
+    ///     .expect("still there")
+    ///     .set_looping(false);
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn set_looping(&self, looping: bool) {
+        let entry = &self.audio.entries[self.index];
+        entry.state.set_looping(looping);
     }
 }
 
@@ -393,6 +441,13 @@ pub(crate) mod realtime {
         /// buffer held now.
         pub(crate) fn end(&self, place: usize) -> FramePos {
             self.places[place].state.end()
+        }
+
+        /// The frame `place`'s voices go back to at the end: its start
+        /// while it is looping, `None` while it is not.
+        pub(crate) fn loop_start(&self, place: usize) -> Option<FramePos> {
+            let state = &self.places[place].state;
+            state.looping().then(|| state.start())
         }
     }
 

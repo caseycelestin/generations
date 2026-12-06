@@ -13,7 +13,8 @@ crate (`cargo doc --open`); how it got this way is in git.
     played and stopped through `control.voices()` by a place's
     `AudioPlaceId`, each place with voices of its own, mixed in blocks to
     a stereo main out. A place's start and end set which part of its
-    audio its voices play.
+    audio its voices play, once or, while the place is looping, round
+    and round.
   - Inputs set to capture channels through `control.inputs()`, each
     heard through the main out when monitored.
   - Recording the main out or any input, each recorder from its own tap,
@@ -156,7 +157,7 @@ might be tried again.
 - **Points are frames, checked on the control side:** a start past the
   end and an end past the audio are refused with `PointError`, so moving
   a whole region sets the far point first. A fraction of the length was
-  rejected as not exact to a frame, which a loop will need, and clamping
+  rejected as not exact to a frame, which a loop needs, and clamping
   on the audio thread for hiding a caller's mistake. The audio's length
   is kept for the check in a control-side entry beside the shared state,
   not in it: the renderer goes by the buffer it holds and must never
@@ -164,7 +165,41 @@ might be tried again.
 - **A load sets the points to the whole of the new audio and a clear to
   none,** since frames describe one sound. They are seen a block before
   the buffer at most, so a voice whose playhead is past the end or the
-  buffer ends before it reads.
+  buffer ends before it reads, or on a looping place goes back to the
+  start.
+- **Looping is a place's setting,** `set_looping` on its view and one
+  more atomic, so a pressed and a sequenced note loop alike, as with the
+  points. A voice at the end goes back to the start, and the looped part
+  is the start to the end: a loop start of its own was left until a
+  caller needs one. A load turns it off, as it resets the points.
+  Rejected: a flag on the play event, for the reason the points are not
+  there.
+- **Turning looping off is the stop that lets a voice play out:** read
+  each block, once a place, so its sounding voices reach the end and end
+  there; `stop` stays the cut. Turned on, it keeps a sounding voice
+  going. A release per voice was left out: the flag is the place's, so
+  all its voices finish together.
+- **Where a loop goes back to is read each time round,** so a moved
+  start is heard from the next pass. A looped part of no frames ends its
+  voices rather than spinning. The seam is not faded: a crossfade waits
+  for the envelope.
+- **A voice reads through a `Playhead` it holds,** which keeps the
+  position and does the going back; the voice keeps what shapes the
+  sound, its gain now and an envelope later. The playhead is handed
+  `Option<FramePos>` to go back to, `None` to end, in place of a start
+  beside a bool; the realtime `Audio` makes it from the flag and the
+  start, so voices never see the flag. Rejected: the loop written into
+  the voice's render, which grows with every stage; a reading method on
+  `AudioBuffer`, which stays plain data; and gain inside the playhead.
+- **The playhead writes a block and returns how many frames it wrote,**
+  as `Read::read` does; the voice scales those and adds them to the
+  output, and ends when the count comes back short. A bool with the rest
+  filled with silence was rejected: the voice would scale and add frames
+  that hold nothing.
+- **A voice adds straight into the output block,** with the renderer's
+  scratch as its working block, as an input uses it. Voices summed into
+  the scratch and added once was dropped, as was a second block for one
+  voice; the cost is that the voices' sum alone is nowhere to tap.
 - **A stop and an end point are ends a voice is meant to reach; a steal
   and a load or clear are not.** The first two will fade once there is
   an envelope; the others may click. No fade is built yet, so every end
@@ -338,7 +373,10 @@ might be tried again.
   size.
 - **One file per feature.** A feature's data, views and audio-thread part
   sit together; the audio-thread part in a `mod realtime`. The format is
-  one file too, and the crate is the engine, flat under `src/`.
+  one file too, and the crate is the engine, flat under `src/`. The
+  playhead is the one child module, `src/voice/realtime/playhead.rs`,
+  under the inline `mod realtime` it belongs to: the voice file keeps
+  both sides and what passes between them.
 - **Time has a type for a moment and one for a length,** in each kind:
   `FramePos` and `FrameCount` for audio time, in the format; in music
   time, in the clock, `ClockPos` and `ClockDuration` for where the clock
@@ -522,6 +560,10 @@ Not planned yet; kept so they are not forgotten.
   to its step is forgone.
 - `set_points(start, end)` moving both in one call, and the points read
   back, when a caller needs them.
+- A loop start of its own, so a voice plays in from the start and then
+  goes round a later part; a crossfade at the seam, with the envelope.
+- A place's start, end and loop start handed to a voice as one value,
+  once there are more of them than arguments read well.
 - Busses, each a new tap point; master gain and limiter.
 - A mono output device folding the stereo mix at the end (level
   undecided).
