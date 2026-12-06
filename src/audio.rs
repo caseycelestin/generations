@@ -414,6 +414,13 @@ pub(crate) mod realtime {
         pub(crate) fn end(&self, place: usize) -> FramePos {
             self.places[place].state.end()
         }
+
+        /// The frame `place`'s voices go back to at the end: its start
+        /// while it is looping, `None` while it is not.
+        pub(crate) fn loop_start(&self, place: usize) -> Option<FramePos> {
+            let state = &self.places[place].state;
+            state.looping().then(|| state.start())
+        }
     }
 
     #[derive(Debug)]

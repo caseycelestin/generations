@@ -220,12 +220,13 @@ pub(crate) mod realtime {
                     slots.fill(None);
                     continue;
                 };
-                // Once a block, so every voice of the place stops at the
-                // same frame.
+                // Once a block, so every voice of the place stops or goes
+                // back at the same frame.
+                let loop_start = audio.loop_start(place);
                 let end = audio.end(place);
                 for slot in slots.iter_mut() {
                     if let Some(voice) = slot
-                        && !voice.render(out, scratch, buffer, end)
+                        && !voice.render(out, scratch, buffer, loop_start, end)
                     {
                         *slot = None;
                     }
@@ -251,13 +252,15 @@ pub(crate) mod realtime {
 
     impl Voice {
         /// Adds this block of it into `out`, up to `end` or the buffer's end
-        /// if that is sooner; false once it has ended. `scratch` is its
-        /// working space, as long as `out` at least.
+        /// if that is sooner, going back to `loop_start` from there if
+        /// there is one; false once it has ended. `scratch` is its working
+        /// space, as long as `out` at least.
         fn render(
             &mut self,
             out: &mut [StereoSample],
             scratch: &mut [StereoSample],
             buffer: &AudioBuffer,
+            loop_start: Option<FramePos>,
             end: FramePos,
         ) -> bool {
             // An offset is inside its block; clamped anyway, so a bad one
@@ -265,7 +268,9 @@ pub(crate) mod realtime {
             let wait = self.wait.0.min(out.len());
             let out = &mut out[wait..];
             self.wait = FrameCount(0);
-            let count = self.playhead.render(&mut scratch[..out.len()], buffer, end);
+            let count = self
+                .playhead
+                .render(&mut scratch[..out.len()], buffer, loop_start, end);
             let block = &mut scratch[..count.0];
             // Linear for now, so the top velocity is full level.
             let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
