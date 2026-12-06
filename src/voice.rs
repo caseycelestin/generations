@@ -111,6 +111,8 @@ pub(crate) fn create(config: VoicesConfig, audio_count: usize) -> (Voices, realt
 }
 
 pub(crate) mod realtime {
+    mod playhead;
+
     use rtrb::Consumer;
 
     use std::num::NonZeroU8;
