@@ -80,10 +80,7 @@ impl Renderer {
                     self.voices.handle(event, &self.audio);
                 }
             }
-            // Every voice adds into scratch.
-            scratch.fill([0.0; OUTPUT_CHANNELS]);
-            self.voices.render(scratch, &self.audio);
-            add(out_block, scratch);
+            self.voices.render(out_block, scratch, &self.audio);
             for (index, input) in self.inputs.iter().enumerate() {
                 input.render(capture_block, scratch);
                 // Here, before the next input overwrites scratch.
