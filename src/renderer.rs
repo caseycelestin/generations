@@ -72,12 +72,12 @@ impl Renderer {
             let scratch = &mut self.scratch[..out_block.len()];
             let range = self.clock.advance(FrameCount(out_block.len()));
             self.audio.receive(|replaced| self.voices.end(replaced));
-            self.voices.receive();
+            self.voices.receive(&self.audio);
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.
             if let Some(range) = range {
                 for event in self.sequencer.events(range) {
-                    self.voices.handle(event);
+                    self.voices.handle(event, &self.audio);
                 }
             }
             // Every voice adds into scratch.

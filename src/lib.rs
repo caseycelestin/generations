@@ -61,12 +61,14 @@ mod renderer;
 mod sequencer;
 mod voice;
 
-pub use audio::{Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError};
+pub use audio::{Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError, PointError};
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
 };
 pub use control::Control;
-pub use format::{ChannelLayout, ChannelLayoutError, FrameCount, OUTPUT_CHANNELS, SAMPLE_RATE};
+pub use format::{
+    ChannelLayout, ChannelLayoutError, FrameCount, FramePos, OUTPUT_CHANNELS, SAMPLE_RATE,
+};
 pub use inputs::{Input, InputChannels, Inputs, InputsConfig, MAX_INPUTS};
 pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig, Track};
 pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};
@@ -359,6 +361,168 @@ mod tests {
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.25; 4 * 2]);
+    }
+
+    #[test]
+    fn a_voice_plays_from_its_places_start_to_its_end() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4]);
+        let audio = control.audio().get(0).unwrap();
+        audio.set_end(FramePos(3)).unwrap();
+        audio.set_start(FramePos(1)).unwrap();
+
+        control.voices().play(place).unwrap();
+        let mut out = vec![0.0; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.2, 0.2, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_start_at_the_end_plays_nothing() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let place = load(&mut control, 0, vec![0.5; 4]);
+        control
+            .audio()
+            .get(0)
+            .unwrap()
+            .set_start(FramePos(4))
+            .unwrap();
+
+        control.voices().play(place).unwrap();
+        let mut out = vec![0.5; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_moved_end_is_heard_on_a_sounding_voice() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
+        control.voices().play(place).unwrap();
+        renderer.render(&[], &mut [0.0; 2 * 2]);
+
+        control
+            .audio()
+            .get(0)
+            .unwrap()
+            .set_end(FramePos(3))
+            .unwrap();
+        let mut out = vec![0.0; 3 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.3, 0.3, 0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_moved_start_waits_for_the_next_play() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(one_voice_each());
+        let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
+        control.voices().play(place).unwrap();
+        renderer.render(&[], &mut [0.0; 2]);
+
+        control
+            .audio()
+            .get(0)
+            .unwrap()
+            .set_start(FramePos(4))
+            .unwrap();
+        let mut sounding = vec![0.0; 2];
+        renderer.render(&[], &mut sounding);
+        // The only voice is cut for the next play, which starts at the new
+        // start.
+        control.voices().play(place).unwrap();
+        let mut next = vec![0.0; 2];
+        renderer.render(&[], &mut next);
+
+        assert_eq!(sounding, vec![0.2, 0.2]);
+        assert_eq!(next, vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn a_load_sets_the_points_back_to_the_whole_audio() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        load(&mut control, 0, vec![0.5; 4]);
+        let audio = control.audio().get(0).unwrap();
+        audio.set_end(FramePos(2)).unwrap();
+        audio.set_start(FramePos(1)).unwrap();
+
+        let place = load(&mut control, 0, vec![0.25; 4]);
+        control.voices().play(place).unwrap();
+        let mut out = vec![0.0; 4 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.25; 4 * 2]);
+    }
+
+    #[test]
+    fn a_start_past_the_end_is_refused_from_either_side() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config::default());
+        load(&mut control, 0, vec![0.5; 4]);
+        let audio = control.audio().get(0).unwrap();
+        audio.set_end(FramePos(3)).unwrap();
+        audio.set_start(FramePos(2)).unwrap();
+
+        assert_eq!(audio.set_start(FramePos(4)), Err(PointError::StartPastEnd));
+        assert_eq!(audio.set_end(FramePos(1)), Err(PointError::StartPastEnd));
+    }
+
+    #[test]
+    fn an_end_past_the_audio_is_refused() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config::default());
+        load(&mut control, 0, vec![0.5; 4]);
+        let audio = control.audio().get(0).unwrap();
+
+        assert_eq!(audio.set_end(FramePos(5)), Err(PointError::PastAudio));
+        assert_eq!(audio.set_end(FramePos(4)), Ok(()));
+    }
+
+    #[test]
+    fn an_empty_place_takes_no_points() {
+        let Created {
+            mut control,
+            renderer: _renderer,
+            ..
+        } = create(Config::default());
+        let audio = control.audio().get(0).unwrap();
+        assert_eq!(audio.set_end(FramePos(1)), Err(PointError::PastAudio));
+        assert_eq!(audio.set_start(FramePos(1)), Err(PointError::StartPastEnd));
+
+        // The same once it is emptied.
+        load(&mut control, 0, vec![0.5; 4]);
+        let mut audio = control.audio().get(0).unwrap();
+        audio.clear().unwrap();
+        assert_eq!(audio.set_end(FramePos(1)), Err(PointError::PastAudio));
+        assert_eq!(audio.set_start(FramePos(1)), Err(PointError::StartPastEnd));
     }
 
     #[test]
