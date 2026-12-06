@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
@@ -62,13 +62,15 @@ impl LoadError {
 /// One place's settings, stored by the control side and read by the
 /// renderer each block. The control side keeps the start at or before
 /// the end and the end inside the audio; a load sets them to the whole of
-/// the new audio.
+/// the new audio and turns looping off.
 #[derive(Debug)]
 pub(crate) struct AudioPlaceState {
     /// The frame a voice plays from.
     start: AtomicUsize,
     /// One past the last frame a voice plays.
     end: AtomicUsize,
+    /// Whether a voice at the end goes back to the start instead of ending.
+    looping: AtomicBool,
 }
 
 impl AudioPlaceState {
@@ -77,6 +79,7 @@ impl AudioPlaceState {
         Self {
             start: AtomicUsize::new(0),
             end: AtomicUsize::new(0),
+            looping: AtomicBool::new(false),
         }
     }
 
@@ -96,6 +99,14 @@ impl AudioPlaceState {
 
     fn set_end(&self, end: FramePos) {
         self.end.store(end.0, Ordering::Relaxed);
+    }
+
+    fn looping(&self) -> bool {
+        self.looping.load(Ordering::Relaxed)
+    }
+
+    fn set_looping(&self, looping: bool) {
+        self.looping.store(looping, Ordering::Relaxed);
     }
 }
 
@@ -230,6 +241,7 @@ impl AudioPlace<'_> {
         // audio at most.
         entry.state.set_start(FramePos(0));
         entry.state.set_end(FramePos(frames));
+        entry.state.set_looping(false);
         Ok(())
     }
 
@@ -301,6 +313,14 @@ impl AudioPlace<'_> {
         }
         entry.state.set_end(end);
         Ok(())
+    }
+
+    /// Whether a voice at the end goes back to the start instead of
+    /// ending, from the renderer's next block. Turned off, sounding voices
+    /// play out to the end.
+    pub fn set_looping(&self, looping: bool) {
+        let entry = &self.audio.entries[self.index];
+        entry.state.set_looping(looping);
     }
 }
 
