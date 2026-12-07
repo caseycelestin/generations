@@ -45,11 +45,11 @@ drains. A clock and a step sequencer play patterns of loaded audio in a
 loop. The crate itself needs no audio device. Nothing is stored on disk
 and nothing prints yet, so generations are not recorded.
 
-- [docs/roadmap.md](docs/roadmap.md): the plan as it stands and the
+- [engine/docs/roadmap.md](engine/docs/roadmap.md): the plan as it stands and the
   decisions that shape it.
-- [docs/decisions.md](docs/decisions.md): how the engine reached its
+- [engine/docs/decisions.md](engine/docs/decisions.md): how the engine reached its
   shape, written once as of November 2026.
-- [docs/style.md](docs/style.md): how a module is laid out.
+- [engine/docs/style.md](engine/docs/style.md): how a module is laid out.
 - `cargo doc --open`: the architecture.
 
 ## Building
