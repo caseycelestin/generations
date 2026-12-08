@@ -23,10 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     } = engine::create(engine::Config {
         audio: engine::AudioConfig {
             count: 1,
-            voices: engine::VoicesConfig {
-                per_audio: 2,
-                ..engine::VoicesConfig::default()
-            },
+            voices_per_audio: 2,
             ..engine::AudioConfig::default()
         },
         ..engine::Config::default()

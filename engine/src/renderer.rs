@@ -121,7 +121,7 @@ fn blocks<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{AudioConfig, AudioPlaceId, VoiceId, VoicesConfig};
+    use crate::audio::{AudioConfig, AudioPlaceId, VoiceId};
     use crate::format::{ChannelLayout, FramePos};
     use crate::{Config, Control, Created, create};
 
@@ -133,10 +133,7 @@ mod tests {
         } = create(Config {
             audio: AudioConfig {
                 count: places,
-                voices: VoicesConfig {
-                    per_audio: 1,
-                    ..VoicesConfig::default()
-                },
+                voices_per_audio: 1,
                 ..AudioConfig::default()
             },
             ..Config::default()

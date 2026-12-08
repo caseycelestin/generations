@@ -239,7 +239,7 @@ mod tests {
         // The renderer never runs, so no load is answered.
         let Created { mut app, .. } = create();
         let mut track = app.track(0).unwrap();
-        let waiting = engine::Config::default().audio.queue_length;
+        let waiting = engine::Config::default().audio.load_queue_length;
         for _ in 0..waiting {
             track.load(&path).unwrap();
         }

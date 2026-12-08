@@ -23,8 +23,11 @@ pub struct AudioConfig {
     pub count: usize,
     /// Loads and clears sent whose replies the control side has not yet
     /// taken back; in practice, those sent within one block.
-    pub queue_length: usize,
-    pub voices: VoicesConfig,
+    pub load_queue_length: usize,
+    /// Plays and stops that can wait between two blocks.
+    pub event_queue_length: usize,
+    /// Voices each audio place has of its own. Above zero.
+    pub voices_per_audio: usize,
 }
 
 /// Small sizes for tests and examples: a little loaded audio.
@@ -32,44 +35,27 @@ impl Default for AudioConfig {
     fn default() -> Self {
         Self {
             count: 8,
-            queue_length: 8,
-            voices: VoicesConfig::default(),
-        }
-    }
-}
-
-/// Fixed for the run.
-#[derive(Debug, Clone, Copy)]
-pub struct VoicesConfig {
-    /// Voices each audio place has of its own. Above zero.
-    pub per_audio: usize,
-    /// Plays and stops that can wait between two blocks.
-    pub queue_length: usize,
-}
-
-impl Default for VoicesConfig {
-    fn default() -> Self {
-        Self {
-            per_audio: 4,
-            queue_length: 256,
+            load_queue_length: 8,
+            event_queue_length: 256,
+            voices_per_audio: 4,
         }
     }
 }
 
 pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
     assert!(
-        config.voices.per_audio > 0,
+        config.voices_per_audio > 0,
         "an audio needs at least one voice"
     );
     let count = config.count;
-    let (load_sender, load_receiver) = loading::create(config.queue_length);
-    let (event_sender, event_receiver) = events::create(config.voices.queue_length);
+    let (load_sender, load_receiver) = loading::create(config.load_queue_length);
+    let (event_sender, event_receiver) = events::create(config.event_queue_length);
     let states = state::create(count);
     let realtime = Audio::new(
         states.clone(),
         load_receiver,
         event_receiver,
-        config.voices.per_audio,
+        config.voices_per_audio,
     );
     let control = AudioHandle::new(load_sender, event_sender, states);
     (control, realtime)

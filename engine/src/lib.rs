@@ -59,7 +59,7 @@ mod sequencer;
 pub use audio::events::VoiceError;
 pub use audio::{
     AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, PointError,
-    VoiceId, VoicesConfig,
+    VoiceId,
 };
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
@@ -114,7 +114,7 @@ pub struct Created {
 ///
 /// # Panics
 ///
-/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.audio.voices.per_audio`
+/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.audio.voices_per_audio`
 /// is zero, or `config.patterns` has a step length or a step count not
 /// above zero, or more notes than 65,535.
 pub fn create(config: Config) -> Created {
@@ -189,10 +189,7 @@ mod tests {
     fn voices_each(count: usize) -> Config {
         Config {
             audio: AudioConfig {
-                voices: VoicesConfig {
-                    per_audio: count,
-                    ..VoicesConfig::default()
-                },
+                voices_per_audio: count,
                 ..AudioConfig::default()
             },
             ..Config::default()
@@ -663,7 +660,7 @@ mod tests {
     fn queue_of(queue_length: usize) -> Config {
         Config {
             audio: AudioConfig {
-                queue_length,
+                load_queue_length: queue_length,
                 ..AudioConfig::default()
             },
             ..Config::default()
