@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+app = { path = "../app" }
 # master for duplex streams, which 0.18.2 lacks; the same revision as the engine's examples
 cpal = { git = "https://github.com/RustAudio/cpal", rev = "40ff3adea81757326debba6b2befb747a6699d50" }
 eframe = "0.38.0"

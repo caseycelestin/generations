@@ -8,20 +8,21 @@ mod device;
 use device::{Device, Stream};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    // Silence until there is a renderer to hand the periods to.
+    let app::Created { app, mut renderer } = app::create();
     let device = Device::default_duplex()?;
-    let stream = device.start(|_capture, out| out.fill(0.0))?;
+    let stream = device.start(move |capture, out| renderer.render(capture, out))?;
     let options = eframe::NativeOptions::default();
     eframe::run_native(
         "generations",
         options,
-        Box::new(|_| Ok(Box::new(Desktop { stream }))),
+        Box::new(|_| Ok(Box::new(Desktop { app, stream }))),
     )?;
     Ok(())
 }
 
 /// The window's state, drawn again on every repaint.
 struct Desktop {
+    app: app::App,
     /// Kept so the audio keeps running: dropping it stops the stream.
     stream: Stream,
 }
