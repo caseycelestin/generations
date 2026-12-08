@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::thread::{self, sleep};
 use std::time::Duration;
 
-use generations::{ChannelLayout, InputChannels, SAMPLE_RATE, Tap};
+use engine::{ChannelLayout, InputChannels, SAMPLE_RATE, Tap};
 
 mod device;
 use device::Device;
@@ -18,21 +18,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // One input, one recorder whose ring holds half a second, and room for
     // the recording played back.
-    let generations::Created {
+    let engine::Created {
         mut control,
         mut renderer,
         mut recordings,
-    } = generations::create(generations::Config {
-        inputs: generations::InputsConfig { count: 1 },
-        audio: generations::AudioConfig {
+    } = engine::create(engine::Config {
+        inputs: engine::InputsConfig { count: 1 },
+        audio: engine::AudioConfig {
             count: 1,
-            ..generations::AudioConfig::default()
+            ..engine::AudioConfig::default()
         },
-        recorders: generations::RecordersConfig {
+        recorders: engine::RecordersConfig {
             count: 1,
-            queue_length: generations::FrameCount(SAMPLE_RATE as usize / 2),
+            queue_length: engine::FrameCount(SAMPLE_RATE as usize / 2),
         },
-        ..generations::Config::default()
+        ..engine::Config::default()
     });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;
 

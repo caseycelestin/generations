@@ -202,13 +202,13 @@ impl AudioPlace<'_> {
     /// refused load hands the samples back.
     ///
     /// ```no_run
-    /// use generations::ChannelLayout;
+    /// use engine::ChannelLayout;
     ///
-    /// let generations::Created {
+    /// let engine::Created {
     ///     mut control,
     ///     mut renderer,
     ///     ..
-    /// } = generations::create(generations::Config::default());
+    /// } = engine::create(engine::Config::default());
     /// let mut audio = control.audio().get(0).expect("the default has 8 places");
     /// audio.load(vec![0.5; 48_000], ChannelLayout::Mono)?;
     /// let place = audio.id();
@@ -266,13 +266,13 @@ impl AudioPlace<'_> {
     /// The frame voices started from now on play from; at most the end.
     ///
     /// ```no_run
-    /// use generations::{ChannelLayout, FramePos};
+    /// use engine::{ChannelLayout, FramePos};
     ///
-    /// let generations::Created {
+    /// let engine::Created {
     ///     mut control,
     ///     mut renderer,
     ///     ..
-    /// } = generations::create(generations::Config::default());
+    /// } = engine::create(engine::Config::default());
     /// let mut audio = control.audio().get(0).expect("the default has 8 places");
     /// audio.load(vec![0.5; 48_000], ChannelLayout::Mono)?;
     ///
@@ -320,13 +320,13 @@ impl AudioPlace<'_> {
     /// play out to the end.
     ///
     /// ```no_run
-    /// use generations::ChannelLayout;
+    /// use engine::ChannelLayout;
     ///
-    /// let generations::Created {
+    /// let engine::Created {
     ///     mut control,
     ///     mut renderer,
     ///     ..
-    /// } = generations::create(generations::Config::default());
+    /// } = engine::create(engine::Config::default());
     /// let mut audio = control.audio().get(0).expect("the default has 8 places");
     /// audio.load(vec![0.5; 300], ChannelLayout::Mono)?;
     ///

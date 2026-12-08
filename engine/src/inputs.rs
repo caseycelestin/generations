@@ -81,16 +81,16 @@ impl Inputs {
     /// `None` past the last input.
     ///
     /// ```no_run
-    /// use generations::InputChannels;
+    /// use engine::InputChannels;
     ///
     /// // A mono device, with one input.
-    /// let generations::Created {
+    /// let engine::Created {
     ///     mut control,
     ///     mut renderer,
     ///     ..
-    /// } = generations::create(generations::Config {
-    ///     inputs: generations::InputsConfig { count: 1 },
-    ///     ..generations::Config::default()
+    /// } = engine::create(engine::Config {
+    ///     inputs: engine::InputsConfig { count: 1 },
+    ///     ..engine::Config::default()
     /// });
     /// let input = control.inputs().get(0).expect("one input");
     /// // Mono: the same channel on both sides.

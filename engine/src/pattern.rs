@@ -121,14 +121,14 @@ impl Patterns {
     /// ```no_run
     /// use std::num::NonZeroU8;
     ///
-    /// use generations::ChannelLayout;
+    /// use engine::ChannelLayout;
     ///
-    /// let generations::Created {
+    /// let engine::Created {
     ///     mut control,
     ///     renderer: _renderer,
     ///     ..
     /// } =
-    ///     generations::create(generations::Config::default());
+    ///     engine::create(engine::Config::default());
     /// // Loaded first: a view borrows `control` until it is dropped.
     /// let mut audio = control.audio().get(0).expect("the default has 8 places");
     /// audio.load(vec![0.5; 4_800], ChannelLayout::Mono)?;

@@ -199,13 +199,13 @@ impl ClockState {
 /// Every change is heard from the renderer's next block.
 ///
 /// ```no_run
-/// use generations::Tempo;
+/// use engine::Tempo;
 ///
-/// let generations::Created {
+/// let engine::Created {
 ///     control,
 ///     mut renderer,
 ///     ..
-/// } = generations::create(generations::Config::default());
+/// } = engine::create(engine::Config::default());
 /// let clock = control.clock();
 /// // Set before the start, so the first block runs at it.
 /// clock.set_tempo(Tempo::new(90.0)?);
