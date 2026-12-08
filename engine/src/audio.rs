@@ -2,7 +2,6 @@ mod buffer;
 pub(crate) mod events;
 mod loading;
 mod place;
-mod state;
 
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;

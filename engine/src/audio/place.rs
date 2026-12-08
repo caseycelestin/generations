@@ -1,17 +1,18 @@
 //! One audio place as each side keeps it: the control side's record of it,
 //! and the audio thread's audio and the voices playing it.
 
+mod state;
 mod voice;
 
 use std::sync::Arc;
 
 use thiserror::Error;
 
+use self::state::AudioPlaceState;
 use self::voice::Voice;
 use super::VoiceId;
 use super::buffer::AudioBuffer;
 use super::events::Play;
-use super::state::AudioPlaceState;
 use crate::format::{FrameCount, FramePos, StereoSample};
 
 /// For each of `count` places, the control side's end and the audio
