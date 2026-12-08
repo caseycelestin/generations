@@ -3,27 +3,9 @@ mod playhead;
 use std::num::NonZeroU8;
 
 use self::playhead::Playhead;
-use super::buffer::AudioBuffer;
+use crate::audio::buffer::AudioBuffer;
 use crate::format::{FrameCount, FramePos, StereoSample};
 use crate::math::add;
-
-/// Fixed for the run.
-#[derive(Debug, Clone, Copy)]
-pub struct VoicesConfig {
-    /// Voices each audio place has of its own. Above zero.
-    pub per_audio: usize,
-    /// Plays and stops that can wait between two blocks.
-    pub queue_length: usize,
-}
-
-impl Default for VoicesConfig {
-    fn default() -> Self {
-        Self {
-            per_audio: 4,
-            queue_length: 256,
-        }
-    }
-}
 
 /// A sounding voice, on the audio thread only; a free slot holds none.
 #[derive(Debug, Clone, Copy)]

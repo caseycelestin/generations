@@ -121,8 +121,7 @@ fn blocks<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::voice::VoicesConfig;
-    use crate::audio::{AudioConfig, AudioPlaceId, VoiceId};
+    use crate::audio::{AudioConfig, AudioPlaceId, VoiceId, VoicesConfig};
     use crate::format::{ChannelLayout, FramePos};
     use crate::{Config, Control, Created, create};
 

@@ -57,10 +57,9 @@ mod renderer;
 mod sequencer;
 
 pub use audio::events::VoiceError;
-pub use audio::voice::VoicesConfig;
 pub use audio::{
     AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, PointError,
-    VoiceId,
+    VoiceId, VoicesConfig,
 };
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,

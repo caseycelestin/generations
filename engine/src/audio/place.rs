@@ -1,0 +1,95 @@
+//! One audio place on the audio thread: its audio and the voices playing it.
+
+mod voice;
+
+use std::sync::Arc;
+
+use self::voice::Voice;
+use super::VoiceId;
+use super::buffer::AudioBuffer;
+use super::events::Play;
+use super::state::AudioPlaceState;
+use crate::format::StereoSample;
+
+/// One place on the audio thread: its audio and the voices playing it.
+#[derive(Debug)]
+pub(super) struct AudioPlace {
+    buffer: Option<AudioBuffer>,
+    state: Arc<AudioPlaceState>,
+    /// A free slot holds none; never resized.
+    voices: Box<[Option<Voice>]>,
+    /// Voices started here so far, each stamped with it as its age.
+    started: u64,
+}
+
+impl AudioPlace {
+    pub(super) fn new(state: Arc<AudioPlaceState>, voice_count: usize) -> Self {
+        Self {
+            buffer: None,
+            state,
+            voices: vec![None; voice_count].into_boxed_slice(),
+            started: 0,
+        }
+    }
+
+    /// Hands back what it held rather than dropping it, so it is freed
+    /// on the control side. Ends its voices: a playhead may be past
+    /// the new audio's end.
+    pub(super) fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
+        self.voices.fill(None);
+        std::mem::replace(&mut self.buffer, buffer)
+    }
+
+    /// Starts a voice at the place's start as it is now.
+    pub(super) fn play(&mut self, play: Play) {
+        // `None` sorts first, so a free slot is taken; with none free
+        // the oldest is cut, since a play must sound.
+        let slot = self
+            .voices
+            .iter_mut()
+            .min_by_key(|slot| slot.map(|voice| voice.started))
+            .expect("an audio has at least one voice");
+        let start = self.state.start();
+        *slot = Some(Voice::new(
+            play.number,
+            self.started,
+            start,
+            play.offset,
+            play.velocity,
+        ));
+        self.started += 1;
+    }
+
+    /// Adds each of its sounding voices into `out`. `scratch` is each
+    /// voice's working space in turn, as long as `out` at least.
+    pub(super) fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
+        let Some(buffer) = &self.buffer else {
+            // Empty: its voices end.
+            self.voices.fill(None);
+            return;
+        };
+        // Once a block, so every voice of the place stops or goes back
+        // at the same frame.
+        let loop_start = self.state.looping().then(|| self.state.start());
+        let end = self.state.end();
+        for slot in self.voices.iter_mut() {
+            if let Some(voice) = slot
+                && !voice.render(out, scratch, buffer, loop_start, end)
+            {
+                *slot = None;
+            }
+        }
+    }
+
+    /// Ends the voice `id` names; nothing once it has ended or been
+    /// stolen.
+    pub(super) fn stop(&mut self, id: VoiceId) {
+        let playing = self
+            .voices
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
+        if let Some(slot) = playing {
+            *slot = None;
+        }
+    }
+}
