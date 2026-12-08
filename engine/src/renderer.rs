@@ -2,6 +2,7 @@
 //! output. An offline bounce runs the same code with no deadline.
 
 use crate::audio::realtime::Audio;
+use crate::audio::voice::realtime::Voices;
 use crate::clock::realtime::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::InputId;
@@ -10,7 +11,6 @@ use crate::math::{add, hard_clip};
 use crate::recording::Tap;
 use crate::recording::realtime::Recorders;
 use crate::sequencer::realtime::Sequencer;
-use crate::voice::realtime::Voices;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
@@ -127,9 +127,9 @@ fn blocks<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::voice::{VoiceId, VoicesConfig};
     use crate::audio::{AudioConfig, AudioPlaceId};
     use crate::format::{ChannelLayout, FramePos};
-    use crate::voice::{VoiceId, VoicesConfig};
     use crate::{Config, Control, Created, create};
 
     /// A renderer with room for `places` loaded audio of one voice each,

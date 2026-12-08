@@ -28,8 +28,8 @@ impl Default for VoicesConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VoiceId {
     /// The place it plays, so a lookup scans only that place's voices.
-    place: usize,
-    number: u32,
+    pub(super) place: usize,
+    pub(super) number: u32,
 }
 
 /// What voices are asked to do, by the control side or the sequencer, in

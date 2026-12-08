@@ -1,10 +1,10 @@
 use crate::audio::Audio;
+use crate::audio::voice::Voices;
 use crate::clock::Clock;
 use crate::inputs::Inputs;
 use crate::pattern::Patterns;
 use crate::recording::Recorders;
 use crate::sequencer::Sequencer;
-use crate::voice::Voices;
 
 /// One per renderer; an app shares it its own way. Everything done here or
 /// on a view takes effect at the renderer's next block.

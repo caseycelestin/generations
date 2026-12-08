@@ -1,9 +1,13 @@
+pub(crate) mod voice;
+
+use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
+use self::voice::{Event, VoiceError, VoiceId, VoicesConfig};
 use crate::format::{ChannelLayout, FrameCount, FramePos};
 
 /// Fixed for the run.
@@ -14,6 +18,7 @@ pub struct AudioConfig {
     /// Loads and clears sent whose replies the control side has not yet
     /// taken back; in practice, those sent within one block.
     pub queue_length: usize,
+    pub voices: VoicesConfig,
 }
 
 /// Small sizes for tests and examples: a little loaded audio.
@@ -22,6 +27,7 @@ impl Default for AudioConfig {
         Self {
             count: 8,
             queue_length: 8,
+            voices: VoicesConfig::default(),
         }
     }
 }
@@ -115,6 +121,11 @@ pub struct Audio {
     loads: Producer<(usize, Option<AudioBuffer>)>,
     /// One per message sent: what the renderer replaced, dropped here.
     returns: Consumer<Option<AudioBuffer>>,
+    /// Plays and stops, for every place.
+    commands: Producer<Event>,
+    /// The last play's number, 0 before any, so no id is 0. One count for
+    /// every place, so a stop sent to the wrong place matches nothing.
+    played: u32,
     /// By index, the same on both sides.
     entries: Box<[AudioPlaceEntry]>,
     queue_length: usize,
@@ -128,6 +139,7 @@ impl Audio {
     fn new(
         loads: Producer<(usize, Option<AudioBuffer>)>,
         returns: Consumer<Option<AudioBuffer>>,
+        commands: Producer<Event>,
         states: Box<[Arc<AudioPlaceState>]>,
         queue_length: usize,
     ) -> Self {
@@ -135,6 +147,8 @@ impl Audio {
         Self {
             loads,
             returns,
+            commands,
+            played: 0,
             entries,
             queue_length,
             owed: 0,
@@ -350,6 +364,39 @@ impl AudioPlace<'_> {
         let entry = &self.audio.entries[self.index];
         entry.state.set_looping(looping);
     }
+
+    /// Starts a voice of this place from the renderer's next block.
+    pub fn play(&mut self) -> Result<VoiceId, VoiceError> {
+        // Past `u32::MAX` it starts again at 1, since 0 is never an id.
+        let number = self.audio.played.wrapping_add(1).max(1);
+        let id = VoiceId {
+            place: self.index,
+            number,
+        };
+        // Played now: from the block's first frame, at full velocity.
+        let event = Event::Play {
+            place: self.index,
+            number,
+            offset: FramePos(0),
+            velocity: NonZeroU8::MAX,
+        };
+        self.audio
+            .commands
+            .push(event)
+            .map_err(|_| VoiceError::QueueFull)?;
+        // Counted only once sent, so a refused play uses no number.
+        self.audio.played = number;
+        Ok(id)
+    }
+
+    /// Does nothing once the voice has ended or been stolen, so a stale id
+    /// never stops a newer voice.
+    pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
+        self.audio
+            .commands
+            .push(Event::Stop(id))
+            .map_err(|_| VoiceError::QueueFull)
+    }
 }
 
 /// Nothing was cleared; the place is as it was.
@@ -372,11 +419,19 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
     let count = config.count;
     let (loads_control, loads_realtime) = RingBuffer::new(config.queue_length);
     let (returns_realtime, returns_control) = RingBuffer::new(config.queue_length);
+    let (commands_control, commands_realtime) =
+        RingBuffer::<Event>::new(config.voices.queue_length);
     let states: Box<[Arc<AudioPlaceState>]> = (0..count)
         .map(|_| Arc::new(AudioPlaceState::new()))
         .collect();
     let realtime = realtime::Audio::new(states.clone(), loads_realtime, returns_realtime);
-    let control = Audio::new(loads_control, returns_control, states, config.queue_length);
+    let control = Audio::new(
+        loads_control,
+        returns_control,
+        commands_control,
+        states,
+        config.queue_length,
+    );
     (control, realtime)
 }
 

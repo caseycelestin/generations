@@ -55,8 +55,8 @@ mod pattern;
 mod recording;
 mod renderer;
 mod sequencer;
-mod voice;
 
+pub use audio::voice::{VoiceError, VoiceId, Voices, VoicesConfig};
 pub use audio::{Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError, PointError};
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
@@ -70,7 +70,6 @@ pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig,
 pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::Sequencer;
-pub use voice::{VoiceError, VoiceId, Voices, VoicesConfig};
 
 use renderer::RendererParts;
 
@@ -129,7 +128,7 @@ pub fn create(config: Config) -> Created {
     let (inputs_control, inputs_realtime) = inputs::create(inputs);
     let (audio_control, audio_realtime) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
-    let (voices_control, voices_realtime) = voice::create(voices, audio.count);
+    let (voices_control, voices_realtime) = audio::voice::create(voices, audio.count);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     let (sequencer_control, sequencer_realtime) = sequencer::create(patterns_realtime);
     Created {
