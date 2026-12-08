@@ -6,3 +6,5 @@ publish = false
 
 [dependencies]
 engine = { path = "../engine" }
+hound = "3.5.1"
+thiserror = "2"

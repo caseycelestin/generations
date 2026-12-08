@@ -3,6 +3,8 @@
 //! The app opens no audio device. [`create`] hands back the renderer for
 //! the caller to drive, from a device or from a test.
 
+mod decode;
+
 use engine::{Control, Renderer};
 
 /// What [`create`] makes, each part for the thread that owns it.
