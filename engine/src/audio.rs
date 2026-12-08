@@ -394,7 +394,7 @@ pub(crate) mod realtime {
 
     use super::events::{Event, EventReceiver, Play};
     use super::loading::LoadReceiver;
-    use super::voice::realtime::Voice;
+    use super::voice::Voice;
     use super::{AudioBuffer, AudioPlaceState, VoiceId};
     use crate::format::StereoSample;
 

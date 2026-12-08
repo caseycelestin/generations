@@ -1,3 +1,12 @@
+mod playhead;
+
+use std::num::NonZeroU8;
+
+use self::playhead::Playhead;
+use crate::audio::AudioBuffer;
+use crate::format::{FrameCount, FramePos, StereoSample};
+use crate::math::add;
+
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct VoicesConfig {
@@ -16,79 +25,68 @@ impl Default for VoicesConfig {
     }
 }
 
-pub(crate) mod realtime {
-    mod playhead;
+/// A sounding voice, on the audio thread only; a free slot holds none.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Voice {
+    /// Its id's number, which a stop must match.
+    pub(super) number: u32,
+    /// From the renderer's own count, so the lowest is the oldest to
+    /// steal.
+    pub(super) started: u64,
+    playhead: Playhead,
+    /// Frames of the next block to stay silent for before it sounds; 0
+    /// once it has.
+    wait: FrameCount,
+    velocity: NonZeroU8,
+}
 
-    use std::num::NonZeroU8;
-
-    use self::playhead::Playhead;
-    use crate::audio::AudioBuffer;
-    use crate::format::{FrameCount, FramePos, StereoSample};
-    use crate::math::add;
-
-    /// A sounding voice; a free slot holds none.
-    #[derive(Debug, Clone, Copy)]
-    pub(crate) struct Voice {
-        /// Its id's number, which a stop must match.
-        pub(crate) number: u32,
-        /// From the renderer's own count, so the lowest is the oldest to
-        /// steal.
-        pub(crate) started: u64,
-        playhead: Playhead,
-        /// Frames of the next block to stay silent for before it sounds; 0
-        /// once it has.
-        wait: FrameCount,
+impl Voice {
+    /// Sounds from `start` in its audio, `offset` frames into the next
+    /// block.
+    pub(super) fn new(
+        number: u32,
+        started: u64,
+        start: FramePos,
+        offset: FramePos,
         velocity: NonZeroU8,
+    ) -> Self {
+        Self {
+            number,
+            started,
+            playhead: Playhead::new(start),
+            wait: offset - FramePos(0),
+            velocity,
+        }
     }
 
-    impl Voice {
-        /// Sounds from `start` in its audio, `offset` frames into the next
-        /// block.
-        pub(crate) fn new(
-            number: u32,
-            started: u64,
-            start: FramePos,
-            offset: FramePos,
-            velocity: NonZeroU8,
-        ) -> Self {
-            Self {
-                number,
-                started,
-                playhead: Playhead::new(start),
-                wait: offset - FramePos(0),
-                velocity,
-            }
+    /// Adds this block of it into `out`, up to `end` or the buffer's end
+    /// if that is sooner, going back to `loop_start` from there if
+    /// there is one; false once it has ended. `scratch` is its working
+    /// space, as long as `out` at least.
+    pub(super) fn render(
+        &mut self,
+        out: &mut [StereoSample],
+        scratch: &mut [StereoSample],
+        buffer: &AudioBuffer,
+        loop_start: Option<FramePos>,
+        end: FramePos,
+    ) -> bool {
+        // An offset is inside its block; clamped anyway, so a bad one
+        // never panics here.
+        let wait = self.wait.0.min(out.len());
+        let out = &mut out[wait..];
+        self.wait = FrameCount(0);
+        let count = self
+            .playhead
+            .render(&mut scratch[..out.len()], buffer, loop_start, end);
+        let block = &mut scratch[..count.0];
+        // Linear for now, so the top velocity is full level.
+        let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
+        for sample in block.as_flattened_mut() {
+            *sample *= gain;
         }
-
-        /// Adds this block of it into `out`, up to `end` or the buffer's end
-        /// if that is sooner, going back to `loop_start` from there if
-        /// there is one; false once it has ended. `scratch` is its working
-        /// space, as long as `out` at least.
-        pub(crate) fn render(
-            &mut self,
-            out: &mut [StereoSample],
-            scratch: &mut [StereoSample],
-            buffer: &AudioBuffer,
-            loop_start: Option<FramePos>,
-            end: FramePos,
-        ) -> bool {
-            // An offset is inside its block; clamped anyway, so a bad one
-            // never panics here.
-            let wait = self.wait.0.min(out.len());
-            let out = &mut out[wait..];
-            self.wait = FrameCount(0);
-            let count = self
-                .playhead
-                .render(&mut scratch[..out.len()], buffer, loop_start, end);
-            let block = &mut scratch[..count.0];
-            // Linear for now, so the top velocity is full level.
-            let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
-            for sample in block.as_flattened_mut() {
-                *sample *= gain;
-            }
-            add(out, block);
-            // Short of the block, its audio ran out.
-            count.0 == out.len()
-        }
+        add(out, block);
+        // Short of the block, its audio ran out.
+        count.0 == out.len()
     }
 }
