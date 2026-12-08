@@ -32,19 +32,23 @@ pub struct VoiceId {
     pub(super) number: u32,
 }
 
+/// One voice to start.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Play {
+    /// The place to play.
+    pub(crate) place: usize,
+    /// 0 for a voice no id names, so no stop matches it.
+    pub(crate) number: u32,
+    /// From the block's first frame.
+    pub(crate) offset: FramePos,
+    pub(crate) velocity: NonZeroU8,
+}
+
 /// What voices are asked to do, by the control side or the sequencer, in
 /// the order asked.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Event {
-    Play {
-        /// The place to play.
-        place: usize,
-        /// 0 for a voice no id names, so no stop matches it.
-        number: u32,
-        /// From the block's first frame.
-        offset: FramePos,
-        velocity: NonZeroU8,
-    },
+    Play(Play),
     Stop(VoiceId),
 }
 
@@ -64,12 +68,12 @@ impl Voices {
             number,
         };
         // Played now: from the block's first frame, at full velocity.
-        let event = Event::Play {
+        let event = Event::Play(Play {
             place: place.index(),
             number,
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
-        };
+        });
         self.producer
             .push(event)
             .map_err(|_| VoiceError::QueueFull)?;
@@ -118,7 +122,7 @@ pub(crate) mod realtime {
     use std::num::NonZeroU8;
 
     use self::playhead::Playhead;
-    use super::Event;
+    use super::{Event, Play};
     use crate::audio::AudioBuffer;
     use crate::audio::realtime::Audio;
     use crate::format::{FrameCount, FramePos, StereoSample};
@@ -161,12 +165,12 @@ pub(crate) mod realtime {
         /// at its place's start as it is now.
         pub(crate) fn handle(&mut self, event: Event, audio: &Audio) {
             match event {
-                Event::Play {
+                Event::Play(Play {
                     place,
                     number,
                     offset,
                     velocity,
-                } => {
+                }) => {
                     let first = place * self.voices_per_audio;
                     let slots = &mut self.slots[first..first + self.voices_per_audio];
                     // `None` sorts first, so a free slot is taken; with
@@ -237,12 +241,12 @@ pub(crate) mod realtime {
 
     /// A sounding voice; a free slot holds none.
     #[derive(Debug, Clone, Copy)]
-    struct Voice {
+    pub(crate) struct Voice {
         /// Its id's number, which a stop must match.
-        number: u32,
+        pub(crate) number: u32,
         /// From the renderer's own count, so the lowest is the oldest to
         /// steal.
-        started: u64,
+        pub(crate) started: u64,
         playhead: Playhead,
         /// Frames of the next block to stay silent for before it sounds; 0
         /// once it has.
@@ -251,6 +255,24 @@ pub(crate) mod realtime {
     }
 
     impl Voice {
+        /// Sounds from `start` in its audio, `offset` frames into the next
+        /// block.
+        pub(crate) fn new(
+            number: u32,
+            started: u64,
+            start: FramePos,
+            offset: FramePos,
+            velocity: NonZeroU8,
+        ) -> Self {
+            Self {
+                number,
+                started,
+                playhead: Playhead::new(start),
+                wait: offset - FramePos(0),
+                velocity,
+            }
+        }
+
         /// Adds this block of it into `out`, up to `end` or the buffer's end
         /// if that is sooner, going back to `loop_start` from there if
         /// there is one; false once it has ended. `scratch` is its working

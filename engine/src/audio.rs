@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
-use self::voice::{Event, VoiceError, VoiceId, VoicesConfig};
+use self::voice::{Event, Play, VoiceError, VoiceId, VoicesConfig};
 use crate::format::{ChannelLayout, FrameCount, FramePos};
 
 /// Fixed for the run.
@@ -374,12 +374,12 @@ impl AudioPlace<'_> {
             number,
         };
         // Played now: from the block's first frame, at full velocity.
-        let event = Event::Play {
+        let event = Event::Play(Play {
             place: self.index,
             number,
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
-        };
+        });
         self.audio
             .commands
             .push(event)
@@ -424,7 +424,13 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
     let states: Box<[Arc<AudioPlaceState>]> = (0..count)
         .map(|_| Arc::new(AudioPlaceState::new()))
         .collect();
-    let realtime = realtime::Audio::new(states.clone(), loads_realtime, returns_realtime);
+    let realtime = realtime::Audio::new(
+        states.clone(),
+        loads_realtime,
+        returns_realtime,
+        commands_realtime,
+        config.voices.per_audio,
+    );
     let control = Audio::new(
         loads_control,
         returns_control,
@@ -440,6 +446,8 @@ pub(crate) mod realtime {
 
     use rtrb::{Consumer, Producer};
 
+    use super::voice::realtime::Voice;
+    use super::voice::{Event, Play, VoiceId};
     use super::{AudioBuffer, AudioPlaceState};
     use crate::format::FramePos;
 
@@ -452,6 +460,8 @@ pub(crate) mod realtime {
         /// Never full: the control side sends only while it has room for
         /// every reply.
         returns: Producer<Option<AudioBuffer>>,
+        /// Plays and stops, for every place.
+        commands: Consumer<Event>,
     }
 
     impl Audio {
@@ -459,18 +469,25 @@ pub(crate) mod realtime {
             states: Box<[Arc<AudioPlaceState>]>,
             loads: Consumer<(usize, Option<AudioBuffer>)>,
             returns: Producer<Option<AudioBuffer>>,
+            commands: Consumer<Event>,
+            voices_per_audio: usize,
         ) -> Self {
-            let places = states.into_iter().map(AudioPlace::new).collect();
+            let places = states
+                .into_iter()
+                .map(|state| AudioPlace::new(state, voices_per_audio))
+                .collect();
             Self {
                 places,
                 loads,
                 returns,
+                commands,
             }
         }
 
         /// Takes in every load and clear since the last block, replying to
-        /// each with what it replaced. `replaced` hears each place changed,
-        /// so voices reading its old audio can end.
+        /// each with what it replaced, then every play and stop, in the
+        /// order sent. `replaced` hears each place changed, so voices
+        /// reading its old audio can end.
         pub(crate) fn receive(&mut self, mut replaced: impl FnMut(usize)) {
             while let Ok((index, buffer)) = self.loads.pop() {
                 let old = self.places[index].replace(buffer);
@@ -478,6 +495,20 @@ pub(crate) mod realtime {
                     .push(old)
                     .expect("the control side leaves room for every reply");
                 replaced(index);
+            }
+            // After the loads, so a play sent with a load starts on the new
+            // audio.
+            while let Ok(event) = self.commands.pop() {
+                self.handle(event);
+            }
+        }
+
+        /// One play or stop, from the ring or the sequencer, handed to its
+        /// place.
+        pub(crate) fn handle(&mut self, event: Event) {
+            match event {
+                Event::Play(play) => self.places[play.place].play(play),
+                Event::Stop(id) => self.places[id.place].stop(id),
             }
         }
 
@@ -510,13 +541,19 @@ pub(crate) mod realtime {
     struct AudioPlace {
         buffer: Option<AudioBuffer>,
         state: Arc<AudioPlaceState>,
+        /// A free slot holds none; never resized.
+        voices: Box<[Option<Voice>]>,
+        /// Voices started here so far, each stamped with it as its age.
+        started: u64,
     }
 
     impl AudioPlace {
-        fn new(state: Arc<AudioPlaceState>) -> Self {
+        fn new(state: Arc<AudioPlaceState>, voice_count: usize) -> Self {
             Self {
                 buffer: None,
                 state,
+                voices: vec![None; voice_count].into_boxed_slice(),
+                started: 0,
             }
         }
 
@@ -524,6 +561,38 @@ pub(crate) mod realtime {
         /// on the control side.
         fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
             std::mem::replace(&mut self.buffer, buffer)
+        }
+
+        /// Starts a voice at the place's start as it is now.
+        fn play(&mut self, play: Play) {
+            // `None` sorts first, so a free slot is taken; with none free
+            // the oldest is cut, since a play must sound.
+            let slot = self
+                .voices
+                .iter_mut()
+                .min_by_key(|slot| slot.map(|voice| voice.started))
+                .expect("an audio has at least one voice");
+            let start = self.state.start();
+            *slot = Some(Voice::new(
+                play.number,
+                self.started,
+                start,
+                play.offset,
+                play.velocity,
+            ));
+            self.started += 1;
+        }
+
+        /// Ends the voice `id` names; nothing once it has ended or been
+        /// stolen.
+        fn stop(&mut self, id: VoiceId) {
+            let playing = self
+                .voices
+                .iter_mut()
+                .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
+            if let Some(slot) = playing {
+                *slot = None;
+            }
         }
     }
 }
