@@ -1,7 +1,7 @@
 //! The audio thread: turns what the control side sends into periods of
 //! output. An offline bounce runs the same code with no deadline.
 
-use crate::audio::realtime::Audio;
+use crate::audio::Audio;
 use crate::clock::realtime::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::InputId;
@@ -10,7 +10,6 @@ use crate::math::{add, hard_clip};
 use crate::recording::Tap;
 use crate::recording::realtime::Recorders;
 use crate::sequencer::realtime::Sequencer;
-use crate::voice::realtime::Voices;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
@@ -24,7 +23,6 @@ pub struct Renderer {
     audio: Audio,
     recorders: Recorders,
     clock: Clock,
-    voices: Voices,
     sequencer: Sequencer,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[StereoSample]>,
@@ -39,7 +37,6 @@ impl Renderer {
             audio,
             recorders,
             clock,
-            voices,
             sequencer,
         } = parts;
         Self {
@@ -47,7 +44,6 @@ impl Renderer {
             audio,
             recorders,
             clock,
-            voices,
             sequencer,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
@@ -71,16 +67,15 @@ impl Renderer {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
             let range = self.clock.advance(FrameCount(out_block.len()));
-            self.audio.receive(|replaced| self.voices.end(replaced));
-            self.voices.receive(&self.audio);
+            self.audio.receive();
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.
             if let Some(range) = range {
                 for event in self.sequencer.events(range) {
-                    self.voices.handle(event, &self.audio);
+                    self.audio.handle(event);
                 }
             }
-            self.voices.render(out_block, scratch, &self.audio);
+            self.audio.render(out_block, scratch);
             for (index, input) in self.inputs.iter().enumerate() {
                 input.render(capture_block, scratch);
                 // Here, before the next input overwrites scratch.
@@ -103,7 +98,6 @@ pub(crate) struct RendererParts {
     pub(crate) audio: Audio,
     pub(crate) recorders: Recorders,
     pub(crate) clock: Clock,
-    pub(crate) voices: Voices,
     pub(crate) sequencer: Sequencer,
 }
 
@@ -127,9 +121,8 @@ fn blocks<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{AudioConfig, AudioPlaceId};
+    use crate::audio::{AudioConfig, AudioPlaceId, VoiceId};
     use crate::format::{ChannelLayout, FramePos};
-    use crate::voice::{VoiceId, VoicesConfig};
     use crate::{Config, Control, Created, create};
 
     /// A renderer with room for `places` loaded audio of one voice each,
@@ -140,11 +133,8 @@ mod tests {
         } = create(Config {
             audio: AudioConfig {
                 count: places,
+                voices_per_audio: 1,
                 ..AudioConfig::default()
-            },
-            voices: VoicesConfig {
-                per_audio: 1,
-                ..VoicesConfig::default()
             },
             ..Config::default()
         });
@@ -155,9 +145,8 @@ mod tests {
     fn play(control: &mut Control, place: usize, samples: &[f32]) -> (AudioPlaceId, VoiceId) {
         let mut place = control.audio().get(place).unwrap();
         place.load(samples.to_vec(), ChannelLayout::Mono).unwrap();
-        let place = place.id();
-        let voice = control.voices().play(place).unwrap();
-        (place, voice)
+        let voice = place.play().unwrap();
+        (place.id(), voice)
     }
 
     #[test]
@@ -218,7 +207,8 @@ mod tests {
         let (_place, voice) = play(&mut control, 0, &[0.5; 64]);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
-        control.voices().stop(voice).unwrap();
+        let mut place = control.audio().get(0).unwrap();
+        place.stop(voice).unwrap();
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.0; 4 * 2]);
     }
@@ -230,7 +220,8 @@ mod tests {
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
 
-        control.voices().play(place).unwrap();
+        let mut place = control.audio().get(place.index()).unwrap();
+        place.play().unwrap();
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
@@ -242,8 +233,7 @@ mod tests {
         let mut place = control.audio().get(0).unwrap();
         place.load(samples.to_vec(), ChannelLayout::Mono).unwrap();
         place.set_looping(true);
-        let place = place.id();
-        control.voices().play(place).unwrap()
+        place.play().unwrap()
     }
 
     /// The left side of each frame.
@@ -281,8 +271,7 @@ mod tests {
         place.set_end(FramePos(3)).unwrap();
         place.set_start(FramePos(1)).unwrap();
         place.set_looping(true);
-        let place = place.id();
-        control.voices().play(place).unwrap();
+        place.play().unwrap();
         let mut out = vec![0.0; 5 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(left(&out), [0.2, 0.3, 0.2, 0.3, 0.2]);
@@ -320,7 +309,8 @@ mod tests {
         let voice = play_looping(&mut control, &[0.5; 4]);
         let mut out = vec![0.0; 6 * 2];
         renderer.render(&[], &mut out);
-        control.voices().stop(voice).unwrap();
+        let mut place = control.audio().get(0).unwrap();
+        place.stop(voice).unwrap();
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.0; 6 * 2]);
     }

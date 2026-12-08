@@ -67,10 +67,10 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
+    use crate::audio::events::{Event, Play};
     use crate::clock::realtime::TickRange;
     use crate::clock::{ClockDuration, ClockPos, TickPos};
     use crate::pattern::realtime::Patterns;
-    use crate::voice::Event;
 
     /// Only reads the state.
     #[derive(Debug)]
@@ -119,12 +119,14 @@ pub(crate) mod realtime {
                     // one from panicking here.
                     let pattern = index.and_then(|index| patterns.get(index));
                     pattern.into_iter().flat_map(move |pattern| {
-                        pattern.notes_on(step).map(move |note| Event::Play {
-                            place: note.place,
-                            // No id names a sequenced note.
-                            number: 0,
-                            offset,
-                            velocity: note.velocity,
+                        pattern.notes_on(step).map(move |note| {
+                            Event::Play(Play {
+                                place: note.place,
+                                // No id names a sequenced note.
+                                number: 0,
+                                offset,
+                                velocity: note.velocity,
+                            })
                         })
                     })
                 })

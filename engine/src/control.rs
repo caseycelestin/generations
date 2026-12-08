@@ -1,32 +1,29 @@
-use crate::audio::Audio;
+use crate::audio::AudioHandle;
 use crate::clock::Clock;
 use crate::inputs::Inputs;
 use crate::pattern::Patterns;
 use crate::recording::Recorders;
 use crate::sequencer::Sequencer;
-use crate::voice::Voices;
 
 /// One per renderer; an app shares it its own way. Everything done here or
 /// on a view takes effect at the renderer's next block.
 #[derive(Debug)]
 pub struct Control {
     inputs: Inputs,
-    audio: Audio,
+    audio: AudioHandle,
     recorders: Recorders,
     clock: Clock,
     patterns: Patterns,
-    voices: Voices,
     sequencer: Sequencer,
 }
 
 impl Control {
     pub(crate) fn new(
         inputs: Inputs,
-        audio: Audio,
+        audio: AudioHandle,
         recorders: Recorders,
         clock: Clock,
         patterns: Patterns,
-        voices: Voices,
         sequencer: Sequencer,
     ) -> Self {
         Self {
@@ -35,17 +32,12 @@ impl Control {
             recorders,
             clock,
             patterns,
-            voices,
             sequencer,
         }
     }
 
-    pub fn audio(&mut self) -> &mut Audio {
+    pub fn audio(&mut self) -> &mut AudioHandle {
         &mut self.audio
-    }
-
-    pub fn voices(&mut self) -> &mut Voices {
-        &mut self.voices
     }
 
     pub fn inputs(&mut self) -> &mut Inputs {

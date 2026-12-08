@@ -132,8 +132,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("playing back {} frames", recording.len() / 2);
     let mut audio = control.audio().get(2).expect("3 places");
     audio.load(recording, ChannelLayout::Stereo)?;
-    let played = audio.id();
-    control.voices().play(played)?;
+    audio.play()?;
     sleep(Duration::from_millis(2200));
 
     // The audio thread queues its complaints; this is where they are read.

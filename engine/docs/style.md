@@ -5,21 +5,59 @@ expect there.
 
 ## Module layout
 
-A feature is one file with a control side and an audio-thread side. Its
-sections come in this order:
+A feature is one module: a file, with submodules once a part of it has
+work of its own. `audio` is laid out this way; the other features are
+still one file each, with one set of names on both sides and the audio
+thread's in a `mod realtime`.
 
-1. **Config:** the feature's `*Config` and its `Default`.
-2. **Shared by both sides,** data only: constants, then the values and
-   messages that cross between the sides, then the `*State` both hold.
-3. **Control side.**
-4. **`create`,** which makes both sides.
-5. **`mod realtime`,** the audio-thread side.
+### What goes in which file
+
+- **The feature's file is its public API and its wiring:** the config,
+  `create`, the control side's handles, the ids, and the audio thread's
+  top struct. Every verb a caller uses is here, each a few lines that
+  call into a submodule.
+- **A submodule is one thing, with both sides of it:** a ring's sender
+  and receiver, a place's control-side record and the place itself. Files
+  are not split by side.
+- **A file owns only what is in its own submodules.** It builds and
+  calls into nothing else's working parts. It may use plain types, data
+  and ids, from beside or above it, never from inside another file's
+  submodules.
+- **A module with one user is that user's submodule.**
+- **A public type or error may sit in a submodule,** beside what makes
+  or returns it; the feature's file re-exports it with `pub use`.
+
+```text
+audio.rs                 AudioConfig, create, the handles, the ids, Audio
+audio/buffer.rs          AudioBuffer: plain data any of them may use
+audio/loading.rs         LoadSender, LoadReceiver
+audio/events.rs          Play, Event, EventSender, EventReceiver
+audio/place.rs           AudioPlaceControl, AudioPlace
+audio/place/state.rs     what a place's two sides share
+audio/place/voice.rs     Voice, with its playhead under it
+```
+
+### Names say the side
+
+No module marks the audio thread's code; the names do, with a doc line
+on each struct saying which side it is.
+
+- **The control side is named for its part:** a `Handle` for what the
+  caller holds, a `Sender` for its end of a ring, a `Control` for its
+  record of something the audio thread plays.
+- **The audio thread has the plain name,** or `Receiver` for its end of
+  a ring: `AudioHandle` and `Audio`, `LoadSender` and `LoadReceiver`.
+
+### Order in a file
+
+1. **Config,** with its `Default`.
+2. **`create`,** which makes both ends and whatever they share. It
+   reads as the file's contents.
+3. **Data that crosses,** such as an event.
+4. **The control side,** outside in: what a type holds or hands out is
+   below it.
+5. **The audio thread's side,** the same way.
 6. **Tests,** last in the module they test.
-
-Inside a side, items go outside in: what a type holds or hands out is below
-it. A collection comes first, then its id, then the view or item it hands
-out, then what that hands out in turn. From `Voices`, `Voice` is always
-further down.
 
 Everywhere:
 
@@ -33,24 +71,24 @@ with its impls, then tests.
 ```rust
 pub struct ThingsConfig { .. }
 
-pub(crate) enum Message { .. }
-pub(crate) struct ThingState { .. }
+pub(crate) fn create(config: ThingsConfig) -> (ThingsHandle, Things) { .. }
 
-pub struct Things { .. }
+pub struct ThingsHandle { .. }
 pub struct ThingId(usize);
-pub struct Thing<'a> { .. }
-pub enum ThingError { .. }
+pub struct ThingHandle<'a> { .. }
 
-pub(crate) fn create(config: ThingsConfig) -> (Things, realtime::Things) { .. }
-
-pub(crate) mod realtime {
-    pub(crate) struct Things { .. }
-    struct Thing { .. }
-}
+pub(crate) struct Things { .. }
 
 #[cfg(test)]
 mod tests { .. }
 ```
+
+### Who makes what
+
+What two structs or two sides share is made in a `create` and handed to
+both: a ring's ends, a state. A struct makes only what it alone holds,
+such as its own slots. A constructor that is given everything only
+assigns it.
 
 ## Functions
 

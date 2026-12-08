@@ -76,7 +76,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let recorder = control.recorders().get(0).expect("one recorder");
     recorder.record(Tap::MainOut);
     for &pluck in &plucks {
-        control.voices().play(pluck)?;
+        let mut audio = control.audio().get(pluck.index()).expect("4 places");
+        audio.play()?;
         sleep(Duration::from_millis(400));
     }
     sleep(Duration::from_millis(800));
@@ -89,8 +90,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("playing back {} frames", recording.len() / 2);
     let mut audio = control.audio().get(3).expect("4 places");
     audio.load(recording, ChannelLayout::Stereo)?;
-    let played = audio.id();
-    control.voices().play(played)?;
+    audio.play()?;
     sleep(Duration::from_millis(2200));
 
     // The audio thread queues its complaints; this is where they are read.

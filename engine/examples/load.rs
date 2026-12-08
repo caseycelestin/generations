@@ -23,11 +23,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     } = engine::create(engine::Config {
         audio: engine::AudioConfig {
             count: 1,
+            voices_per_audio: 8,
             ..engine::AudioConfig::default()
-        },
-        voices: engine::VoicesConfig {
-            per_audio: 8,
-            ..engine::VoicesConfig::default()
         },
         ..engine::Config::default()
     });
@@ -44,10 +41,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut audio = control.audio().get(0).expect("one place");
     audio.load(pluck, ChannelLayout::Mono)?;
-    let place = audio.id();
     println!("a pluck, in the middle");
     // Nothing holds the voice; it plays to its end.
-    control.voices().play(place)?;
+    audio.play()?;
     sleep(Duration::from_millis(700));
 
     // The audio thread queues its complaints; this is where they are read.

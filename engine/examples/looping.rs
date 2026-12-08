@@ -46,10 +46,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     audio.load(notes, ChannelLayout::Mono)?;
     // After the load, which turns it off.
     audio.set_looping(true);
-    let place = audio.id();
 
     println!("low, middle, high, round and round from one play");
-    control.voices().play(place)?;
+    audio.play()?;
     // Twice round and into the third low note.
     sleep(Duration::from_millis(3250));
 

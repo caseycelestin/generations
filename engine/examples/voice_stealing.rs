@@ -23,11 +23,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     } = engine::create(engine::Config {
         audio: engine::AudioConfig {
             count: 1,
+            voices_per_audio: 2,
             ..engine::AudioConfig::default()
-        },
-        voices: engine::VoicesConfig {
-            per_audio: 2,
-            ..engine::VoicesConfig::default()
         },
         ..engine::Config::default()
     });
@@ -46,16 +43,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect();
     let mut audio = control.audio().get(0).expect("one place");
     audio.load(sweep, ChannelLayout::Mono)?;
-    let place = audio.id();
 
     println!("two voices of one sweep, a second apart");
-    control.voices().play(place)?;
+    audio.play()?;
     sleep(Duration::from_secs(1));
-    control.voices().play(place)?;
+    audio.play()?;
     sleep(Duration::from_secs(1));
 
     println!("a third cuts the oldest");
-    control.voices().play(place)?;
+    audio.play()?;
     sleep(Duration::from_millis(4200));
 
     // The audio thread queues its complaints; this is where they are read.
