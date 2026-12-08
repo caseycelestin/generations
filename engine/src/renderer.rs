@@ -2,7 +2,6 @@
 //! output. An offline bounce runs the same code with no deadline.
 
 use crate::audio::realtime::Audio;
-use crate::audio::voice::realtime::Voices;
 use crate::clock::realtime::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::InputId;
@@ -24,7 +23,6 @@ pub struct Renderer {
     audio: Audio,
     recorders: Recorders,
     clock: Clock,
-    voices: Voices,
     sequencer: Sequencer,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[StereoSample]>,
@@ -39,7 +37,6 @@ impl Renderer {
             audio,
             recorders,
             clock,
-            voices,
             sequencer,
         } = parts;
         Self {
@@ -47,7 +44,6 @@ impl Renderer {
             audio,
             recorders,
             clock,
-            voices,
             sequencer,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
@@ -71,16 +67,15 @@ impl Renderer {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
             let range = self.clock.advance(FrameCount(out_block.len()));
-            self.audio.receive(|replaced| self.voices.end(replaced));
-            self.voices.receive(&self.audio);
+            self.audio.receive();
             // After the control side's events, so a pattern's notes steal
             // last; nothing while the clock is not running.
             if let Some(range) = range {
                 for event in self.sequencer.events(range) {
-                    self.voices.handle(event, &self.audio);
+                    self.audio.handle(event);
                 }
             }
-            self.voices.render(out_block, scratch, &self.audio);
+            self.audio.render(out_block, scratch);
             for (index, input) in self.inputs.iter().enumerate() {
                 input.render(capture_block, scratch);
                 // Here, before the next input overwrites scratch.
@@ -103,7 +98,6 @@ pub(crate) struct RendererParts {
     pub(crate) audio: Audio,
     pub(crate) recorders: Recorders,
     pub(crate) clock: Clock,
-    pub(crate) voices: Voices,
     pub(crate) sequencer: Sequencer,
 }
 

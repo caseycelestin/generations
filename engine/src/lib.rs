@@ -146,7 +146,6 @@ pub fn create(config: Config) -> Created {
             audio: audio_realtime,
             recorders: recorders_realtime,
             clock: clock_realtime,
-            voices: voices_realtime,
             sequencer: sequencer_realtime,
         }),
         recordings,

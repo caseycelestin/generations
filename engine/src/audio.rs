@@ -486,15 +486,13 @@ pub(crate) mod realtime {
 
         /// Takes in every load and clear since the last block, replying to
         /// each with what it replaced, then every play and stop, in the
-        /// order sent. `replaced` hears each place changed, so voices
-        /// reading its old audio can end.
-        pub(crate) fn receive(&mut self, mut replaced: impl FnMut(usize)) {
+        /// order sent.
+        pub(crate) fn receive(&mut self) {
             while let Ok((index, buffer)) = self.loads.pop() {
                 let old = self.places[index].replace(buffer);
                 self.returns
                     .push(old)
                     .expect("the control side leaves room for every reply");
-                replaced(index);
             }
             // After the loads, so a play sent with a load starts on the new
             // audio.
@@ -567,8 +565,10 @@ pub(crate) mod realtime {
         }
 
         /// Hands back what it held rather than dropping it, so it is freed
-        /// on the control side.
+        /// on the control side. Ends its voices: a playhead may be past
+        /// the new audio's end.
         fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
+            self.voices.fill(None);
             std::mem::replace(&mut self.buffer, buffer)
         }
 
