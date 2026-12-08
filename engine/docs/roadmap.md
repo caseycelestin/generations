@@ -47,9 +47,6 @@ Nothing chosen yet.
   `set_audio` takes one; a caller that keeps one turns it back with
   `index()` to fetch the place. Open: a lookup by id that hands out the
   handle with no `Option`, or an index that `set_audio` checks.
-- **Whether the other features take audio's shape.** Inputs, the clock,
-  patterns, the sequencer and recording are each one file, with one set
-  of names on both sides and the audio thread's in a `mod realtime`.
 - **A clock shared with the device.** A live press lands at the next
   block: measured at 2 to 5 ms on 64-frame periods, so not needed for
   pads. A device timestamp published by the renderer would let a MIDI
@@ -598,6 +595,10 @@ might be tried again.
 Not planned yet; kept so they are not forgotten.
 
 **Engine**
+- Inputs, the clock, patterns, the sequencer and recording laid out as
+  audio is: split by thing, the control side named as handles, and no
+  `mod realtime`. Each is still one file with one set of names on both
+  sides.
 - Effects on the render side, heard live.
 - Offline bounce: a renderer driven in a loop with timestamped requests.
 - A level change ramped across its block, and a level above 1.0.
