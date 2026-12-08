@@ -1,14 +1,15 @@
 pub(crate) mod events;
 mod loading;
+mod state;
 pub(crate) mod voice;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use thiserror::Error;
 
 use self::events::{EventSender, VoiceError};
 use self::loading::LoadSender;
+use self::state::AudioPlaceState;
 use self::voice::VoicesConfig;
 use crate::format::{ChannelLayout, FrameCount, FramePos};
 
@@ -64,57 +65,6 @@ impl LoadError {
         match self {
             Self::PartFrame(samples) | Self::QueueFull(samples) => samples,
         }
-    }
-}
-
-/// One place's settings, stored by the control side and read by the
-/// renderer each block. The control side keeps the start at or before
-/// the end and the end inside the audio; a load sets them to the whole of
-/// the new audio and turns looping off.
-#[derive(Debug)]
-pub(crate) struct AudioPlaceState {
-    /// The frame a voice plays from.
-    start: AtomicUsize,
-    /// One past the last frame a voice plays.
-    end: AtomicUsize,
-    /// Whether a voice at the end goes back to the start instead of ending.
-    looping: AtomicBool,
-}
-
-impl AudioPlaceState {
-    /// An empty place has no frames.
-    fn new() -> Self {
-        Self {
-            start: AtomicUsize::new(0),
-            end: AtomicUsize::new(0),
-            looping: AtomicBool::new(false),
-        }
-    }
-
-    // Relaxed throughout: each value is a whole change on its own.
-
-    fn start(&self) -> FramePos {
-        FramePos(self.start.load(Ordering::Relaxed))
-    }
-
-    fn set_start(&self, start: FramePos) {
-        self.start.store(start.0, Ordering::Relaxed);
-    }
-
-    fn end(&self) -> FramePos {
-        FramePos(self.end.load(Ordering::Relaxed))
-    }
-
-    fn set_end(&self, end: FramePos) {
-        self.end.store(end.0, Ordering::Relaxed);
-    }
-
-    fn looping(&self) -> bool {
-        self.looping.load(Ordering::Relaxed)
-    }
-
-    fn set_looping(&self, looping: bool) {
-        self.looping.store(looping, Ordering::Relaxed);
     }
 }
 
