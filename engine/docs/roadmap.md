@@ -13,7 +13,7 @@ crate (`cargo doc --open`); how it got this way is in git.
     and played and stopped there, each place with voices of its own,
     mixed in blocks to a stereo main out. A place's start and end set
     which part of its audio its voices play, once or, while the place is
-    looping, round and round.
+    looping, round and round, and its level how loud.
   - Inputs set to capture channels through `control.inputs()`, each
     heard through the main out when monitored.
   - Recording the main out or any input, each recorder from its own tap,
@@ -194,6 +194,31 @@ might be tried again.
   start is heard from the next pass. A looped part of no frames ends its
   voices rather than spinning. The seam is not faded: a crossfade waits
   for the envelope.
+- **A place has a level,** `set_level` on its handle and one more
+  atomic: a linear gain as an `f32`'s bits, 1.0 the audio as loaded,
+  where it starts, and 0.0 silence. It is the place's, so a pressed and
+  a sequenced note are scaled alike, and a load or a clear leaves it,
+  as a fader stays put when a pad's sound is swapped. Rejected: MIDI's
+  0 to 127, stepped on a fader sweep and needing a curve on the audio
+  thread, and decibels, a conversion each block with silence at minus
+  infinity; a fader's curve is the caller's. Above 1.0 as a boost was
+  left until something needs it.
+- **A level outside its range is held to the nearest end, not refused,**
+  on the control side, and a NaN is stored as silence, since on the
+  audio thread it would spread to the whole mix. A point is exact and a
+  wrong one is a mistake; a level is continuous and comes from a fader,
+  where a hair past the end means the end.
+- **The level is applied in each voice,** one more factor in the gain it
+  already takes from its velocity, since voices add straight into the
+  output. Applied once to a place's summed voices was left until
+  something needs that sum, a meter, an effect or a bus. It is not
+  smoothed: a change lands at a block edge and can click on a held
+  sound. No test sets a level yet.
+- **A place reads its settings once a block into one `PlaceSettings`**
+  it hands every voice: the loop start, the end and the level, so its
+  voices agree on each. Rejected: a voice reading the state itself,
+  where a store between two voices splits them. The buffer stays an
+  argument of its own: it is what is played, not how.
 - **A voice reads through a `Playhead` it holds,** which keeps the
   position and does the going back; the voice keeps what shapes the
   sound, its gain now and an envelope later. The playhead is handed
@@ -575,6 +600,7 @@ Not planned yet; kept so they are not forgotten.
 **Engine**
 - Effects on the render side, heard live.
 - Offline bounce: a renderer driven in a loop with timestamped requests.
+- A level change ramped across its block, and a level above 1.0.
 - An amplitude envelope on a place, attack and release, so a stop and an
   end point fade; a fixed fade-out was left for it.
 - A step's own start and end over its place's, copied into the voice
@@ -585,8 +611,6 @@ Not planned yet; kept so they are not forgotten.
   back, when a caller needs them.
 - A loop start of its own, so a voice plays in from the start and then
   goes round a later part; a crossfade at the seam, with the envelope.
-- A place's start, end and loop start handed to a voice as one value,
-  once there are more of them than arguments read well.
 - Busses, each a new tap point; master gain and limiter.
 - A mono output device folding the stereo mix at the end (level
   undecided).
