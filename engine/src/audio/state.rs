@@ -1,20 +1,14 @@
 //! An audio place's state: what both sides hold of it, in atomics.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::format::FramePos;
 
-/// One state for each of `count` places, every one empty: no frames, and
-/// not looping.
-pub(super) fn create(count: usize) -> Box<[Arc<AudioPlaceState>]> {
-    (0..count).map(|_| Arc::default()).collect()
-}
-
 /// One place's settings, stored by the control side and read by the
-/// renderer each block. The control side keeps the start at or before
-/// the end and the end inside the audio; a load sets them to the whole of
-/// the new audio and turns looping off.
+/// renderer each block. It starts empty: no frames, and not looping. The
+/// control side keeps the start at or before the end and the end inside
+/// the audio; a load sets them to the whole of the new audio and turns
+/// looping off.
 #[derive(Debug, Default)]
 pub(super) struct AudioPlaceState {
     /// The frame a voice plays from.

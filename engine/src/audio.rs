@@ -4,8 +4,6 @@ mod loading;
 mod place;
 mod state;
 
-use std::sync::Arc;
-
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;
 use self::events::{Event, EventReceiver, EventSender, VoiceError};
@@ -13,7 +11,6 @@ pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
 pub use self::place::PointError;
 use self::place::{AudioPlace, AudioPlaceControl};
-use self::state::AudioPlaceState;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 
 /// Fixed for the run.
@@ -47,17 +44,11 @@ pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
         config.voices_per_audio > 0,
         "an audio needs at least one voice"
     );
-    let count = config.count;
     let (load_sender, load_receiver) = loading::create(config.load_queue_length);
     let (event_sender, event_receiver) = events::create(config.event_queue_length);
-    let states = state::create(count);
-    let realtime = Audio::new(
-        states.clone(),
-        load_receiver,
-        event_receiver,
-        config.voices_per_audio,
-    );
-    let control = AudioHandle::new(load_sender, event_sender, states);
+    let (controls, places) = place::create(config.count, config.voices_per_audio);
+    let control = AudioHandle::new(load_sender, event_sender, controls);
+    let realtime = Audio::new(load_receiver, event_receiver, places);
     (control, realtime)
 }
 
@@ -75,9 +66,8 @@ impl AudioHandle {
     fn new(
         load_sender: LoadSender,
         event_sender: EventSender,
-        states: Box<[Arc<AudioPlaceState>]>,
+        entries: Box<[AudioPlaceControl]>,
     ) -> Self {
-        let entries = states.into_iter().map(AudioPlaceControl::new).collect();
         Self {
             load_sender,
             event_sender,
@@ -266,15 +256,10 @@ pub(crate) struct Audio {
 
 impl Audio {
     fn new(
-        states: Box<[Arc<AudioPlaceState>]>,
         load_receiver: LoadReceiver,
         event_receiver: EventReceiver,
-        voices_per_audio: usize,
+        places: Box<[AudioPlace]>,
     ) -> Self {
-        let places = states
-            .into_iter()
-            .map(|state| AudioPlace::new(state, voices_per_audio))
-            .collect();
         Self {
             places,
             load_receiver,

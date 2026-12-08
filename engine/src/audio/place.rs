@@ -14,6 +14,21 @@ use super::events::Play;
 use super::state::AudioPlaceState;
 use crate::format::{FrameCount, FramePos, StereoSample};
 
+/// For each of `count` places, the control side's end and the audio
+/// thread's, sharing one state.
+pub(super) fn create(
+    count: usize,
+    voices_per_audio: usize,
+) -> (Box<[AudioPlaceControl]>, Box<[AudioPlace]>) {
+    let states: Box<[Arc<AudioPlaceState>]> = (0..count).map(|_| Arc::default()).collect();
+    let controls = states.iter().cloned().map(AudioPlaceControl::new).collect();
+    let places = states
+        .into_iter()
+        .map(|state| AudioPlace::new(state, voices_per_audio))
+        .collect();
+    (controls, places)
+}
+
 /// The control side's: what it holds of one place, and the checks on its
 /// points.
 #[derive(Debug)]
@@ -25,7 +40,7 @@ pub(super) struct AudioPlaceControl {
 }
 
 impl AudioPlaceControl {
-    pub(super) fn new(state: Arc<AudioPlaceState>) -> Self {
+    fn new(state: Arc<AudioPlaceState>) -> Self {
         Self {
             state,
             length: FrameCount(0),
@@ -89,7 +104,7 @@ pub(super) struct AudioPlace {
 }
 
 impl AudioPlace {
-    pub(super) fn new(state: Arc<AudioPlaceState>, voice_count: usize) -> Self {
+    fn new(state: Arc<AudioPlaceState>, voice_count: usize) -> Self {
         Self {
             buffer: None,
             state,
