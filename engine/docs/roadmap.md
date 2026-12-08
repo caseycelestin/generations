@@ -9,12 +9,11 @@ crate (`cargo doc --open`); how it got this way is in git.
 - **The engine:** a duplex `Renderer` driven by the caller's device, and a
   `Control` that loads audio, sets inputs, starts and stops recorders and
   edits patterns.
-  - Audio loaded into places the caller names through `control.audio()`,
-    played and stopped through `control.voices()` by a place's
-    `AudioPlaceId`, each place with voices of its own, mixed in blocks to
-    a stereo main out. A place's start and end set which part of its
-    audio its voices play, once or, while the place is looping, round
-    and round.
+  - Audio loaded into places the caller names through `control.audio()`
+    and played and stopped there, each place with voices of its own,
+    mixed in blocks to a stereo main out. A place's start and end set
+    which part of its audio its voices play, once or, while the place is
+    looping, round and round.
   - Inputs set to capture channels through `control.inputs()`, each
     heard through the main out when monitored.
   - Recording the main out or any input, each recorder from its own tap,
@@ -43,7 +42,14 @@ Nothing chosen yet.
   `control.recorders()` take `&mut self`, so a view cannot be held across
   another call on `Control`; an example fetches a recorder again to stop
   it. Open: whether they become shared borrows, as the views only store
-  atomics. `control.audio()` stays `&mut`, as its view sends on a ring.
+  atomics. `control.audio()` stays `&mut`, as its handle sends on a ring.
+- **`AudioPlaceId` now that a play is on the place.** Only a track's
+  `set_audio` takes one; a caller that keeps one turns it back with
+  `index()` to fetch the place. Open: a lookup by id that hands out the
+  handle with no `Option`, or an index that `set_audio` checks.
+- **Whether the other features take audio's shape.** Inputs, the clock,
+  patterns, the sequencer and recording are each one file, with one set
+  of names on both sides and the audio thread's in a `mod realtime`.
 - **A clock shared with the device.** A live press lands at the next
   block: measured at 2 to 5 ms on 64-frame periods, so not needed for
   pads. A device timestamp published by the renderer would let a MIDI
@@ -116,23 +122,30 @@ might be tried again.
   lifecycle so a place was never rewritten while read, and before it a
   one-way ring from a pool, which kept a tap from being plain data.
 - **Audio is places the caller names, made at `create`,** as inputs and
-  patterns are: `control.audio().get(i)` hands out an `AudioPlace` view
-  whose `load` and `clear` send the place's index with `Some` buffer or
-  `None` on a ring, so both are one operation to the renderer. Buffers
-  cross only on the rings; a place's settings are atomics both sides
-  hold. Rejected: an owned `Audio`
-  handle taking a free place and unloading on drop, with a lifecycle in
-  atomics, and an empty buffer standing for a clear.
-- **A buffer is moved, never shared,** and freed only on the control
-  side. The renderer swaps what arrives into the place and sends back
-  what it replaced on a second ring; the control side takes the replies
-  back at the top of every verb and drops them there. The renderer never
+  patterns are: `control.audio().get(i)` hands out a borrowed
+  `AudioPlaceHandle` whose `load` and `clear` send the place's index with
+  `Some` buffer or `None` on a ring, so both are one operation to the
+  renderer. Buffers cross only on the rings; a place's settings are
+  atomics both sides hold. Rejected: an owned handle taking a free place
+  and unloading on drop, with a lifecycle in atomics, and an empty buffer
+  standing for a clear.
+- **A place owns its voices.** The audio thread's place holds its buffer,
+  its state and its voice slots, and starts, renders, steals and ends
+  its own voices; `play` and `stop` are on its handle. Voices as a
+  feature of their own beside audio was built first and dropped: a play
+  needed the audio at hand to find its start, a load had to tell another
+  feature to end voices, and where a setting such as a level belonged
+  had no answer.
+- **A buffer is moved, never shared,** and freed only on the control side.
+  The renderer swaps what arrives into the place and sends back what it
+  replaced on a second ring; the control side takes the replies back at
+  the top of every load and clear and drops them there. The renderer never
   changes a place on its own. Rejected: a control-side `Arc` clone with
   its count polled, keeping the old buffer until that place's next load,
   `arc-swap`, an unsafe atomic pointer, and the `basedrop` crate, whose
   idea the return ring is.
 - **Every message is answered once, and the control side counts them:**
-  `load` and `clear` refuse with `QueueFull` once `queue_length` are
+  `load` and `clear` refuse with `QueueFull` once `load_queue_length` are
   unanswered, so neither ring can fill and the renderer's reply always
   has room. The limit is the round trip, in practice what is sent within
   one block; at least the place count loads a full kit at once. Merging a
@@ -150,28 +163,26 @@ might be tried again.
   between two stores.
 - **The end is read each block and the start when a voice begins,** so a
   moved end is heard on sounding voices and a moved start from the next
-  play. The end is read once a place, so its voices stop on one frame. A
-  play is handled with the realtime audio at hand to find its start;
-  a voice taking its start on its first render, and voices holding the
-  states themselves, were weighed and left.
+  play. The end is read once a place, so its voices stop on one frame.
 - **Points are frames, checked on the control side:** a start past the
   end and an end past the audio are refused with `PointError`, so moving
   a whole region sets the far point first. A fraction of the length was
   rejected as not exact to a frame, which a loop needs, and clamping
   on the audio thread for hiding a caller's mistake. The audio's length
-  is kept for the check in a control-side entry beside the shared state,
-  not in it: the renderer goes by the buffer it holds and must never
-  slice by a length set a block before that audio arrives.
+  is kept for the check in the place's `AudioPlaceControl`, the control
+  side's record of it, not in the shared state: the renderer goes by the
+  buffer it holds and must never slice by a length set a block before
+  that audio arrives.
 - **A load sets the points to the whole of the new audio and a clear to
-  none,** since frames describe one sound. They are seen a block before
-  the buffer at most, so a voice whose playhead is past the end or the
-  buffer ends before it reads, or on a looping place goes back to the
-  start.
+  none,** since frames describe one sound; both turn looping off. They are
+  seen a block before the buffer at most, so a voice whose playhead is
+  past the end or the buffer ends before it reads, or on a looping place
+  goes back to the start.
 - **Looping is a place's setting,** `set_looping` on its view and one
   more atomic, so a pressed and a sequenced note loop alike, as with the
   points. A voice at the end goes back to the start, and the looped part
   is the start to the end: a loop start of its own was left until a
-  caller needs one. A load turns it off, as it resets the points.
+  caller needs one.
   Rejected: a flag on the play event, for the reason the points are not
   there.
 - **Turning looping off is the stop that lets a voice play out:** read
@@ -187,8 +198,8 @@ might be tried again.
   position and does the going back; the voice keeps what shapes the
   sound, its gain now and an envelope later. The playhead is handed
   `Option<FramePos>` to go back to, `None` to end, in place of a start
-  beside a bool; the realtime `Audio` makes it from the flag and the
-  start, so voices never see the flag. Rejected: the loop written into
+  beside a bool; the place makes it from the flag and the start, so
+  voices never see the flag. Rejected: the loop written into
   the voice's render, which grows with every stage; a reading method on
   `AudioBuffer`, which stays plain data; and gain inside the playhead.
 - **The playhead writes a block and returns how many frames it wrote,**
@@ -206,31 +217,36 @@ might be tried again.
   can click.
 - **`AudioBuffer::new` holds the whole-frames check,** so every buffer is
   valid however it is made; `load` takes samples and a layout and calls
-  it. The buffer stays crate-private, its fields `pub(crate)`, until a
-  caller needs to hold one.
-- **One set of names on both sides:** `Audio` for the collection,
-  `AudioPlace` for one place, and `Voices`. Rejected: `AudioPool` once the
-  caller names the place, `Sounds` and `Samples` (sample already names a
-  value), `LoadedAudio`, and `VoicePool`, since the control side holds no
-  voices.
+  it. The buffer stays private to the audio module until a caller needs
+  to hold one.
+- **Audio's control side is named as handles:** `AudioHandle` and
+  `AudioPlaceHandle` for what the caller holds, `Audio` and `AudioPlace`
+  for what plays on the audio thread, as tokio has a `Runtime` and its
+  `Handle`. Each end of a ring is a `Sender` or a `Receiver`, and the
+  control side's record of a place is its `AudioPlaceControl`. Rejected:
+  one set of names on both sides kept apart by a `mod realtime`, and a
+  `Realtime` prefix, which says where a struct runs and not what it is.
+  Also rejected, for the collection: `AudioPool` once the caller names
+  the place, `Sounds` and `Samples` (sample already names a value) and
+  `LoadedAudio`.
 - **A pool is a stock of interchangeable things,** where a request takes
   any free one: `NotePool`. Fixed places the caller names by index are a
   plain plural, so `Inputs` and `Patterns`, not `InputPool` or
   `PatternPool`; audio, which has no plural, is `Audio`.
 - **Each struct does its own work.** A collection only delegates: a
-  place replaces its own buffer, and a voice renders itself, while
-  `Voices` alone frees its slots.
+  place replaces its own buffer and frees its own voice slots, and a
+  voice renders itself.
 - **Dropping `Control` leaves the renderer as it was:** inputs as set and
   loaded audio keep sounding. With no more messages the renderer frees
   nothing; replies never taken back stay in their ring until the
   renderer is dropped. A leak on that path was accepted.
-- **A verb lives on the thing it acts on.** Views (`AudioPlace`, `Input`,
-  `Recorder`) carry their own verbs and errors and never hold a
+- **A verb lives on the thing it acts on.** Views (`AudioPlaceHandle`,
+  `Input`, `Recorder`) carry their own verbs and errors and never hold a
   `Control`; every check comes before anything is sent. `play` and `stop`
-  live on `Voices`, which holds the voice ring's one producer.
+  are on the place whose voice they start or end.
 - **A place named outside its feature is named by an id:**
   `AudioPlaceId`, `PatternId` and `InputId`, each `Copy` and made by its
-  view's `id`, so it is always in range: `play`, `set_audio`, `queue` and
+  view's `id`, so it is always in range: `set_audio`, `queue` and
   `Tap::Input` take one and check nothing. An id names a place, not what
   it holds, so every copy plays whatever the place holds now, as a
   sampler's pad does when its sample is swapped; `index()` turns it back
@@ -241,7 +257,7 @@ might be tried again.
   checking it, was built and dropped, as were a generational id, which
   breaks a swap and a save, a token fetched before every verb, and a
   realtime twin of `Tap` holding a bare index.
-- **Voices belong to audio places,** `per_audio` each in `VoicesConfig`;
+- **Each place has `voices_per_audio` voices,** set in `AudioConfig`;
   zero panics in `create` rather than at the first play.
   A play takes a free voice and, with none free, cuts that place's
   oldest, because a press must sound; one place never cuts another's. A global
@@ -249,8 +265,9 @@ might be tried again.
   was leaving stealing and limits to the caller: the sequencer starts
   notes on the audio thread, where only the engine can choose.
 - **Voices are event-driven.** Play and stop are `Copy` events on one ring
-  from `Voices` to the renderer, drained every block; the renderer alone
-  picks a slot, steals and stops, in plain fields. What is (patterns,
+  for every place, from `AudioHandle` to the audio thread, drained every
+  block and handed to their place; the place alone picks a slot, steals
+  and stops, in plain fields. What is (patterns,
   tempo, loaded audio) is state in atomics; what happens is an event.
   Rejected: slots claimed by the control side, which the sequencer cannot
   use, and both sides claiming slots by compare-exchange, which races once
@@ -268,17 +285,14 @@ might be tried again.
   velocity; a sequenced note carries number 0, so no stop matches it.
   Velocity, not gain, so how it maps to level (linear for now) sits in
   one place.
-- **Stealing ranks voices by the renderer's own start count,** not the id
+- **Stealing ranks voices by the place's own start count,** not the id
   number, so a note with no id is ranked too.
 - **A voice reads its place's buffer each block;** an empty place ends
-  its voices, and so does a load or clear of it: `receive` calls a
-  closure for each place it changes, and the renderer ends that place's
-  voices before the block's plays, since a playhead could be past the new
-  audio's end. A play sent with a load starts on the new audio. Rejected:
-  a flag per place, a load number on every voice, and an iterator, which
-  would leave receiving to how much the caller reads. A voice holding its
-  own reference to the buffer was rejected: it could free it on the
-  audio thread.
+  its voices, and a place ends them when its buffer is replaced, since a
+  playhead could be past the new audio's end. Loads and clears are taken
+  in before the block's plays, so a play sent with a load starts on the
+  new audio. A voice holding its own reference to the buffer was
+  rejected: it could free it on the audio thread.
 - **The mix is stereo, in blocks of 64 frames, clipped once, hard, last.**
   A master gain or limiter goes before the clip.
 - **Inputs name capture channels and own none,** always a left and a
@@ -355,28 +369,39 @@ might be tried again.
   builder and a struct of start and length were rejected for one
   argument and the `_at` suffix std and tokio use.
 - **`Config` is grouped by feature,** a struct each handed whole to its
-  module's `create`: `InputsConfig`, `AudioConfig`, `VoicesConfig`,
-  `RecordersConfig` and `PatternsConfig`, each with its own `Default`,
-  at the top of its module. A size one
-  feature needs from another, such as the place count voices are sized
-  by, is passed beside its config. Sizes are checked where they are used,
-  in `create`, which panics on a bad one. A flat list ordered by feature
-  was rejected for leaving the grouping to the docs.
+  module's `create`: `InputsConfig`, `AudioConfig`, `RecordersConfig` and
+  `PatternsConfig`, each with its own `Default`, at the top of its module.
+  A struct inside one for a part of a feature was dropped with
+  `VoicesConfig`: a voice count is one of audio's sizes. Sizes are checked
+  where they are used, in `create`, which panics on a bad one. A flat list
+  ordered by feature was rejected for leaving the grouping to the docs.
 - **A queue's size is its `queue_length`,** and a queue that cannot
   take more refuses with `QueueFull`: the word every queue crate uses,
   naming the queue so it is not read as audio or places being full. Bare
   `Full`, `RingFull` (the mechanism) and `TooManyWaiting` were rejected.
-  The note pool, which is not a queue, runs `OutOfNotes`.
+  A feature with two queues names each for what it carries:
+  `load_queue_length` and `event_queue_length`. The note pool, which is
+  not a queue, runs `OutOfNotes`.
 - **A count beside a collection says it is one:** `audio_count`,
   `step_count`. Sizes in `Config` and its
   feature structs keep plain plurals, since everything there is a
   size.
-- **One file per feature.** A feature's data, views and audio-thread part
-  sit together; the audio-thread part in a `mod realtime`. The format is
-  one file too, and the crate is the engine, flat under `src/`. The
-  playhead is the one child module, `src/voice/realtime/playhead.rs`,
-  under the inline `mod realtime` it belongs to: the voice file keeps
-  both sides and what passes between them.
+- **One module per feature,** its data, views and audio-thread part
+  together; the format is one file too, and the crate is the engine,
+  flat under `src/`. Split by thread was rejected: a change to a feature
+  touches both sides.
+- **Audio is split by thing, not by side.** `audio.rs` holds the public
+  API and the wiring, and each part with work of its own is a submodule
+  holding both sides of it: loading, events and the place, with a
+  place's state and voice under the place. A file owns only what is in
+  its own submodules and takes plain types from beside or above it, so
+  each can be read alone. Rejected: a file for each side. Loading and
+  events in one file was weighed and left: they work differently and
+  have different users. How a module is laid out is in `docs/style.md`.
+- **What two structs share is made in a `create` and handed to both;** a
+  struct makes only what it alone holds. `place::create` makes each
+  place's state with its two ends, so nothing outside the place can read
+  or write one.
 - **Time has a type for a moment and one for a length,** in each kind:
   `FramePos` and `FrameCount` for audio time, in the format; in music
   time, in the clock, `ClockPos` and `ClockDuration` for where the clock
@@ -394,8 +419,8 @@ might be tried again.
   "frame" means only a moment of audio time. A `time.rs` holding both
   kinds was weighed and left: nothing beyond the clock and sequencer uses
   the tick types yet.
-- **Pads are the caller's,** built over audio places, their ids and
-  `Voices`; the engine has none.
+- **Pads are the caller's,** built over audio places and their voices;
+  the engine has none.
 
 ### The clock
 
@@ -517,16 +542,16 @@ might be tried again.
   from it on. Writing `playing` inside the iterator was dropped: how
   much of it the caller read would decide what played next. The request
   is read once a block, so passes after the first in one block share it.
-- **The sequencer hands voices the same events the control side does,**
+- **The sequencer hands audio the same events the control side does,**
   after the control side's, so a sequenced note steals last. It is not
-  given `Voices`, so it only reads patterns and the clock.
-- **Events come out as an iterator** the renderer loops over into voices:
+  given the audio, so it only reads patterns and the clock.
+- **Events come out as an iterator** the renderer loops over into audio:
   `sequencer.events(range)` reads the playing pattern through a
   read-only `Pattern` view over the `Patterns` it holds. The pattern gives the
   notes on a step, with no time or voice types; the sequencer makes each
   a play at its step's frame.
   A closure passed in was rejected, since it read as a hook for changing
-  events; a buffer voices read, for needing a capacity at `create`.
+  events; a buffer audio reads, for needing a capacity at `create`.
 - **A step plays in the block whose range holds its tick,** on its
   nearest frame, as the clock bullet says. "Player" was dropped as a
   name, since outside the pattern module it read as anything that plays.
@@ -582,8 +607,9 @@ Not planned yet; kept so they are not forgotten.
   before the press.
 - `Recordings` dropped by the caller: the renderer still fills its ring;
   it could check rtrb's `is_abandoned` and stop.
-- A voice's progress for a UI: `voices.get(id)` returning a snapshot,
-  `None` once ended, from a number and playhead the renderer publishes.
+- A voice's progress for a UI: a place's handle returning a snapshot for
+  a `VoiceId`, `None` once ended, from a number and playhead the place
+  publishes.
 - The playing pattern read by the control side, for a UI showing it
   beside the queued one: the sequencer's field made a shared atomic.
 - A pattern switched at once, mid-pass, as a verb beside `queue`.
