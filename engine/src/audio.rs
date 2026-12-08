@@ -449,7 +449,7 @@ pub(crate) mod realtime {
     use super::voice::realtime::Voice;
     use super::voice::{Event, Play, VoiceId};
     use super::{AudioBuffer, AudioPlaceState};
-    use crate::format::FramePos;
+    use crate::format::{FramePos, StereoSample};
 
     #[derive(Debug)]
     pub(crate) struct Audio {
@@ -509,6 +509,15 @@ pub(crate) mod realtime {
             match event {
                 Event::Play(play) => self.places[play.place].play(play),
                 Event::Stop(id) => self.places[id.place].stop(id),
+            }
+        }
+
+        /// Adds every place's sounding voices into `out`, after `receive`.
+        /// `scratch` is each voice's working space in turn, as long as
+        /// `out` at least.
+        pub(crate) fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
+            for place in self.places.iter_mut() {
+                place.render(out, scratch);
             }
         }
 
@@ -581,6 +590,27 @@ pub(crate) mod realtime {
                 play.velocity,
             ));
             self.started += 1;
+        }
+
+        /// Adds each of its sounding voices into `out`. `scratch` is each
+        /// voice's working space in turn, as long as `out` at least.
+        fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
+            let Some(buffer) = &self.buffer else {
+                // Empty: its voices end.
+                self.voices.fill(None);
+                return;
+            };
+            // Once a block, so every voice of the place stops or goes back
+            // at the same frame.
+            let loop_start = self.state.looping().then(|| self.state.start());
+            let end = self.state.end();
+            for slot in self.voices.iter_mut() {
+                if let Some(voice) = slot
+                    && !voice.render(out, scratch, buffer, loop_start, end)
+                {
+                    *slot = None;
+                }
+            }
         }
 
         /// Ends the voice `id` names; nothing once it has ended or been

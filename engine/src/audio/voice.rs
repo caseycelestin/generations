@@ -277,7 +277,7 @@ pub(crate) mod realtime {
         /// if that is sooner, going back to `loop_start` from there if
         /// there is one; false once it has ended. `scratch` is its working
         /// space, as long as `out` at least.
-        fn render(
+        pub(crate) fn render(
             &mut self,
             out: &mut [StereoSample],
             scratch: &mut [StereoSample],
