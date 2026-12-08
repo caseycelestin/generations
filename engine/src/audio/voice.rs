@@ -3,7 +3,7 @@ mod playhead;
 use std::num::NonZeroU8;
 
 use self::playhead::Playhead;
-use crate::audio::AudioBuffer;
+use super::buffer::AudioBuffer;
 use crate::format::{FrameCount, FramePos, StereoSample};
 use crate::math::add;
 

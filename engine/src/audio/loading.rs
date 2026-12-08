@@ -4,7 +4,7 @@
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
-use super::AudioBuffer;
+use super::buffer::AudioBuffer;
 
 /// The control side's end: sends a place's index with a buffer to load, or
 /// with none for a clear.

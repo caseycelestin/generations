@@ -1,7 +1,7 @@
 //! Where a voice is in its audio, and the reading from there. Audio thread
 //! only.
 
-use crate::audio::AudioBuffer;
+use crate::audio::buffer::AudioBuffer;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 
 #[derive(Debug, Clone, Copy)]

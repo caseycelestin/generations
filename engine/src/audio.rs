@@ -1,3 +1,4 @@
+mod buffer;
 pub(crate) mod events;
 mod loading;
 mod state;
@@ -5,8 +6,8 @@ pub(crate) mod voice;
 
 use std::sync::Arc;
 
-use thiserror::Error;
-
+use self::buffer::AudioBuffer;
+pub use self::buffer::LoadError;
 use self::events::{EventSender, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::LoadSender;
@@ -33,44 +34,6 @@ impl Default for AudioConfig {
             count: 8,
             queue_length: 8,
             voices: VoicesConfig::default(),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct AudioBuffer {
-    pub(crate) samples: Vec<f32>,
-    pub(crate) layout: ChannelLayout,
-}
-
-impl AudioBuffer {
-    /// Whole frames only; refused samples come back in the error.
-    pub(crate) fn new(samples: Vec<f32>, layout: ChannelLayout) -> Result<Self, LoadError> {
-        if !samples.len().is_multiple_of(layout.count()) {
-            return Err(LoadError::PartFrame(samples));
-        }
-        Ok(Self { samples, layout })
-    }
-
-    /// How long it is.
-    pub(crate) fn frames(&self) -> FrameCount {
-        FrameCount(self.samples.len() / self.layout.count())
-    }
-}
-
-/// Nothing was loaded; the samples come back in it.
-#[derive(Debug, Error)]
-pub enum LoadError {
-    #[error("the samples end part-way through a frame")]
-    PartFrame(Vec<f32>),
-    #[error("too many loads and clears are waiting for the renderer")]
-    QueueFull(Vec<f32>),
-}
-
-impl LoadError {
-    pub fn into_samples(self) -> Vec<f32> {
-        match self {
-            Self::PartFrame(samples) | Self::QueueFull(samples) => samples,
         }
     }
 }
@@ -281,10 +244,11 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
 pub(crate) mod realtime {
     use std::sync::Arc;
 
+    use super::AudioPlaceState;
+    use super::buffer::AudioBuffer;
     use super::events::{Event, EventReceiver, Play};
     use super::loading::LoadReceiver;
     use super::voice::{Voice, VoiceId};
-    use super::{AudioBuffer, AudioPlaceState};
     use crate::format::StereoSample;
 
     #[derive(Debug)]
