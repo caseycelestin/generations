@@ -72,7 +72,11 @@ impl<'a> Track<'a> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn play(&mut self) -> Result<(), PlayError> {
-        self.control.voices().play(self.entry.place)?;
+        let audio = self.control.audio();
+        let mut place = audio
+            .get(self.entry.place.index())
+            .expect("an id names a place that exists");
+        place.play()?;
         Ok(())
     }
 }

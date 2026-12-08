@@ -39,12 +39,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect();
     let mut audio = control.audio().get(0).expect("one place");
     audio.load(tone, ChannelLayout::Mono)?;
-    let place = audio.id();
 
     println!("a held tone, stopped after a second");
-    let voice = control.voices().play(place)?;
+    let voice = audio.play()?;
     sleep(Duration::from_secs(1));
-    control.voices().stop(voice)?;
+    audio.stop(voice)?;
     sleep(Duration::from_millis(500));
 
     // The audio thread queues its complaints; this is where they are read.

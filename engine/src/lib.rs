@@ -56,7 +56,7 @@ mod recording;
 mod renderer;
 mod sequencer;
 
-pub use audio::voice::{VoiceError, VoiceId, Voices, VoicesConfig};
+pub use audio::voice::{VoiceError, VoiceId, VoicesConfig};
 pub use audio::{Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError, PointError};
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
@@ -78,7 +78,6 @@ use renderer::RendererParts;
 pub struct Config {
     pub inputs: InputsConfig,
     pub audio: AudioConfig,
-    pub voices: VoicesConfig,
     pub recorders: RecordersConfig,
     pub patterns: PatternsConfig,
 }
@@ -90,7 +89,6 @@ impl Default for Config {
         Self {
             inputs: InputsConfig::default(),
             audio: AudioConfig::default(),
-            voices: VoicesConfig::default(),
             recorders: RecordersConfig::default(),
             patterns: PatternsConfig::default(),
         }
@@ -113,14 +111,13 @@ pub struct Created {
 ///
 /// # Panics
 ///
-/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.voices.per_audio`
+/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.audio.voices.per_audio`
 /// is zero, or `config.patterns` has a step length or a step count not
 /// above zero, or more notes than 65,535.
 pub fn create(config: Config) -> Created {
     let Config {
         inputs,
         audio,
-        voices,
         recorders,
         patterns,
     } = config;
@@ -128,7 +125,6 @@ pub fn create(config: Config) -> Created {
     let (inputs_control, inputs_realtime) = inputs::create(inputs);
     let (audio_control, audio_realtime) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
-    let voices_control = audio::voice::create(voices);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     let (sequencer_control, sequencer_realtime) = sequencer::create(patterns_realtime);
     Created {
@@ -138,7 +134,6 @@ pub fn create(config: Config) -> Created {
             recorders_control,
             clock_control,
             patterns_control,
-            voices_control,
             sequencer_control,
         ),
         renderer: Renderer::new(RendererParts {
@@ -177,11 +172,25 @@ mod tests {
         place.id()
     }
 
-    fn one_voice_each() -> Config {
+    fn play(control: &mut Control, place: AudioPlaceId) -> VoiceId {
+        let mut place = control.audio().get(place.index()).unwrap();
+        place.play().unwrap()
+    }
+
+    fn stop(control: &mut Control, place: AudioPlaceId, voice: VoiceId) {
+        let mut place = control.audio().get(place.index()).unwrap();
+        place.stop(voice).unwrap();
+    }
+
+    /// Every audio place with `count` voices of its own.
+    fn voices_each(count: usize) -> Config {
         Config {
-            voices: VoicesConfig {
-                per_audio: 1,
-                ..VoicesConfig::default()
+            audio: AudioConfig {
+                voices: VoicesConfig {
+                    per_audio: count,
+                    ..VoicesConfig::default()
+                },
+                ..AudioConfig::default()
             },
             ..Config::default()
         }
@@ -195,7 +204,7 @@ mod tests {
             ..
         } = create(Config::default());
         let place = load(&mut control, 0, vec![0.5; 2]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         let mut out = vec![0.0; 3 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.5, 0.5, 0.5, 0.5, 0.0, 0.0]);
@@ -209,10 +218,10 @@ mod tests {
             ..
         } = create(Config::default());
         let place = load(&mut control, 0, vec![0.5; 64]);
-        let voice = control.voices().play(place).unwrap();
+        let voice = play(&mut control, place);
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        control.voices().stop(voice).unwrap();
+        stop(&mut control, place, voice);
         let mut out = vec![0.5; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -227,8 +236,8 @@ mod tests {
             ..
         } = create(Config::default());
         let place = load(&mut control, 0, vec![0.5; 64]);
-        let voice = control.voices().play(place).unwrap();
-        control.voices().stop(voice).unwrap();
+        let voice = play(&mut control, place);
+        stop(&mut control, place, voice);
 
         let mut out = vec![0.5; 4 * 2];
         renderer.render(&[], &mut out);
@@ -242,15 +251,15 @@ mod tests {
             mut control,
             mut renderer,
             ..
-        } = create(one_voice_each());
+        } = create(voices_each(1));
         let place = load(&mut control, 0, vec![0.5; 64]);
-        let first = control.voices().play(place).unwrap();
+        let first = play(&mut control, place);
         renderer.render(&[], &mut [0.0; 4 * 2]);
         // The only voice is cut for the second, so the first's id is stale.
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        control.voices().stop(first).unwrap();
+        stop(&mut control, place, first);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -263,21 +272,15 @@ mod tests {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            voices: VoicesConfig {
-                per_audio: 2,
-                ..VoicesConfig::default()
-            },
-            ..Config::default()
-        });
+        } = create(voices_each(2));
         let place = load(&mut control, 0, vec![0.25; 64]);
-        let first = control.voices().play(place).unwrap();
-        control.voices().play(place).unwrap();
+        let first = play(&mut control, place);
+        play(&mut control, place);
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
-        control.voices().stop(first).unwrap();
+        stop(&mut control, place, first);
         renderer.render(&[], &mut [0.0; 4 * 2]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -290,13 +293,13 @@ mod tests {
             mut control,
             mut renderer,
             ..
-        } = create(one_voice_each());
+        } = create(voices_each(1));
         let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
 
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
@@ -310,7 +313,7 @@ mod tests {
             ..
         } = create(Config::default());
         let place = load(&mut control, 0, vec![0.5; 64]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         control.audio().get(0).unwrap().clear().unwrap();
@@ -328,7 +331,7 @@ mod tests {
             ..
         } = create(Config::default());
         let place = load(&mut control, 0, vec![0.5; 64]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         renderer.render(&[], &mut [0.0; 8 * 2]);
 
         // Shorter than the playhead, which would panic were it kept.
@@ -350,7 +353,7 @@ mod tests {
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         load(&mut control, 0, vec![0.25; 64]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -369,7 +372,7 @@ mod tests {
         audio.set_end(FramePos(3)).unwrap();
         audio.set_start(FramePos(1)).unwrap();
 
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -391,7 +394,7 @@ mod tests {
             .set_start(FramePos(4))
             .unwrap();
 
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         let mut out = vec![0.5; 4 * 2];
         renderer.render(&[], &mut out);
 
@@ -406,7 +409,7 @@ mod tests {
             ..
         } = create(Config::default());
         let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         renderer.render(&[], &mut [0.0; 2 * 2]);
 
         control
@@ -427,9 +430,9 @@ mod tests {
             mut control,
             mut renderer,
             ..
-        } = create(one_voice_each());
+        } = create(voices_each(1));
         let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         renderer.render(&[], &mut [0.0; 2]);
 
         control
@@ -442,7 +445,7 @@ mod tests {
         renderer.render(&[], &mut sounding);
         // The only voice is cut for the next play, which starts at the new
         // start.
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         let mut next = vec![0.0; 2];
         renderer.render(&[], &mut next);
 
@@ -463,7 +466,7 @@ mod tests {
         audio.set_start(FramePos(1)).unwrap();
 
         let place = load(&mut control, 0, vec![0.25; 4]);
-        control.voices().play(place).unwrap();
+        play(&mut control, place);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
 

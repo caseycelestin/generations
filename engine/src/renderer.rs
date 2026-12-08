@@ -134,11 +134,11 @@ mod tests {
         } = create(Config {
             audio: AudioConfig {
                 count: places,
+                voices: VoicesConfig {
+                    per_audio: 1,
+                    ..VoicesConfig::default()
+                },
                 ..AudioConfig::default()
-            },
-            voices: VoicesConfig {
-                per_audio: 1,
-                ..VoicesConfig::default()
             },
             ..Config::default()
         });
@@ -149,9 +149,8 @@ mod tests {
     fn play(control: &mut Control, place: usize, samples: &[f32]) -> (AudioPlaceId, VoiceId) {
         let mut place = control.audio().get(place).unwrap();
         place.load(samples.to_vec(), ChannelLayout::Mono).unwrap();
-        let place = place.id();
-        let voice = control.voices().play(place).unwrap();
-        (place, voice)
+        let voice = place.play().unwrap();
+        (place.id(), voice)
     }
 
     #[test]
@@ -212,7 +211,8 @@ mod tests {
         let (_place, voice) = play(&mut control, 0, &[0.5; 64]);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
-        control.voices().stop(voice).unwrap();
+        let mut place = control.audio().get(0).unwrap();
+        place.stop(voice).unwrap();
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.0; 4 * 2]);
     }
@@ -224,7 +224,8 @@ mod tests {
         let mut out = vec![0.0; 2 * 2];
         renderer.render(&[], &mut out);
 
-        control.voices().play(place).unwrap();
+        let mut place = control.audio().get(place.index()).unwrap();
+        place.play().unwrap();
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
@@ -236,8 +237,7 @@ mod tests {
         let mut place = control.audio().get(0).unwrap();
         place.load(samples.to_vec(), ChannelLayout::Mono).unwrap();
         place.set_looping(true);
-        let place = place.id();
-        control.voices().play(place).unwrap()
+        place.play().unwrap()
     }
 
     /// The left side of each frame.
@@ -275,8 +275,7 @@ mod tests {
         place.set_end(FramePos(3)).unwrap();
         place.set_start(FramePos(1)).unwrap();
         place.set_looping(true);
-        let place = place.id();
-        control.voices().play(place).unwrap();
+        place.play().unwrap();
         let mut out = vec![0.0; 5 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(left(&out), [0.2, 0.3, 0.2, 0.3, 0.2]);
@@ -314,7 +313,8 @@ mod tests {
         let voice = play_looping(&mut control, &[0.5; 4]);
         let mut out = vec![0.0; 6 * 2];
         renderer.render(&[], &mut out);
-        control.voices().stop(voice).unwrap();
+        let mut place = control.audio().get(0).unwrap();
+        place.stop(voice).unwrap();
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.0; 6 * 2]);
     }

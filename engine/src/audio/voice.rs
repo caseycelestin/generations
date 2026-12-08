@@ -1,9 +1,7 @@
 use std::num::NonZeroU8;
 
-use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
-use crate::audio::AudioPlaceId;
 use crate::format::FramePos;
 
 /// Fixed for the run.
@@ -52,64 +50,11 @@ pub(crate) enum Event {
     Stop(VoiceId),
 }
 
-#[derive(Debug)]
-pub struct Voices {
-    producer: Producer<Event>,
-    /// The last play's number, 0 before any, so no id is 0.
-    played: u32,
-}
-
-impl Voices {
-    pub fn play(&mut self, place: AudioPlaceId) -> Result<VoiceId, VoiceError> {
-        // Past `u32::MAX` it starts again at 1, since 0 is never an id.
-        let number = self.played.wrapping_add(1).max(1);
-        let id = VoiceId {
-            place: place.index(),
-            number,
-        };
-        // Played now: from the block's first frame, at full velocity.
-        let event = Event::Play(Play {
-            place: place.index(),
-            number,
-            offset: FramePos(0),
-            velocity: NonZeroU8::MAX,
-        });
-        self.producer
-            .push(event)
-            .map_err(|_| VoiceError::QueueFull)?;
-        // Counted only once sent, so a refused play uses no number.
-        self.played = number;
-        Ok(id)
-    }
-
-    /// Does nothing once the voice has ended or been stolen, so a stale id
-    /// never stops a newer voice.
-    pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
-        self.producer
-            .push(Event::Stop(id))
-            .map_err(|_| VoiceError::QueueFull)
-    }
-}
-
 /// Nothing was sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum VoiceError {
     #[error("more plays and stops are waiting than the renderer can take")]
     QueueFull,
-}
-
-pub(crate) fn create(config: VoicesConfig) -> Voices {
-    let VoicesConfig {
-        per_audio,
-        queue_length,
-    } = config;
-    assert!(per_audio > 0, "an audio needs at least one voice");
-    // Nothing reads it: plays and stops go through an audio place now.
-    let (producer, _) = RingBuffer::new(queue_length);
-    Voices {
-        producer,
-        played: 0,
-    }
 }
 
 pub(crate) mod realtime {

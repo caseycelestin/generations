@@ -225,12 +225,11 @@ impl AudioPlace<'_> {
     /// } = engine::create(engine::Config::default());
     /// let mut audio = control.audio().get(0).expect("the default has 8 places");
     /// audio.load(vec![0.5; 48_000], ChannelLayout::Mono)?;
-    /// let place = audio.id();
-    /// let voice = control.voices().play(place)?;
+    /// let voice = audio.play()?;
     ///
     /// // Heard from the renderer's next block until it is stopped.
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
-    /// control.voices().stop(voice)?;
+    /// audio.stop(voice)?;
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
     ///
     /// // Empty again from the next block.
@@ -293,8 +292,7 @@ impl AudioPlace<'_> {
     /// // The middle half. The end first: the start may not pass it.
     /// audio.set_end(FramePos(36_000))?;
     /// audio.set_start(FramePos(12_000))?;
-    /// let place = audio.id();
-    /// control.voices().play(place)?;
+    /// audio.play()?;
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
     ///
     /// // Heard on the voice already sounding, which stops there.
@@ -346,8 +344,7 @@ impl AudioPlace<'_> {
     ///
     /// // After the load, which turns it off.
     /// audio.set_looping(true);
-    /// let place = audio.id();
-    /// control.voices().play(place)?;
+    /// audio.play()?;
     /// // One play, round and round: the whole period is filled.
     /// renderer.render(&[], &mut [0.0; 512 * 2]);
     ///
@@ -416,6 +413,10 @@ pub enum PointError {
 }
 
 pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
+    assert!(
+        config.voices.per_audio > 0,
+        "an audio needs at least one voice"
+    );
     let count = config.count;
     let (loads_control, loads_realtime) = RingBuffer::new(config.queue_length);
     let (returns_realtime, returns_control) = RingBuffer::new(config.queue_length);

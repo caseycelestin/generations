@@ -46,32 +46,31 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect();
     let mut audio = control.audio().get(0).expect("one place");
     audio.load(notes, ChannelLayout::Mono)?;
-    let place = audio.id();
 
     println!("the whole audio: low, middle, high");
-    control.voices().play(place)?;
+    audio.play()?;
     sleep(Duration::from_millis(1700));
 
     // The end first: the start may not pass it.
-    let audio = control.audio().get(0).expect("still there");
+    let mut audio = control.audio().get(0).expect("still there");
     audio.set_end(FramePos(2 * note))?;
     audio.set_start(FramePos(note))?;
     println!("the middle note alone");
-    control.voices().play(place)?;
+    audio.play()?;
     sleep(Duration::from_millis(700));
 
-    let audio = control.audio().get(0).expect("still there");
+    let mut audio = control.audio().get(0).expect("still there");
     audio.set_end(FramePos(3 * note))?;
     audio.set_start(FramePos(2 * note))?;
     println!("the high note alone");
-    control.voices().play(place)?;
+    audio.play()?;
     sleep(Duration::from_millis(700));
 
     // Going back, the start first: the end may not come before it.
-    let audio = control.audio().get(0).expect("still there");
+    let mut audio = control.audio().get(0).expect("still there");
     audio.set_start(FramePos(0))?;
     println!("the whole audio again, its end moved in while the low note plays");
-    control.voices().play(place)?;
+    audio.play()?;
     sleep(Duration::from_millis(250));
     // Heard on the voice already sounding: it stops after the low note.
     control

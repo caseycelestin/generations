@@ -1,5 +1,4 @@
 use crate::audio::Audio;
-use crate::audio::voice::Voices;
 use crate::clock::Clock;
 use crate::inputs::Inputs;
 use crate::pattern::Patterns;
@@ -15,7 +14,6 @@ pub struct Control {
     recorders: Recorders,
     clock: Clock,
     patterns: Patterns,
-    voices: Voices,
     sequencer: Sequencer,
 }
 
@@ -26,7 +24,6 @@ impl Control {
         recorders: Recorders,
         clock: Clock,
         patterns: Patterns,
-        voices: Voices,
         sequencer: Sequencer,
     ) -> Self {
         Self {
@@ -35,17 +32,12 @@ impl Control {
             recorders,
             clock,
             patterns,
-            voices,
             sequencer,
         }
     }
 
     pub fn audio(&mut self) -> &mut Audio {
         &mut self.audio
-    }
-
-    pub fn voices(&mut self) -> &mut Voices {
-        &mut self.voices
     }
 
     pub fn inputs(&mut self) -> &mut Inputs {
