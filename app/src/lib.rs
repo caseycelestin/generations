@@ -5,8 +5,15 @@
 
 mod decode;
 mod resample;
+mod track;
+
+use std::path::Path;
 
 use engine::{Control, Renderer};
+
+pub use decode::DecodeError;
+pub use resample::ResampleError;
+pub use track::{LoadError, Track};
 
 /// What [`create`] makes, each part for the thread that owns it.
 #[derive(Debug)]
@@ -20,6 +27,28 @@ pub struct Created {
 #[derive(Debug)]
 pub struct App {
     control: Control,
+    /// One for each of the engine's audio places.
+    tracks: Box<[Track]>,
+}
+
+impl App {
+    /// Reads the WAV at `path` as the track's audio; see [`LoadError`] for
+    /// what refuses it.
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    ///
+    /// let app::Created { mut app, .. } = app::create();
+    /// app.load(0, Path::new("kick.wav"))?;
+    /// # Ok::<(), app::LoadError>(())
+    /// ```
+    pub fn load(&mut self, track: usize, path: &Path) -> Result<(), LoadError> {
+        let track = self
+            .tracks
+            .get_mut(track)
+            .ok_or(LoadError::NoSuchTrack(track))?;
+        track.load(&mut self.control, path)
+    }
 }
 
 /// ```
@@ -31,13 +60,23 @@ pub struct App {
 /// assert!(out.iter().all(|&sample| sample == 0.0));
 /// ```
 pub fn create() -> Created {
+    let config = engine::Config::default();
     // The default sizes have no recorders, so there are no recordings to
     // keep.
     let engine::Created {
-        control, renderer, ..
-    } = engine::create(engine::Config::default());
+        mut control,
+        renderer,
+        ..
+    } = engine::create(config);
+    let audio = control.audio();
+    let tracks = (0..config.audio.count)
+        .map(|index| {
+            let place = audio.get(index).expect("one place for each track");
+            Track::new(place.id())
+        })
+        .collect();
     Created {
-        app: App { control },
+        app: App { control, tracks },
         renderer,
     }
 }
