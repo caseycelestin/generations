@@ -4,6 +4,7 @@
 //! the caller to drive, from a device or from a test.
 
 mod decode;
+mod resample;
 
 use engine::{Control, Renderer};
 
