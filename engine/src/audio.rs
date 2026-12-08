@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;
-use self::events::{EventSender, VoiceError};
+use self::events::{Event, EventReceiver, EventSender, Play, VoiceError};
 pub use self::loading::ClearError;
-use self::loading::LoadSender;
+use self::loading::{LoadReceiver, LoadSender};
 pub use self::state::PointError;
 use self::state::{AudioPlaceEntry, AudioPlaceState};
-use self::voice::{VoiceId, VoicesConfig};
-use crate::format::{ChannelLayout, FrameCount, FramePos};
+use self::voice::{Voice, VoicesConfig};
+use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -38,8 +38,29 @@ impl Default for AudioConfig {
     }
 }
 
+pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
+    assert!(
+        config.voices.per_audio > 0,
+        "an audio needs at least one voice"
+    );
+    let count = config.count;
+    let (load_sender, load_receiver) = loading::create(config.queue_length);
+    let (event_sender, event_receiver) = events::create(config.voices.queue_length);
+    let states: Box<[Arc<AudioPlaceState>]> = (0..count)
+        .map(|_| Arc::new(AudioPlaceState::new()))
+        .collect();
+    let realtime = Audio::new(
+        states.clone(),
+        load_receiver,
+        event_receiver,
+        config.voices.per_audio,
+    );
+    let control = AudioHandle::new(load_sender, event_sender, states);
+    (control, realtime)
+}
+
 #[derive(Debug)]
-pub struct Audio {
+pub struct AudioHandle {
     /// Loads and clears, for every place.
     load_sender: LoadSender,
     /// Plays and stops, for every place.
@@ -48,7 +69,7 @@ pub struct Audio {
     entries: Box<[AudioPlaceEntry]>,
 }
 
-impl Audio {
+impl AudioHandle {
     fn new(
         load_sender: LoadSender,
         event_sender: EventSender,
@@ -63,32 +84,41 @@ impl Audio {
     }
 
     /// `None` past the last place.
-    pub fn get(&mut self, index: usize) -> Option<AudioPlace<'_>> {
-        (index < self.entries.len()).then_some(AudioPlace { audio: self, index })
+    pub fn get(&mut self, index: usize) -> Option<AudioPlaceHandle<'_>> {
+        (index < self.entries.len()).then_some(AudioPlaceHandle { audio: self, index })
     }
 }
 
 /// Names a place, not what is loaded there, so every copy plays whatever
-/// the place holds now. Only [`Audio`] makes one, so it is always in range.
+/// the place holds now. Only [`AudioHandle`] makes one, so it is always in
+/// range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AudioPlaceId(usize);
 
 impl AudioPlaceId {
-    /// The place's number, to save or show; [`Audio::get`] turns it back.
+    /// The place's number, to save or show; [`AudioHandle::get`] turns it back.
     pub fn index(self) -> usize {
         self.0
     }
 }
 
+/// One play, never reused, so a stale id names no voice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VoiceId {
+    /// The place it plays, so a lookup scans only that place's voices.
+    place: usize,
+    number: u32,
+}
+
 /// A borrowed view for loading one place, not a handle: places always
 /// exist, so nothing is held or freed.
 #[derive(Debug)]
-pub struct AudioPlace<'a> {
-    audio: &'a mut Audio,
+pub struct AudioPlaceHandle<'a> {
+    audio: &'a mut AudioHandle,
     index: usize,
 }
 
-impl AudioPlace<'_> {
+impl AudioPlaceHandle<'_> {
     /// For a voice or a track to name this place by, once the view is gone.
     pub fn id(&self) -> AudioPlaceId {
         AudioPlaceId(self.index)
@@ -220,177 +250,147 @@ impl AudioPlace<'_> {
     }
 }
 
-pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
-    assert!(
-        config.voices.per_audio > 0,
-        "an audio needs at least one voice"
-    );
-    let count = config.count;
-    let (load_sender, load_receiver) = loading::create(config.queue_length);
-    let (event_sender, event_receiver) = events::create(config.voices.queue_length);
-    let states: Box<[Arc<AudioPlaceState>]> = (0..count)
-        .map(|_| Arc::new(AudioPlaceState::new()))
-        .collect();
-    let realtime = realtime::Audio::new(
-        states.clone(),
-        load_receiver,
-        event_receiver,
-        config.voices.per_audio,
-    );
-    let control = Audio::new(load_sender, event_sender, states);
-    (control, realtime)
+/// The audio thread's: what [`AudioHandle`] sends to. Used only there.
+#[derive(Debug)]
+pub(crate) struct Audio {
+    /// In `create`'s order, so a message's index names the same place
+    /// on both sides; never resized.
+    places: Box<[AudioPlace]>,
+    /// Loads and clears, for every place.
+    load_receiver: LoadReceiver,
+    /// Plays and stops, for every place.
+    event_receiver: EventReceiver,
 }
 
-pub(crate) mod realtime {
-    use std::sync::Arc;
-
-    use super::AudioPlaceState;
-    use super::buffer::AudioBuffer;
-    use super::events::{Event, EventReceiver, Play};
-    use super::loading::LoadReceiver;
-    use super::voice::{Voice, VoiceId};
-    use crate::format::StereoSample;
-
-    #[derive(Debug)]
-    pub(crate) struct Audio {
-        /// In `create`'s order, so a message's index names the same place
-        /// on both sides; never resized.
-        places: Box<[AudioPlace]>,
-        /// Loads and clears, for every place.
+impl Audio {
+    fn new(
+        states: Box<[Arc<AudioPlaceState>]>,
         load_receiver: LoadReceiver,
-        /// Plays and stops, for every place.
         event_receiver: EventReceiver,
-    }
-
-    impl Audio {
-        pub(super) fn new(
-            states: Box<[Arc<AudioPlaceState>]>,
-            load_receiver: LoadReceiver,
-            event_receiver: EventReceiver,
-            voices_per_audio: usize,
-        ) -> Self {
-            let places = states
-                .into_iter()
-                .map(|state| AudioPlace::new(state, voices_per_audio))
-                .collect();
-            Self {
-                places,
-                load_receiver,
-                event_receiver,
-            }
-        }
-
-        /// Takes in every load and clear since the last block, replying to
-        /// each with what it replaced, then every play and stop, in the
-        /// order sent.
-        pub(crate) fn receive(&mut self) {
-            self.load_receiver
-                .receive(|index, buffer| self.places[index].replace(buffer));
-            // After the loads, so a play sent with a load starts on the new
-            // audio.
-            while let Some(event) = self.event_receiver.pop() {
-                self.handle(event);
-            }
-        }
-
-        /// One play or stop, from the ring or the sequencer, handed to its
-        /// place.
-        pub(crate) fn handle(&mut self, event: Event) {
-            match event {
-                Event::Play(play) => self.places[play.place].play(play),
-                Event::Stop(id) => self.places[id.place].stop(id),
-            }
-        }
-
-        /// Adds every place's sounding voices into `out`, after `receive`.
-        /// `scratch` is each voice's working space in turn, as long as
-        /// `out` at least.
-        pub(crate) fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
-            for place in self.places.iter_mut() {
-                place.render(out, scratch);
-            }
+        voices_per_audio: usize,
+    ) -> Self {
+        let places = states
+            .into_iter()
+            .map(|state| AudioPlace::new(state, voices_per_audio))
+            .collect();
+        Self {
+            places,
+            load_receiver,
+            event_receiver,
         }
     }
 
-    #[derive(Debug)]
-    struct AudioPlace {
-        buffer: Option<AudioBuffer>,
-        state: Arc<AudioPlaceState>,
-        /// A free slot holds none; never resized.
-        voices: Box<[Option<Voice>]>,
-        /// Voices started here so far, each stamped with it as its age.
-        started: u64,
+    /// Takes in every load and clear since the last block, replying to
+    /// each with what it replaced, then every play and stop, in the
+    /// order sent.
+    pub(crate) fn receive(&mut self) {
+        self.load_receiver
+            .receive(|index, buffer| self.places[index].replace(buffer));
+        // After the loads, so a play sent with a load starts on the new
+        // audio.
+        while let Some(event) = self.event_receiver.pop() {
+            self.handle(event);
+        }
     }
 
-    impl AudioPlace {
-        fn new(state: Arc<AudioPlaceState>, voice_count: usize) -> Self {
-            Self {
-                buffer: None,
-                state,
-                voices: vec![None; voice_count].into_boxed_slice(),
-                started: 0,
-            }
+    /// One play or stop, from the ring or the sequencer, handed to its
+    /// place.
+    pub(crate) fn handle(&mut self, event: Event) {
+        match event {
+            Event::Play(play) => self.places[play.place].play(play),
+            Event::Stop(id) => self.places[id.place].stop(id),
         }
+    }
 
-        /// Hands back what it held rather than dropping it, so it is freed
-        /// on the control side. Ends its voices: a playhead may be past
-        /// the new audio's end.
-        fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
+    /// Adds every place's sounding voices into `out`, after `receive`.
+    /// `scratch` is each voice's working space in turn, as long as
+    /// `out` at least.
+    pub(crate) fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
+        for place in self.places.iter_mut() {
+            place.render(out, scratch);
+        }
+    }
+}
+
+/// One place on the audio thread: its audio and the voices playing it.
+#[derive(Debug)]
+struct AudioPlace {
+    buffer: Option<AudioBuffer>,
+    state: Arc<AudioPlaceState>,
+    /// A free slot holds none; never resized.
+    voices: Box<[Option<Voice>]>,
+    /// Voices started here so far, each stamped with it as its age.
+    started: u64,
+}
+
+impl AudioPlace {
+    fn new(state: Arc<AudioPlaceState>, voice_count: usize) -> Self {
+        Self {
+            buffer: None,
+            state,
+            voices: vec![None; voice_count].into_boxed_slice(),
+            started: 0,
+        }
+    }
+
+    /// Hands back what it held rather than dropping it, so it is freed
+    /// on the control side. Ends its voices: a playhead may be past
+    /// the new audio's end.
+    fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
+        self.voices.fill(None);
+        std::mem::replace(&mut self.buffer, buffer)
+    }
+
+    /// Starts a voice at the place's start as it is now.
+    fn play(&mut self, play: Play) {
+        // `None` sorts first, so a free slot is taken; with none free
+        // the oldest is cut, since a play must sound.
+        let slot = self
+            .voices
+            .iter_mut()
+            .min_by_key(|slot| slot.map(|voice| voice.started))
+            .expect("an audio has at least one voice");
+        let start = self.state.start();
+        *slot = Some(Voice::new(
+            play.number,
+            self.started,
+            start,
+            play.offset,
+            play.velocity,
+        ));
+        self.started += 1;
+    }
+
+    /// Adds each of its sounding voices into `out`. `scratch` is each
+    /// voice's working space in turn, as long as `out` at least.
+    fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
+        let Some(buffer) = &self.buffer else {
+            // Empty: its voices end.
             self.voices.fill(None);
-            std::mem::replace(&mut self.buffer, buffer)
-        }
-
-        /// Starts a voice at the place's start as it is now.
-        fn play(&mut self, play: Play) {
-            // `None` sorts first, so a free slot is taken; with none free
-            // the oldest is cut, since a play must sound.
-            let slot = self
-                .voices
-                .iter_mut()
-                .min_by_key(|slot| slot.map(|voice| voice.started))
-                .expect("an audio has at least one voice");
-            let start = self.state.start();
-            *slot = Some(Voice::new(
-                play.number,
-                self.started,
-                start,
-                play.offset,
-                play.velocity,
-            ));
-            self.started += 1;
-        }
-
-        /// Adds each of its sounding voices into `out`. `scratch` is each
-        /// voice's working space in turn, as long as `out` at least.
-        fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
-            let Some(buffer) = &self.buffer else {
-                // Empty: its voices end.
-                self.voices.fill(None);
-                return;
-            };
-            // Once a block, so every voice of the place stops or goes back
-            // at the same frame.
-            let loop_start = self.state.looping().then(|| self.state.start());
-            let end = self.state.end();
-            for slot in self.voices.iter_mut() {
-                if let Some(voice) = slot
-                    && !voice.render(out, scratch, buffer, loop_start, end)
-                {
-                    *slot = None;
-                }
-            }
-        }
-
-        /// Ends the voice `id` names; nothing once it has ended or been
-        /// stolen.
-        fn stop(&mut self, id: VoiceId) {
-            let playing = self
-                .voices
-                .iter_mut()
-                .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
-            if let Some(slot) = playing {
+            return;
+        };
+        // Once a block, so every voice of the place stops or goes back
+        // at the same frame.
+        let loop_start = self.state.looping().then(|| self.state.start());
+        let end = self.state.end();
+        for slot in self.voices.iter_mut() {
+            if let Some(voice) = slot
+                && !voice.render(out, scratch, buffer, loop_start, end)
+            {
                 *slot = None;
             }
+        }
+    }
+
+    /// Ends the voice `id` names; nothing once it has ended or been
+    /// stolen.
+    fn stop(&mut self, id: VoiceId) {
+        let playing = self
+            .voices
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
+        if let Some(slot) = playing {
+            *slot = None;
         }
     }
 }

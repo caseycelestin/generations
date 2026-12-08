@@ -1,4 +1,4 @@
-use crate::audio::Audio;
+use crate::audio::AudioHandle;
 use crate::clock::Clock;
 use crate::inputs::Inputs;
 use crate::pattern::Patterns;
@@ -10,7 +10,7 @@ use crate::sequencer::Sequencer;
 #[derive(Debug)]
 pub struct Control {
     inputs: Inputs,
-    audio: Audio,
+    audio: AudioHandle,
     recorders: Recorders,
     clock: Clock,
     patterns: Patterns,
@@ -20,7 +20,7 @@ pub struct Control {
 impl Control {
     pub(crate) fn new(
         inputs: Inputs,
-        audio: Audio,
+        audio: AudioHandle,
         recorders: Recorders,
         clock: Clock,
         patterns: Patterns,
@@ -36,7 +36,7 @@ impl Control {
         }
     }
 
-    pub fn audio(&mut self) -> &mut Audio {
+    pub fn audio(&mut self) -> &mut AudioHandle {
         &mut self.audio
     }
 

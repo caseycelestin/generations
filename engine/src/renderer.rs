@@ -1,7 +1,7 @@
 //! The audio thread: turns what the control side sends into periods of
 //! output. An offline bounce runs the same code with no deadline.
 
-use crate::audio::realtime::Audio;
+use crate::audio::Audio;
 use crate::clock::realtime::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::InputId;
@@ -121,8 +121,8 @@ fn blocks<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::voice::{VoiceId, VoicesConfig};
-    use crate::audio::{AudioConfig, AudioPlaceId};
+    use crate::audio::voice::VoicesConfig;
+    use crate::audio::{AudioConfig, AudioPlaceId, VoiceId};
     use crate::format::{ChannelLayout, FramePos};
     use crate::{Config, Control, Created, create};
 

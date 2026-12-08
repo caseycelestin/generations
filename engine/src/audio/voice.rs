@@ -25,14 +25,6 @@ impl Default for VoicesConfig {
     }
 }
 
-/// One play, never reused, so a stale id names no voice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct VoiceId {
-    /// The place it plays, so a lookup scans only that place's voices.
-    pub(super) place: usize,
-    pub(super) number: u32,
-}
-
 /// A sounding voice, on the audio thread only; a free slot holds none.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Voice {
