@@ -1,4 +1,5 @@
-//! What both sides hold of one audio place: its settings, in atomics.
+//! An audio place's state: what both sides hold of it, in atomics, and the
+//! control side's entry, its only writer.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

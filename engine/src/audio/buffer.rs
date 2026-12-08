@@ -1,3 +1,5 @@
+//! The audio a place holds: its samples and their layout.
+
 use thiserror::Error;
 
 use crate::format::{ChannelLayout, FrameCount};

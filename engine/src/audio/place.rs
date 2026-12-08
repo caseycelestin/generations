@@ -11,7 +11,6 @@ use super::events::Play;
 use super::state::AudioPlaceState;
 use crate::format::StereoSample;
 
-/// One place on the audio thread: its audio and the voices playing it.
 #[derive(Debug)]
 pub(super) struct AudioPlace {
     buffer: Option<AudioBuffer>,

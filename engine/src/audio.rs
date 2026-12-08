@@ -128,8 +128,8 @@ pub struct VoiceId {
     number: u32,
 }
 
-/// A borrowed view for loading one place, not a handle: places always
-/// exist, so nothing is held or freed.
+/// The control side's handle to one place, borrowed for as long as it is
+/// used: places always exist, so nothing is held or freed.
 #[derive(Debug)]
 pub struct AudioPlaceHandle<'a> {
     audio: &'a mut AudioHandle,
