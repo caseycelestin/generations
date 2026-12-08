@@ -2,13 +2,13 @@
 
 ## Style
 
-`docs/style.md` says how code is written: how a module is laid out, how a
+`engine/docs/style.md` says how code is written: how a module is laid out, how a
 function is ordered, what a comment says and where an example goes. All
 code follows it.
 
 ## Roadmap
 
-`docs/roadmap.md` is the record of decisions that stand today. It changes in
+`engine/docs/roadmap.md` is the record of decisions that stand today. It changes in
 the same step as the decision it records.
 
 - One bullet per standing decision: what, why, and what was tried or rejected

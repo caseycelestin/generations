@@ -66,7 +66,7 @@ might be tried again.
   are normal cases.
 - **One format: 48 kHz `f32`,** in RAM and on the render path;
   each buffer is mono or stereo. `i16` storage was rejected: it loses
-  24-bit sources at every generation, and the render path should read
+  the low bits of 24-bit sources, and the render path should read
   samples, not convert them. It is written as plain `f32`: a sample-type
   alias was dropped, since an `i16` build would rework the mix, not swap a
   type.
@@ -548,10 +548,8 @@ might be tried again.
 Not planned yet; kept so they are not forgotten.
 
 **Engine**
-- Effects on the render side, heard live; a print is the committed render,
-  stored as a new generation. Replayable recipes as presets after that.
-- Offline bounce: a renderer driven in a loop with timestamped requests,
-  its output stored as a new root.
+- Effects on the render side, heard live.
+- Offline bounce: a renderer driven in a loop with timestamped requests.
 - An amplitude envelope on a place, attack and release, so a stop and an
   end point fade; a fixed fade-out was left for it.
 - A step's own start and end over its place's, copied into the voice
@@ -590,15 +588,7 @@ Not planned yet; kept so they are not forgotten.
   beside the queued one: the sequencer's field made a shared atomic.
 - A pattern switched at once, mid-pass, as a verb beside `queue`.
 
-**Storage**
-- The project on disk, removed for now and in git: WAVs under a manifest,
-  ids minted by the project, every write durable when the call returns,
-  lineage as parent pointers. It returns, built on samples and a layout,
-  when storage is needed.
-
 **Hardware**
-- Storage tiers: the active project on eMMC, kept projects on the SD
-  card; the project does not know.
 - An `i16` build, chosen at build time.
 - The memory budget read from the device's configuration.
 - `mlockall`, a cgroup reservation and no swap, set by the caller.
