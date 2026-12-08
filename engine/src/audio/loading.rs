@@ -2,6 +2,7 @@
 //! back to be freed.
 
 use rtrb::{Consumer, Producer, RingBuffer};
+use thiserror::Error;
 
 use super::AudioBuffer;
 
@@ -32,9 +33,9 @@ impl LoadSender {
 
     /// Sends for the place at `index` to be emptied. Refused while as many
     /// as the queue length are unanswered.
-    pub(super) fn clear(&mut self, index: usize) -> Result<(), QueueFull> {
+    pub(super) fn clear(&mut self, index: usize) -> Result<(), ClearError> {
         if !self.has_room() {
-            return Err(QueueFull);
+            return Err(ClearError::QueueFull);
         }
         self.push(index, None);
         Ok(())
@@ -58,9 +59,12 @@ impl LoadSender {
     }
 }
 
-/// As many as the queue length are unanswered.
-#[derive(Debug)]
-pub(super) struct QueueFull;
+/// Nothing was cleared; the place is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ClearError {
+    #[error("too many loads and clears are waiting for the renderer")]
+    QueueFull,
+}
 
 /// The audio thread's end, used only there: takes each load and clear, and
 /// sends back what it replaced.

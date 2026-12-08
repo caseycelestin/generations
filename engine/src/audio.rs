@@ -8,7 +8,9 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use self::events::{EventSender, VoiceError};
+pub use self::loading::ClearError;
 use self::loading::LoadSender;
+pub use self::state::PointError;
 use self::state::{AudioPlaceEntry, AudioPlaceState};
 use self::voice::{VoiceId, VoicesConfig};
 use crate::format::{ChannelLayout, FrameCount, FramePos};
@@ -166,10 +168,7 @@ impl AudioPlace<'_> {
 
     /// Empties the place from the renderer's next block.
     pub fn clear(&mut self) -> Result<(), ClearError> {
-        self.audio
-            .load_sender
-            .clear(self.index)
-            .map_err(|_| ClearError::QueueFull)?;
+        self.audio.load_sender.clear(self.index)?;
         self.audio.entries[self.index].reset(FrameCount(0));
         Ok(())
     }
@@ -256,22 +255,6 @@ impl AudioPlace<'_> {
     pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
         self.audio.event_sender.stop(id)
     }
-}
-
-/// Nothing was cleared; the place is as it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum ClearError {
-    #[error("too many loads and clears are waiting for the renderer")]
-    QueueFull,
-}
-
-/// Nothing was set; the place's points are as they were.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum PointError {
-    #[error("the start would be past the end")]
-    StartPastEnd,
-    #[error("the end would be past the audio's last frame")]
-    PastAudio,
 }
 
 pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {

@@ -3,7 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::PointError;
+use thiserror::Error;
+
 use crate::format::{FrameCount, FramePos};
 
 /// One place's settings, stored by the control side and read by the
@@ -113,4 +114,13 @@ impl AudioPlaceEntry {
     pub(super) fn set_looping(&self, looping: bool) {
         self.state.set_looping(looping);
     }
+}
+
+/// Nothing was set; the place's points are as they were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PointError {
+    #[error("the start would be past the end")]
+    StartPastEnd,
+    #[error("the end would be past the audio's last frame")]
+    PastAudio,
 }
