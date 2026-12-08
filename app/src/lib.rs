@@ -1,1 +1,85 @@
 //! What generations is, with no window: every front end is built on it.
+//!
+//! The app opens no audio device. [`create`] hands back the renderer for
+//! the caller to drive, from a device or from a test.
+
+mod decode;
+mod resample;
+#[cfg(test)]
+mod testing;
+mod track;
+
+use engine::{Control, Renderer};
+
+pub use decode::DecodeError;
+pub use resample::ResampleError;
+pub use track::{LoadError, PlayError, Track};
+
+use track::TrackEntry;
+
+/// What [`create`] makes, each part for the thread that owns it.
+#[derive(Debug)]
+pub struct Created {
+    /// Stays with the front end.
+    pub app: App,
+    /// Goes to the audio thread.
+    pub renderer: Renderer,
+}
+
+#[derive(Debug)]
+pub struct App {
+    control: Control,
+    /// One for each of the engine's audio places.
+    tracks: Box<[TrackEntry]>,
+}
+
+impl App {
+    /// `None` past the last track.
+    pub fn track(&mut self, index: usize) -> Option<Track<'_>> {
+        let entry = self.tracks.get(index)?;
+        Some(Track::new(entry, &mut self.control))
+    }
+}
+
+/// ```
+/// let app::Created { mut renderer, .. } = app::create();
+///
+/// // Nothing is loaded, so a period is silence.
+/// let mut out = [1.0; 512 * 2];
+/// renderer.render(&[], &mut out);
+/// assert!(out.iter().all(|&sample| sample == 0.0));
+/// ```
+pub fn create() -> Created {
+    let config = engine::Config::default();
+    // The default sizes have no recorders, so there are no recordings to
+    // keep.
+    let engine::Created {
+        mut control,
+        renderer,
+        ..
+    } = engine::create(config);
+    let audio = control.audio();
+    let tracks = (0..config.audio.count)
+        .map(|index| {
+            let place = audio.get(index).expect("one place for each track");
+            TrackEntry::new(place.id())
+        })
+        .collect();
+    Created {
+        app: App { control, tracks },
+        renderer,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_is_a_track_for_each_of_the_engines_places() {
+        let Created { mut app, .. } = create();
+        let places = engine::Config::default().audio.count;
+        assert!(app.track(places - 1).is_some());
+        assert!(app.track(places).is_none());
+    }
+}
