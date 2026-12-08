@@ -1,12 +1,14 @@
+mod loading;
 pub(crate) mod voice;
 
 use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use rtrb::{Consumer, Producer, RingBuffer};
+use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
+use self::loading::LoadSender;
 use self::voice::{Event, Play, VoiceError, VoiceId, VoicesConfig};
 use crate::format::{ChannelLayout, FrameCount, FramePos};
 
@@ -118,9 +120,8 @@ impl AudioPlaceState {
 
 #[derive(Debug)]
 pub struct Audio {
-    loads: Producer<(usize, Option<AudioBuffer>)>,
-    /// One per message sent: what the renderer replaced, dropped here.
-    returns: Consumer<Option<AudioBuffer>>,
+    /// Loads and clears, for every place.
+    load_sender: LoadSender,
     /// Plays and stops, for every place.
     commands: Producer<Event>,
     /// The last play's number, 0 before any, so no id is 0. One count for
@@ -128,37 +129,20 @@ pub struct Audio {
     played: u32,
     /// By index, the same on both sides.
     entries: Box<[AudioPlaceEntry]>,
-    queue_length: usize,
-    /// Messages sent whose replies are not yet drained. Kept at most the
-    /// queue length, so neither ring can fill and the renderer's reply
-    /// always has room.
-    owed: usize,
 }
 
 impl Audio {
     fn new(
-        loads: Producer<(usize, Option<AudioBuffer>)>,
-        returns: Consumer<Option<AudioBuffer>>,
+        load_sender: LoadSender,
         commands: Producer<Event>,
         states: Box<[Arc<AudioPlaceState>]>,
-        queue_length: usize,
     ) -> Self {
         let entries = states.into_iter().map(AudioPlaceEntry::new).collect();
         Self {
-            loads,
-            returns,
+            load_sender,
             commands,
             played: 0,
             entries,
-            queue_length,
-            owed: 0,
-        }
-    }
-
-    /// Drops every reply on this side, so the renderer never frees.
-    fn drain(&mut self) {
-        while self.returns.pop().is_ok() {
-            self.owed -= 1;
         }
     }
 
@@ -237,17 +221,12 @@ impl AudioPlace<'_> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {
-        self.audio.drain();
         let buffer = AudioBuffer::new(samples, layout)?;
-        if self.audio.owed == self.audio.queue_length {
+        let frames = buffer.samples.len() / buffer.layout.count();
+        if let Err(refused) = self.audio.load_sender.send(self.index, Some(buffer)) {
+            let buffer = refused.expect("a refused load hands its buffer back");
             return Err(LoadError::QueueFull(buffer.samples));
         }
-        let frames = buffer.samples.len() / buffer.layout.count();
-        self.audio
-            .loads
-            .push((self.index, Some(buffer)))
-            .expect("owed below the queue length leaves room");
-        self.audio.owed += 1;
         let entry = &mut self.audio.entries[self.index];
         entry.length = FrameCount(frames);
         // New audio plays whole; the renderer sees this a block before the
@@ -260,15 +239,10 @@ impl AudioPlace<'_> {
 
     /// Empties the place from the renderer's next block.
     pub fn clear(&mut self) -> Result<(), ClearError> {
-        self.audio.drain();
-        if self.audio.owed == self.audio.queue_length {
-            return Err(ClearError::QueueFull);
-        }
         self.audio
-            .loads
-            .push((self.index, None))
-            .expect("owed below the queue length leaves room");
-        self.audio.owed += 1;
+            .load_sender
+            .send(self.index, None)
+            .map_err(|_| ClearError::QueueFull)?;
         let entry = &mut self.audio.entries[self.index];
         entry.length = FrameCount(0);
         entry.state.set_start(FramePos(0));
@@ -418,8 +392,7 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
         "an audio needs at least one voice"
     );
     let count = config.count;
-    let (loads_control, loads_realtime) = RingBuffer::new(config.queue_length);
-    let (returns_realtime, returns_control) = RingBuffer::new(config.queue_length);
+    let (load_sender, load_receiver) = loading::create(config.queue_length);
     let (commands_control, commands_realtime) =
         RingBuffer::<Event>::new(config.voices.queue_length);
     let states: Box<[Arc<AudioPlaceState>]> = (0..count)
@@ -427,26 +400,20 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
         .collect();
     let realtime = realtime::Audio::new(
         states.clone(),
-        loads_realtime,
-        returns_realtime,
+        load_receiver,
         commands_realtime,
         config.voices.per_audio,
     );
-    let control = Audio::new(
-        loads_control,
-        returns_control,
-        commands_control,
-        states,
-        config.queue_length,
-    );
+    let control = Audio::new(load_sender, commands_control, states);
     (control, realtime)
 }
 
 pub(crate) mod realtime {
     use std::sync::Arc;
 
-    use rtrb::{Consumer, Producer};
+    use rtrb::Consumer;
 
+    use super::loading::LoadReceiver;
     use super::voice::realtime::Voice;
     use super::voice::{Event, Play, VoiceId};
     use super::{AudioBuffer, AudioPlaceState};
@@ -457,10 +424,8 @@ pub(crate) mod realtime {
         /// In `create`'s order, so a message's index names the same place
         /// on both sides; never resized.
         places: Box<[AudioPlace]>,
-        loads: Consumer<(usize, Option<AudioBuffer>)>,
-        /// Never full: the control side sends only while it has room for
-        /// every reply.
-        returns: Producer<Option<AudioBuffer>>,
+        /// Loads and clears, for every place.
+        load_receiver: LoadReceiver,
         /// Plays and stops, for every place.
         commands: Consumer<Event>,
     }
@@ -468,8 +433,7 @@ pub(crate) mod realtime {
     impl Audio {
         pub(super) fn new(
             states: Box<[Arc<AudioPlaceState>]>,
-            loads: Consumer<(usize, Option<AudioBuffer>)>,
-            returns: Producer<Option<AudioBuffer>>,
+            load_receiver: LoadReceiver,
             commands: Consumer<Event>,
             voices_per_audio: usize,
         ) -> Self {
@@ -479,8 +443,7 @@ pub(crate) mod realtime {
                 .collect();
             Self {
                 places,
-                loads,
-                returns,
+                load_receiver,
                 commands,
             }
         }
@@ -489,12 +452,8 @@ pub(crate) mod realtime {
         /// each with what it replaced, then every play and stop, in the
         /// order sent.
         pub(crate) fn receive(&mut self) {
-            while let Ok((index, buffer)) = self.loads.pop() {
-                let old = self.places[index].replace(buffer);
-                self.returns
-                    .push(old)
-                    .expect("the control side leaves room for every reply");
-            }
+            self.load_receiver
+                .receive(|index, buffer| self.places[index].replace(buffer));
             // After the loads, so a play sent with a load starts on the new
             // audio.
             while let Ok(event) = self.commands.pop() {
