@@ -27,7 +27,7 @@ impl Playhead {
         end: FramePos,
     ) -> FrameCount {
         let channels = buffer.layout.count();
-        let frames = (buffer.samples.len() / channels).min(end.0);
+        let frames = buffer.frames().0.min(end.0);
         // Nothing to go around, and no frame to make progress on.
         if loop_start.is_some_and(|start| start.0 >= frames) {
             return FrameCount(0);

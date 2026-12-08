@@ -10,7 +10,7 @@ use thiserror::Error;
 use self::events::{EventSender, VoiceError};
 use self::loading::LoadSender;
 use self::state::AudioPlaceState;
-use self::voice::VoicesConfig;
+use self::voice::{VoiceId, VoicesConfig};
 use crate::format::{ChannelLayout, FrameCount, FramePos};
 
 /// Fixed for the run.
@@ -48,6 +48,11 @@ impl AudioBuffer {
             return Err(LoadError::PartFrame(samples));
         }
         Ok(Self { samples, layout })
+    }
+
+    /// How long it is.
+    pub(crate) fn frames(&self) -> FrameCount {
+        FrameCount(self.samples.len() / self.layout.count())
     }
 }
 
@@ -128,14 +133,6 @@ impl AudioPlaceId {
     }
 }
 
-/// One play, never reused, so a stale id names no voice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct VoiceId {
-    /// The place it plays, so a lookup scans only that place's voices.
-    place: usize,
-    number: u32,
-}
-
 /// A borrowed view for loading one place, not a handle: places always
 /// exist, so nothing is held or freed.
 #[derive(Debug)]
@@ -176,17 +173,17 @@ impl AudioPlace<'_> {
     /// ```
     pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {
         let buffer = AudioBuffer::new(samples, layout)?;
-        let frames = buffer.samples.len() / buffer.layout.count();
-        if let Err(refused) = self.audio.load_sender.send(self.index, Some(buffer)) {
-            let buffer = refused.expect("a refused load hands its buffer back");
-            return Err(LoadError::QueueFull(buffer.samples));
-        }
+        let frames = buffer.frames();
+        self.audio
+            .load_sender
+            .load(self.index, buffer)
+            .map_err(|buffer| LoadError::QueueFull(buffer.samples))?;
         let entry = &mut self.audio.entries[self.index];
-        entry.length = FrameCount(frames);
+        entry.length = frames;
         // New audio plays whole; the renderer sees this a block before the
         // audio at most.
         entry.state.set_start(FramePos(0));
-        entry.state.set_end(FramePos(frames));
+        entry.state.set_end(FramePos(0) + frames);
         entry.state.set_looping(false);
         Ok(())
     }
@@ -195,7 +192,7 @@ impl AudioPlace<'_> {
     pub fn clear(&mut self) -> Result<(), ClearError> {
         self.audio
             .load_sender
-            .send(self.index, None)
+            .clear(self.index)
             .map_err(|_| ClearError::QueueFull)?;
         let entry = &mut self.audio.entries[self.index];
         entry.length = FrameCount(0);
@@ -344,8 +341,8 @@ pub(crate) mod realtime {
 
     use super::events::{Event, EventReceiver, Play};
     use super::loading::LoadReceiver;
-    use super::voice::Voice;
-    use super::{AudioBuffer, AudioPlaceState, VoiceId};
+    use super::voice::{Voice, VoiceId};
+    use super::{AudioBuffer, AudioPlaceState};
     use crate::format::StereoSample;
 
     #[derive(Debug)]

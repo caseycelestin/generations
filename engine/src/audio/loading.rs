@@ -20,28 +20,47 @@ pub(super) struct LoadSender {
 }
 
 impl LoadSender {
-    /// Sends `buffer` for the place at `index`, or none to clear it.
-    /// Refused, handing `buffer` back, while as many as the queue length
-    /// are unanswered.
-    pub(super) fn send(
-        &mut self,
-        index: usize,
-        buffer: Option<AudioBuffer>,
-    ) -> Result<(), Option<AudioBuffer>> {
+    /// Sends `buffer` for the place at `index` to hold. Refused, handing
+    /// `buffer` back, while as many as the queue length are unanswered.
+    pub(super) fn load(&mut self, index: usize, buffer: AudioBuffer) -> Result<(), AudioBuffer> {
+        if !self.has_room() {
+            return Err(buffer);
+        }
+        self.push(index, Some(buffer));
+        Ok(())
+    }
+
+    /// Sends for the place at `index` to be emptied. Refused while as many
+    /// as the queue length are unanswered.
+    pub(super) fn clear(&mut self, index: usize) -> Result<(), QueueFull> {
+        if !self.has_room() {
+            return Err(QueueFull);
+        }
+        self.push(index, None);
+        Ok(())
+    }
+
+    /// Whether one more may be sent, once the replies waiting are taken.
+    fn has_room(&mut self) -> bool {
         // Replies are dropped here, so the renderer never frees.
         while self.returns.pop().is_ok() {
             self.owed -= 1;
         }
-        if self.owed == self.queue_length {
-            return Err(buffer);
-        }
+        self.owed < self.queue_length
+    }
+
+    /// Only after `has_room`.
+    fn push(&mut self, index: usize, buffer: Option<AudioBuffer>) {
         self.loads
             .push((index, buffer))
             .expect("owed below the queue length leaves room");
         self.owed += 1;
-        Ok(())
     }
 }
+
+/// As many as the queue length are unanswered.
+#[derive(Debug)]
+pub(super) struct QueueFull;
 
 /// The audio thread's end, used only there: takes each load and clear, and
 /// sends back what it replaced.

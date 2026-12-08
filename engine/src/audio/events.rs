@@ -5,7 +5,7 @@ use std::num::NonZeroU8;
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
-use super::VoiceId;
+use super::voice::VoiceId;
 use crate::format::FramePos;
 
 /// One voice to start.
