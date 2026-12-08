@@ -9,7 +9,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use self::state::AudioPlaceState;
-use self::voice::Voice;
+use self::voice::{PlaceSettings, Voice};
 use super::VoiceId;
 use super::buffer::AudioBuffer;
 use super::events::Play;
@@ -163,12 +163,14 @@ impl AudioPlace {
         };
         // Once a block, so every voice of the place stops or goes back
         // at the same frame.
-        let loop_start = self.state.looping().then(|| self.state.start());
-        let end = self.state.end();
-        let level = self.state.level();
+        let settings = PlaceSettings {
+            loop_start: self.state.looping().then(|| self.state.start()),
+            end: self.state.end(),
+            level: self.state.level(),
+        };
         for slot in self.voices.iter_mut() {
             if let Some(voice) = slot
-                && !voice.render(out, scratch, buffer, loop_start, end, level)
+                && !voice.render(out, scratch, buffer, settings)
             {
                 *slot = None;
             }
