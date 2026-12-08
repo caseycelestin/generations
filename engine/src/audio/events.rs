@@ -8,6 +8,20 @@ use thiserror::Error;
 use super::VoiceId;
 use crate::format::FramePos;
 
+/// The ring holds `queue_length` plays and stops, the most that can wait
+/// between two blocks.
+pub(super) fn create(queue_length: usize) -> (EventSender, EventReceiver) {
+    let (events_control, events_realtime) = RingBuffer::new(queue_length);
+    let sender = EventSender {
+        events: events_control,
+        played: 0,
+    };
+    let receiver = EventReceiver {
+        events: events_realtime,
+    };
+    (sender, receiver)
+}
+
 /// One voice to start.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Play {
@@ -85,18 +99,4 @@ impl EventReceiver {
     pub(super) fn pop(&mut self) -> Option<Event> {
         self.events.pop().ok()
     }
-}
-
-/// The ring holds `queue_length` plays and stops, the most that can wait
-/// between two blocks.
-pub(super) fn create(queue_length: usize) -> (EventSender, EventReceiver) {
-    let (events_control, events_realtime) = RingBuffer::new(queue_length);
-    let sender = EventSender {
-        events: events_control,
-        played: 0,
-    };
-    let receiver = EventReceiver {
-        events: events_realtime,
-    };
-    (sender, receiver)
 }

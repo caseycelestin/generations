@@ -6,6 +6,24 @@ use thiserror::Error;
 
 use super::buffer::AudioBuffer;
 
+/// Both rings hold `queue_length`, the most the control side leaves
+/// unanswered.
+pub(super) fn create(queue_length: usize) -> (LoadSender, LoadReceiver) {
+    let (loads_control, loads_realtime) = RingBuffer::new(queue_length);
+    let (returns_realtime, returns_control) = RingBuffer::new(queue_length);
+    let sender = LoadSender {
+        loads: loads_control,
+        returns: returns_control,
+        queue_length,
+        owed: 0,
+    };
+    let receiver = LoadReceiver {
+        loads: loads_realtime,
+        returns: returns_realtime,
+    };
+    (sender, receiver)
+}
+
 /// The control side's end: sends a place's index with a buffer to load, or
 /// with none for a clear.
 #[derive(Debug)]
@@ -91,22 +109,4 @@ impl LoadReceiver {
                 .expect("the control side leaves room for every reply");
         }
     }
-}
-
-/// Both rings hold `queue_length`, the most the control side leaves
-/// unanswered.
-pub(super) fn create(queue_length: usize) -> (LoadSender, LoadReceiver) {
-    let (loads_control, loads_realtime) = RingBuffer::new(queue_length);
-    let (returns_realtime, returns_control) = RingBuffer::new(queue_length);
-    let sender = LoadSender {
-        loads: loads_control,
-        returns: returns_control,
-        queue_length,
-        owed: 0,
-    };
-    let receiver = LoadReceiver {
-        loads: loads_realtime,
-        returns: returns_realtime,
-    };
-    (sender, receiver)
 }

@@ -1,16 +1,83 @@
-//! One audio place on the audio thread: its audio and the voices playing it.
+//! One audio place as each side keeps it: the control side's record of it,
+//! and the audio thread's audio and the voices playing it.
 
 mod voice;
 
 use std::sync::Arc;
+
+use thiserror::Error;
 
 use self::voice::Voice;
 use super::VoiceId;
 use super::buffer::AudioBuffer;
 use super::events::Play;
 use super::state::AudioPlaceState;
-use crate::format::StereoSample;
+use crate::format::{FrameCount, FramePos, StereoSample};
 
+/// The control side's: what it holds of one place, and the checks on its
+/// points.
+#[derive(Debug)]
+pub(super) struct AudioPlaceControl {
+    state: Arc<AudioPlaceState>,
+    /// Its audio in frames, 0 while empty, to check its points against.
+    /// Not shared: the renderer goes by the buffer it holds.
+    length: FrameCount,
+}
+
+impl AudioPlaceControl {
+    pub(super) fn new(state: Arc<AudioPlaceState>) -> Self {
+        Self {
+            state,
+            length: FrameCount(0),
+        }
+    }
+
+    /// For audio of `frames` newly held, or none: its length, and its
+    /// settings back to playing it whole and once. The renderer sees the
+    /// settings a block before the audio at most.
+    pub(super) fn reset(&mut self, frames: FrameCount) {
+        self.length = frames;
+        self.state.set_start(FramePos(0));
+        self.state.set_end(FramePos(0) + frames);
+        self.state.set_looping(false);
+    }
+
+    /// Refused past the end.
+    pub(super) fn set_start(&self, start: FramePos) -> Result<(), PointError> {
+        if start > self.state.end() {
+            return Err(PointError::StartPastEnd);
+        }
+        self.state.set_start(start);
+        Ok(())
+    }
+
+    /// Refused before the start, or past the audio's last frame.
+    pub(super) fn set_end(&self, end: FramePos) -> Result<(), PointError> {
+        if end < self.state.start() {
+            return Err(PointError::StartPastEnd);
+        }
+        if end.0 > self.length.0 {
+            return Err(PointError::PastAudio);
+        }
+        self.state.set_end(end);
+        Ok(())
+    }
+
+    pub(super) fn set_looping(&self, looping: bool) {
+        self.state.set_looping(looping);
+    }
+}
+
+/// Nothing was set; the place's points are as they were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PointError {
+    #[error("the start would be past the end")]
+    StartPastEnd,
+    #[error("the end would be past the audio's last frame")]
+    PastAudio,
+}
+
+/// The audio thread's. Used only there.
 #[derive(Debug)]
 pub(super) struct AudioPlace {
     buffer: Option<AudioBuffer>,

@@ -11,9 +11,9 @@ pub use self::buffer::LoadError;
 use self::events::{Event, EventReceiver, EventSender, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
-use self::place::AudioPlace;
-pub use self::state::PointError;
-use self::state::{AudioPlaceEntry, AudioPlaceState};
+pub use self::place::PointError;
+use self::place::{AudioPlace, AudioPlaceControl};
+use self::state::AudioPlaceState;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 
 /// Fixed for the run.
@@ -64,9 +64,7 @@ pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
     let count = config.count;
     let (load_sender, load_receiver) = loading::create(config.queue_length);
     let (event_sender, event_receiver) = events::create(config.voices.queue_length);
-    let states: Box<[Arc<AudioPlaceState>]> = (0..count)
-        .map(|_| Arc::new(AudioPlaceState::new()))
-        .collect();
+    let states = state::create(count);
     let realtime = Audio::new(
         states.clone(),
         load_receiver,
@@ -84,7 +82,7 @@ pub struct AudioHandle {
     /// Plays and stops, for every place.
     event_sender: EventSender,
     /// By index, the same on both sides.
-    entries: Box<[AudioPlaceEntry]>,
+    entries: Box<[AudioPlaceControl]>,
 }
 
 impl AudioHandle {
@@ -93,7 +91,7 @@ impl AudioHandle {
         event_sender: EventSender,
         states: Box<[Arc<AudioPlaceState>]>,
     ) -> Self {
-        let entries = states.into_iter().map(AudioPlaceEntry::new).collect();
+        let entries = states.into_iter().map(AudioPlaceControl::new).collect();
         Self {
             load_sender,
             event_sender,
