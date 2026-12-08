@@ -9,3 +9,6 @@ engine = { path = "../engine" }
 hound = "3.5.1"
 rubato = "5"
 thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -216,6 +216,7 @@ dependencies = [
  "engine",
  "hound",
  "rubato",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

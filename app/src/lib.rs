@@ -5,6 +5,8 @@
 
 mod decode;
 mod resample;
+#[cfg(test)]
+mod testing;
 mod track;
 
 use engine::{Control, Renderer};
@@ -66,5 +68,18 @@ pub fn create() -> Created {
     Created {
         app: App { control, tracks },
         renderer,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_is_a_track_for_each_of_the_engines_places() {
+        let Created { mut app, .. } = create();
+        let places = engine::Config::default().audio.count;
+        assert!(app.track(places - 1).is_some());
+        assert!(app.track(places).is_none());
     }
 }

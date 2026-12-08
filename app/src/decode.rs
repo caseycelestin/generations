@@ -65,3 +65,69 @@ impl From<hound::Error> for DecodeError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::testing::{float_wav, int_wav};
+
+    #[test]
+    fn float_samples_are_read_as_they_are() {
+        let dir = tempdir().unwrap();
+        let path = float_wav(&dir, 48_000, 1, &[0.5, -0.25, 1.5]);
+        let decoded = decode(&path).unwrap();
+        assert_eq!(decoded.samples, vec![0.5, -0.25, 1.5]);
+    }
+
+    #[test]
+    fn integer_samples_are_scaled_by_their_own_width() {
+        let dir = tempdir().unwrap();
+        // Half of full scale, then the most negative value, at each width.
+        for bits in [8, 16, 24, 32] {
+            let lowest = -(1i64 << (bits - 1)) as i32;
+            let path = int_wav(&dir, bits, &[-(lowest / 2), lowest, 0]);
+            let decoded = decode(&path).unwrap();
+            assert_eq!(decoded.samples, vec![0.5, -1.0, 0.0], "{bits} bits");
+        }
+    }
+
+    #[test]
+    fn the_files_rate_and_layout_are_kept() {
+        let dir = tempdir().unwrap();
+        let path = float_wav(&dir, 44_100, 2, &[0.5, -0.5]);
+        let decoded = decode(&path).unwrap();
+        assert_eq!(decoded.rate, 44_100);
+        assert_eq!(decoded.layout, ChannelLayout::Stereo);
+    }
+
+    #[test]
+    fn more_than_two_channels_is_refused() {
+        let dir = tempdir().unwrap();
+        let path = float_wav(&dir, 48_000, 3, &[0.5; 3]);
+        let refused = decode(&path).unwrap_err();
+        assert!(matches!(
+            refused,
+            DecodeError::Channels(ChannelLayoutError::BadChannelCount(3))
+        ));
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_wav_is_malformed() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("notes.wav");
+        fs::write(&path, "not audio").unwrap();
+        let refused = decode(&path).unwrap_err();
+        assert!(matches!(refused, DecodeError::Malformed(_)));
+    }
+
+    #[test]
+    fn a_missing_file_is_an_io_error() {
+        let dir = tempdir().unwrap();
+        let refused = decode(&dir.path().join("missing.wav")).unwrap_err();
+        assert!(matches!(refused, DecodeError::Io(_)));
+    }
+}
