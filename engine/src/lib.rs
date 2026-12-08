@@ -1,10 +1,6 @@
-//! The engine behind the generations sampler: real-time audio and the code
-//! that controls it. There is no `Engine` type: [`create`] returns one
-//! part for each thread that owns it.
-//!
-//! Audio moves forward by printing: committing a change to a sample as a
-//! new generation of it, with the previous one kept. Nothing prints yet
-//! (see the roadmap).
+//! A real-time audio engine for music: it plays, mixes, records and
+//! sequences audio, with the code that controls it. There is no `Engine`
+//! type: [`create`] returns one part for each thread that owns it.
 //!
 //! # Architecture
 //!

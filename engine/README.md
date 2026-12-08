@@ -1,0 +1,56 @@
+# The engine
+
+A real-time audio engine for music. It plays, mixes, records and
+sequences audio on memory set aside at the start, driven by whatever
+audio device the caller owns.
+
+It is the engine the [generations](../README.md) project is built on, but
+nothing in it is specific to that project: a sampler, a groovebox or a
+portable recorder could each sit on it. The package is still named
+`generations`; it has no name of its own yet.
+
+## What shapes it
+
+- **The audio thread never waits.** It does not allocate, free, lock,
+  block or make system calls.
+- **Nothing is allocated after `create`.** Places for loaded audio, their
+  voices, inputs, recorders and patterns are made once, sized by one
+  `Config`, and reused.
+- **The device is the caller's.** `render(capture, out)` is handed one
+  duplex period, so input, playback and recording share one clock. The
+  crate has no audio dependency, and the same call runs offline.
+- **Time is counted in frames.** The clock and the sequencer run on the
+  audio thread, so a sequenced step lands on its sample.
+
+## Status
+
+Early. A renderer, driven by whatever duplex device the caller gives it,
+plays loaded audio on voices of its own, hears inputs through the main
+out, and records the main out or any input to a stream the caller
+drains. A clock and a step sequencer play patterns of loaded audio in a
+loop. There are no effects yet.
+
+- [docs/roadmap.md](docs/roadmap.md): the plan as it stands and the
+  decisions that shape it.
+- [docs/decisions.md](docs/decisions.md): how the engine reached its
+  shape, written once as of November 2026.
+- [docs/style.md](docs/style.md): how a module is laid out.
+- `cargo doc --open`: the architecture.
+
+## Building
+
+Requires a Rust toolchain (edition 2024). The crate is a library with no
+audio dependency; the demos are examples.
+
+```sh
+cargo test
+cargo run --example load     # needs a duplex device
+```
+
+The examples build against ALSA through `cpal`, a dev-dependency, so they
+need the ALSA headers (`libasound2-dev` on Debian, `alsa-lib-devel` on
+Fedora). The library itself does not.
+
+## License
+
+MIT. See [LICENSE](../LICENSE).
