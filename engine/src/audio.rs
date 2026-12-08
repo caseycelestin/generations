@@ -9,7 +9,7 @@ use thiserror::Error;
 
 use self::events::{EventSender, VoiceError};
 use self::loading::LoadSender;
-use self::state::AudioPlaceState;
+use self::state::{AudioPlaceEntry, AudioPlaceState};
 use self::voice::{VoiceId, VoicesConfig};
 use crate::format::{ChannelLayout, FrameCount, FramePos};
 
@@ -103,24 +103,6 @@ impl Audio {
     }
 }
 
-/// What the control side holds of one place.
-#[derive(Debug)]
-struct AudioPlaceEntry {
-    state: Arc<AudioPlaceState>,
-    /// Its audio in frames, 0 while empty, to check its points against.
-    /// Not shared: the renderer goes by the buffer it holds.
-    length: FrameCount,
-}
-
-impl AudioPlaceEntry {
-    fn new(state: Arc<AudioPlaceState>) -> Self {
-        Self {
-            state,
-            length: FrameCount(0),
-        }
-    }
-}
-
 /// Names a place, not what is loaded there, so every copy plays whatever
 /// the place holds now. Only [`Audio`] makes one, so it is always in range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -178,13 +160,7 @@ impl AudioPlace<'_> {
             .load_sender
             .load(self.index, buffer)
             .map_err(|buffer| LoadError::QueueFull(buffer.samples))?;
-        let entry = &mut self.audio.entries[self.index];
-        entry.length = frames;
-        // New audio plays whole; the renderer sees this a block before the
-        // audio at most.
-        entry.state.set_start(FramePos(0));
-        entry.state.set_end(FramePos(0) + frames);
-        entry.state.set_looping(false);
+        self.audio.entries[self.index].reset(frames);
         Ok(())
     }
 
@@ -194,10 +170,7 @@ impl AudioPlace<'_> {
             .load_sender
             .clear(self.index)
             .map_err(|_| ClearError::QueueFull)?;
-        let entry = &mut self.audio.entries[self.index];
-        entry.length = FrameCount(0);
-        entry.state.set_start(FramePos(0));
-        entry.state.set_end(FramePos(0));
+        self.audio.entries[self.index].reset(FrameCount(0));
         Ok(())
     }
 
@@ -230,26 +203,13 @@ impl AudioPlace<'_> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn set_start(&self, start: FramePos) -> Result<(), PointError> {
-        let entry = &self.audio.entries[self.index];
-        if start > entry.state.end() {
-            return Err(PointError::StartPastEnd);
-        }
-        entry.state.set_start(start);
-        Ok(())
+        self.audio.entries[self.index].set_start(start)
     }
 
     /// One past the last frame played, from the renderer's next block, by
     /// sounding voices too; from the start to the audio's length.
     pub fn set_end(&self, end: FramePos) -> Result<(), PointError> {
-        let entry = &self.audio.entries[self.index];
-        if end < entry.state.start() {
-            return Err(PointError::StartPastEnd);
-        }
-        if end.0 > entry.length.0 {
-            return Err(PointError::PastAudio);
-        }
-        entry.state.set_end(end);
-        Ok(())
+        self.audio.entries[self.index].set_end(end)
     }
 
     /// Whether a voice at the end goes back to the start instead of
@@ -283,8 +243,7 @@ impl AudioPlace<'_> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn set_looping(&self, looping: bool) {
-        let entry = &self.audio.entries[self.index];
-        entry.state.set_looping(looping);
+        self.audio.entries[self.index].set_looping(looping);
     }
 
     /// Starts a voice of this place from the renderer's next block.
