@@ -128,7 +128,7 @@ pub fn create(config: Config) -> Created {
     let (inputs_control, inputs_realtime) = inputs::create(inputs);
     let (audio_control, audio_realtime) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
-    let (voices_control, voices_realtime) = audio::voice::create(voices, audio.count);
+    let voices_control = audio::voice::create(voices);
     let (patterns_control, patterns_realtime) = pattern::create(patterns);
     let (sequencer_control, sequencer_realtime) = sequencer::create(patterns_realtime);
     Created {

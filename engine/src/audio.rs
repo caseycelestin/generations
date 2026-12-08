@@ -449,7 +449,7 @@ pub(crate) mod realtime {
     use super::voice::realtime::Voice;
     use super::voice::{Event, Play, VoiceId};
     use super::{AudioBuffer, AudioPlaceState};
-    use crate::format::{FramePos, StereoSample};
+    use crate::format::StereoSample;
 
     #[derive(Debug)]
     pub(crate) struct Audio {
@@ -517,30 +517,6 @@ pub(crate) mod realtime {
             for place in self.places.iter_mut() {
                 place.render(out, scratch);
             }
-        }
-
-        /// `None` while the place is empty.
-        pub(crate) fn buffer(&self, place: usize) -> Option<&AudioBuffer> {
-            self.places[place].buffer.as_ref()
-        }
-
-        /// The frame a voice of `place` plays from.
-        pub(crate) fn start(&self, place: usize) -> FramePos {
-            self.places[place].state.start()
-        }
-
-        /// One past the last frame `place`'s voices play. Set a block before
-        /// the audio it was checked against arrives, so it can be past the
-        /// buffer held now.
-        pub(crate) fn end(&self, place: usize) -> FramePos {
-            self.places[place].state.end()
-        }
-
-        /// The frame `place`'s voices go back to at the end: its start
-        /// while it is looping, `None` while it is not.
-        pub(crate) fn loop_start(&self, place: usize) -> Option<FramePos> {
-            let state = &self.places[place].state;
-            state.looping().then(|| state.start())
         }
     }
 
