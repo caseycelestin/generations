@@ -7,8 +7,8 @@ use std::f32::consts::TAU;
 use std::thread::sleep;
 use std::time::Duration;
 
-use generations::ChannelLayout;
-use generations::SAMPLE_RATE;
+use engine::ChannelLayout;
+use engine::SAMPLE_RATE;
 
 mod device;
 use device::Device;
@@ -16,20 +16,20 @@ use device::Device;
 fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // One audio with two voices of its own; no inputs.
-    let generations::Created {
+    let engine::Created {
         mut control,
         mut renderer,
         ..
-    } = generations::create(generations::Config {
-        audio: generations::AudioConfig {
+    } = engine::create(engine::Config {
+        audio: engine::AudioConfig {
             count: 1,
-            ..generations::AudioConfig::default()
+            ..engine::AudioConfig::default()
         },
-        voices: generations::VoicesConfig {
+        voices: engine::VoicesConfig {
             per_audio: 2,
-            ..generations::VoicesConfig::default()
+            ..engine::VoicesConfig::default()
         },
-        ..generations::Config::default()
+        ..engine::Config::default()
     });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;
 

@@ -6,8 +6,7 @@ audio device the caller owns.
 
 It is the engine the [generations](../README.md) project is built on, but
 nothing in it is specific to that project: a sampler, a groovebox or a
-portable recorder could each sit on it. The package is still named
-`generations`; it has no name of its own yet.
+portable recorder could each sit on it.
 
 ## What shapes it
 

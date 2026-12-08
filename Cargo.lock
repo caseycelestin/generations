@@ -26,6 +26,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "app"
+version = "0.1.0"
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -134,6 +138,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
 [[package]]
+name = "desktop"
+version = "0.1.0"
+
+[[package]]
 name = "dispatch2"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -141,6 +149,15 @@ checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags",
  "objc2",
+]
+
+[[package]]
+name = "engine"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "rtrb",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -177,15 +194,6 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "generations"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "rtrb",
- "thiserror 2.0.21",
 ]
 
 [[package]]

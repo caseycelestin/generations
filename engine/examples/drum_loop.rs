@@ -8,9 +8,9 @@ use std::f32::consts::TAU;
 use std::io::stdin;
 use std::num::NonZeroU8;
 
-use generations::ChannelLayout;
-use generations::SAMPLE_RATE;
-use generations::Tempo;
+use engine::ChannelLayout;
+use engine::SAMPLE_RATE;
+use engine::Tempo;
 
 mod device;
 use device::Device;
@@ -18,16 +18,16 @@ use device::Device;
 fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // Room to load three audio; the default patterns are a bar of 16ths.
-    let generations::Created {
+    let engine::Created {
         mut control,
         mut renderer,
         ..
-    } = generations::create(generations::Config {
-        audio: generations::AudioConfig {
+    } = engine::create(engine::Config {
+        audio: engine::AudioConfig {
             count: 3,
-            ..generations::AudioConfig::default()
+            ..engine::AudioConfig::default()
         },
-        ..generations::Config::default()
+        ..engine::Config::default()
     });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;
 

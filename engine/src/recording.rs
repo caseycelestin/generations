@@ -138,19 +138,19 @@ impl Recorders {
     /// `None` past the last recorder.
     ///
     /// ```no_run
-    /// use generations::Tap;
+    /// use engine::Tap;
     ///
     /// // One recorder, holding up to half a second not yet drained.
-    /// let generations::Created {
+    /// let engine::Created {
     ///     mut control,
     ///     mut renderer,
     ///     mut recordings,
-    /// } = generations::create(generations::Config {
-    ///     recorders: generations::RecordersConfig {
+    /// } = engine::create(engine::Config {
+    ///     recorders: engine::RecordersConfig {
     ///         count: 1,
-    ///         queue_length: generations::FrameCount(24_000),
+    ///         queue_length: engine::FrameCount(24_000),
     ///     },
-    ///     ..generations::Config::default()
+    ///     ..engine::Config::default()
     /// });
     /// let recorder = control.recorders().get(0).expect("one recorder");
     ///

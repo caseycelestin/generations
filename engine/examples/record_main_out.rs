@@ -8,8 +8,8 @@ use std::sync::mpsc;
 use std::thread::{self, sleep};
 use std::time::Duration;
 
-use generations::ChannelLayout;
-use generations::{SAMPLE_RATE, Tap};
+use engine::ChannelLayout;
+use engine::{SAMPLE_RATE, Tap};
 
 mod device;
 use device::Device;
@@ -18,21 +18,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // Room for the three plucks and the recording played back, and one
     // recorder whose ring holds half a second.
-    let queue_length = generations::FrameCount(SAMPLE_RATE as usize / 2);
-    let generations::Created {
+    let queue_length = engine::FrameCount(SAMPLE_RATE as usize / 2);
+    let engine::Created {
         mut control,
         mut renderer,
         mut recordings,
-    } = generations::create(generations::Config {
-        audio: generations::AudioConfig {
+    } = engine::create(engine::Config {
+        audio: engine::AudioConfig {
             count: 4,
-            ..generations::AudioConfig::default()
+            ..engine::AudioConfig::default()
         },
-        recorders: generations::RecordersConfig {
+        recorders: engine::RecordersConfig {
             count: 1,
             queue_length,
         },
-        ..generations::Config::default()
+        ..engine::Config::default()
     });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;
 
