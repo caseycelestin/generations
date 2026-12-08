@@ -31,48 +31,29 @@ impl AudioPlaceState {
         }
     }
 
-    // Relaxed throughout: each value is a whole change on its own.
+    // Relaxed throughout, here and where the entry stores: each value is a
+    // whole change on its own.
 
     pub(super) fn start(&self) -> FramePos {
         FramePos(self.start.load(Ordering::Relaxed))
-    }
-
-    pub(super) fn set_start(&self, start: FramePos) {
-        self.start.store(start.0, Ordering::Relaxed);
     }
 
     pub(super) fn end(&self) -> FramePos {
         FramePos(self.end.load(Ordering::Relaxed))
     }
 
-    pub(super) fn set_end(&self, end: FramePos) {
-        self.end.store(end.0, Ordering::Relaxed);
-    }
-
     pub(super) fn looping(&self) -> bool {
         self.looping.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn set_looping(&self, looping: bool) {
-        self.looping.store(looping, Ordering::Relaxed);
-    }
-
-    /// For audio of `frames` newly held, or none: it plays whole and once.
-    /// The renderer sees this a block before the audio at most.
-    pub(super) fn reset(&self, frames: FrameCount) {
-        self.set_start(FramePos(0));
-        self.set_end(FramePos(0) + frames);
-        self.set_looping(false);
     }
 }
 
 /// What the control side holds of one place.
 #[derive(Debug)]
 pub(super) struct AudioPlaceEntry {
-    pub(super) state: Arc<AudioPlaceState>,
+    state: Arc<AudioPlaceState>,
     /// Its audio in frames, 0 while empty, to check its points against.
     /// Not shared: the renderer goes by the buffer it holds.
-    pub(super) length: FrameCount,
+    length: FrameCount,
 }
 
 impl AudioPlaceEntry {
@@ -84,10 +65,13 @@ impl AudioPlaceEntry {
     }
 
     /// For audio of `frames` newly held, or none: its length, and its
-    /// settings back to playing it whole and once.
+    /// settings back to playing it whole and once. The renderer sees the
+    /// settings a block before the audio at most.
     pub(super) fn reset(&mut self, frames: FrameCount) {
         self.length = frames;
-        self.state.reset(frames);
+        self.state.start.store(0, Ordering::Relaxed);
+        self.state.end.store(frames.0, Ordering::Relaxed);
+        self.state.looping.store(false, Ordering::Relaxed);
     }
 
     /// Refused past the end.
@@ -95,7 +79,7 @@ impl AudioPlaceEntry {
         if start > self.state.end() {
             return Err(PointError::StartPastEnd);
         }
-        self.state.set_start(start);
+        self.state.start.store(start.0, Ordering::Relaxed);
         Ok(())
     }
 
@@ -107,12 +91,12 @@ impl AudioPlaceEntry {
         if end.0 > self.length.0 {
             return Err(PointError::PastAudio);
         }
-        self.state.set_end(end);
+        self.state.end.store(end.0, Ordering::Relaxed);
         Ok(())
     }
 
     pub(super) fn set_looping(&self, looping: bool) {
-        self.state.set_looping(looping);
+        self.state.looping.store(looping, Ordering::Relaxed);
     }
 }
 
