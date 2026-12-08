@@ -43,8 +43,8 @@ impl Voice {
 
     /// Adds this block of it into `out`, up to `end` or the buffer's end
     /// if that is sooner, going back to `loop_start` from there if
-    /// there is one; false once it has ended. `scratch` is its working
-    /// space, as long as `out` at least.
+    /// there is one, scaled by `level`; false once it has ended.
+    /// `scratch` is its working space, as long as `out` at least.
     pub(super) fn render(
         &mut self,
         out: &mut [StereoSample],
@@ -52,6 +52,7 @@ impl Voice {
         buffer: &AudioBuffer,
         loop_start: Option<FramePos>,
         end: FramePos,
+        level: f32,
     ) -> bool {
         // An offset is inside its block; clamped anyway, so a bad one
         // never panics here.
@@ -62,8 +63,8 @@ impl Voice {
             .playhead
             .render(&mut scratch[..out.len()], buffer, loop_start, end);
         let block = &mut scratch[..count.0];
-        // Linear for now, so the top velocity is full level.
-        let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX);
+        // Linear for now, so the top velocity is the place's level.
+        let gain = f32::from(self.velocity.get()) / f32::from(u8::MAX) * level;
         for sample in block.as_flattened_mut() {
             *sample *= gain;
         }

@@ -82,6 +82,17 @@ impl AudioPlaceControl {
     pub(super) fn set_looping(&self, looping: bool) {
         self.state.set_looping(looping);
     }
+
+    /// Held to 0.0 through 1.0; a NaN is silence, since on the audio
+    /// thread it would spread to the whole mix.
+    pub(super) fn set_level(&self, level: f32) {
+        let level = if level.is_nan() {
+            0.0
+        } else {
+            level.clamp(0.0, 1.0)
+        };
+        self.state.set_level(level);
+    }
 }
 
 /// Nothing was set; the place's points are as they were.
@@ -154,9 +165,10 @@ impl AudioPlace {
         // at the same frame.
         let loop_start = self.state.looping().then(|| self.state.start());
         let end = self.state.end();
+        let level = self.state.level();
         for slot in self.voices.iter_mut() {
             if let Some(voice) = slot
-                && !voice.render(out, scratch, buffer, loop_start, end)
+                && !voice.render(out, scratch, buffer, loop_start, end, level)
             {
                 *slot = None;
             }

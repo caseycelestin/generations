@@ -229,6 +229,32 @@ impl AudioPlaceHandle<'_> {
         self.audio.entries[self.index].set_looping(looping);
     }
 
+    /// A gain on every voice of the place, sounding ones too, from the
+    /// renderer's next block: 1.0 is the audio as loaded and 0.0 is
+    /// silence. A value outside that is held to the nearest end. A load
+    /// leaves it as it is.
+    ///
+    /// ```no_run
+    /// use engine::ChannelLayout;
+    ///
+    /// let engine::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     ..
+    /// } = engine::create(engine::Config::default());
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 300], ChannelLayout::Mono)?;
+    ///
+    /// audio.set_level(0.5);
+    /// audio.play()?;
+    /// // Half as loud: every sample is 0.25.
+    /// renderer.render(&[], &mut [0.0; 256 * 2]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn set_level(&self, level: f32) {
+        self.audio.entries[self.index].set_level(level);
+    }
+
     /// Starts a voice of this place from the renderer's next block.
     pub fn play(&mut self) -> Result<VoiceId, VoiceError> {
         self.audio.event_sender.play(self.index)
