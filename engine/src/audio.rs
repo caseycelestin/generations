@@ -1,15 +1,15 @@
+pub(crate) mod events;
 mod loading;
 pub(crate) mod voice;
 
-use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use rtrb::{Producer, RingBuffer};
 use thiserror::Error;
 
+use self::events::{EventSender, VoiceError};
 use self::loading::LoadSender;
-use self::voice::{Event, Play, VoiceError, VoiceId, VoicesConfig};
+use self::voice::VoicesConfig;
 use crate::format::{ChannelLayout, FrameCount, FramePos};
 
 /// Fixed for the run.
@@ -123,10 +123,7 @@ pub struct Audio {
     /// Loads and clears, for every place.
     load_sender: LoadSender,
     /// Plays and stops, for every place.
-    commands: Producer<Event>,
-    /// The last play's number, 0 before any, so no id is 0. One count for
-    /// every place, so a stop sent to the wrong place matches nothing.
-    played: u32,
+    event_sender: EventSender,
     /// By index, the same on both sides.
     entries: Box<[AudioPlaceEntry]>,
 }
@@ -134,14 +131,13 @@ pub struct Audio {
 impl Audio {
     fn new(
         load_sender: LoadSender,
-        commands: Producer<Event>,
+        event_sender: EventSender,
         states: Box<[Arc<AudioPlaceState>]>,
     ) -> Self {
         let entries = states.into_iter().map(AudioPlaceEntry::new).collect();
         Self {
             load_sender,
-            commands,
-            played: 0,
+            event_sender,
             entries,
         }
     }
@@ -180,6 +176,14 @@ impl AudioPlaceId {
     pub fn index(self) -> usize {
         self.0
     }
+}
+
+/// One play, never reused, so a stale id names no voice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VoiceId {
+    /// The place it plays, so a lookup scans only that place's voices.
+    place: usize,
+    number: u32,
 }
 
 /// A borrowed view for loading one place, not a handle: places always
@@ -338,35 +342,13 @@ impl AudioPlace<'_> {
 
     /// Starts a voice of this place from the renderer's next block.
     pub fn play(&mut self) -> Result<VoiceId, VoiceError> {
-        // Past `u32::MAX` it starts again at 1, since 0 is never an id.
-        let number = self.audio.played.wrapping_add(1).max(1);
-        let id = VoiceId {
-            place: self.index,
-            number,
-        };
-        // Played now: from the block's first frame, at full velocity.
-        let event = Event::Play(Play {
-            place: self.index,
-            number,
-            offset: FramePos(0),
-            velocity: NonZeroU8::MAX,
-        });
-        self.audio
-            .commands
-            .push(event)
-            .map_err(|_| VoiceError::QueueFull)?;
-        // Counted only once sent, so a refused play uses no number.
-        self.audio.played = number;
-        Ok(id)
+        self.audio.event_sender.play(self.index)
     }
 
     /// Does nothing once the voice has ended or been stolen, so a stale id
     /// never stops a newer voice.
     pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
-        self.audio
-            .commands
-            .push(Event::Stop(id))
-            .map_err(|_| VoiceError::QueueFull)
+        self.audio.event_sender.stop(id)
     }
 }
 
@@ -393,30 +375,27 @@ pub(crate) fn create(config: AudioConfig) -> (Audio, realtime::Audio) {
     );
     let count = config.count;
     let (load_sender, load_receiver) = loading::create(config.queue_length);
-    let (commands_control, commands_realtime) =
-        RingBuffer::<Event>::new(config.voices.queue_length);
+    let (event_sender, event_receiver) = events::create(config.voices.queue_length);
     let states: Box<[Arc<AudioPlaceState>]> = (0..count)
         .map(|_| Arc::new(AudioPlaceState::new()))
         .collect();
     let realtime = realtime::Audio::new(
         states.clone(),
         load_receiver,
-        commands_realtime,
+        event_receiver,
         config.voices.per_audio,
     );
-    let control = Audio::new(load_sender, commands_control, states);
+    let control = Audio::new(load_sender, event_sender, states);
     (control, realtime)
 }
 
 pub(crate) mod realtime {
     use std::sync::Arc;
 
-    use rtrb::Consumer;
-
+    use super::events::{Event, EventReceiver, Play};
     use super::loading::LoadReceiver;
     use super::voice::realtime::Voice;
-    use super::voice::{Event, Play, VoiceId};
-    use super::{AudioBuffer, AudioPlaceState};
+    use super::{AudioBuffer, AudioPlaceState, VoiceId};
     use crate::format::StereoSample;
 
     #[derive(Debug)]
@@ -427,14 +406,14 @@ pub(crate) mod realtime {
         /// Loads and clears, for every place.
         load_receiver: LoadReceiver,
         /// Plays and stops, for every place.
-        commands: Consumer<Event>,
+        event_receiver: EventReceiver,
     }
 
     impl Audio {
         pub(super) fn new(
             states: Box<[Arc<AudioPlaceState>]>,
             load_receiver: LoadReceiver,
-            commands: Consumer<Event>,
+            event_receiver: EventReceiver,
             voices_per_audio: usize,
         ) -> Self {
             let places = states
@@ -444,7 +423,7 @@ pub(crate) mod realtime {
             Self {
                 places,
                 load_receiver,
-                commands,
+                event_receiver,
             }
         }
 
@@ -456,7 +435,7 @@ pub(crate) mod realtime {
                 .receive(|index, buffer| self.places[index].replace(buffer));
             // After the loads, so a play sent with a load starts on the new
             // audio.
-            while let Ok(event) = self.commands.pop() {
+            while let Some(event) = self.event_receiver.pop() {
                 self.handle(event);
             }
         }

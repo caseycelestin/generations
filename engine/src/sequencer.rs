@@ -67,7 +67,7 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
-    use crate::audio::voice::{Event, Play};
+    use crate::audio::events::{Event, Play};
     use crate::clock::realtime::TickRange;
     use crate::clock::{ClockDuration, ClockPos, TickPos};
     use crate::pattern::realtime::Patterns;

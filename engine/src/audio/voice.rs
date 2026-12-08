@@ -1,9 +1,3 @@
-use std::num::NonZeroU8;
-
-use thiserror::Error;
-
-use crate::format::FramePos;
-
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
 pub struct VoicesConfig {
@@ -20,41 +14,6 @@ impl Default for VoicesConfig {
             queue_length: 256,
         }
     }
-}
-
-/// One play, never reused, so a stale id names no voice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct VoiceId {
-    /// The place it plays, so a lookup scans only that place's voices.
-    pub(super) place: usize,
-    pub(super) number: u32,
-}
-
-/// One voice to start.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Play {
-    /// The place to play.
-    pub(crate) place: usize,
-    /// 0 for a voice no id names, so no stop matches it.
-    pub(crate) number: u32,
-    /// From the block's first frame.
-    pub(crate) offset: FramePos,
-    pub(crate) velocity: NonZeroU8,
-}
-
-/// What voices are asked to do, by the control side or the sequencer, in
-/// the order asked.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Event {
-    Play(Play),
-    Stop(VoiceId),
-}
-
-/// Nothing was sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum VoiceError {
-    #[error("more plays and stops are waiting than the renderer can take")]
-    QueueFull,
 }
 
 pub(crate) mod realtime {

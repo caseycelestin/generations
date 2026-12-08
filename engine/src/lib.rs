@@ -56,8 +56,11 @@ mod recording;
 mod renderer;
 mod sequencer;
 
-pub use audio::voice::{VoiceError, VoiceId, VoicesConfig};
-pub use audio::{Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError, PointError};
+pub use audio::events::VoiceError;
+pub use audio::voice::VoicesConfig;
+pub use audio::{
+    Audio, AudioConfig, AudioPlace, AudioPlaceId, ClearError, LoadError, PointError, VoiceId,
+};
 pub use clock::{
     Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
 };
