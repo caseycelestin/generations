@@ -203,12 +203,8 @@ mod tests {
     const SECOND: FrameCount = FrameCount(SAMPLE_RATE as usize);
 
     /// Ticks are summed in floats, so equal to within rounding.
-    fn assert_near(tick: ClockPos, expected: f64) {
-        assert!(
-            (tick.0 - expected).abs() < 1e-9,
-            "{} is not {expected}",
-            tick.0
-        );
+    fn assert_near(tick: f64, expected: f64) {
+        assert!((tick - expected).abs() < 1e-9, "{tick} is not {expected}");
     }
 
     #[test]
@@ -223,7 +219,7 @@ mod tests {
         control.start();
         let first = clock.advance(FrameCount(64)).unwrap();
         let second = clock.advance(FrameCount(64)).unwrap();
-        assert_eq!(first.start, ClockPos(0.0));
+        assert_eq!(first.start, 0.0);
         assert_eq!(first.end, second.start);
         assert_eq!(second.frames, FrameCount(64));
     }
@@ -257,7 +253,7 @@ mod tests {
         assert!(clock.advance(FrameCount(64)).is_none());
         control.start();
         let after = clock.advance(FrameCount(64)).unwrap();
-        assert_eq!(after.start, ClockPos(0.0));
+        assert_eq!(after.start, 0.0);
     }
 
     #[test]
@@ -269,7 +265,7 @@ mod tests {
         control.stop();
         control.start();
         let after = clock.advance(FrameCount(64)).unwrap();
-        assert_eq!(after.start, ClockPos(0.0));
+        assert_eq!(after.start, 0.0);
     }
 
     #[test]
@@ -306,21 +302,32 @@ mod tests {
 
     #[test]
     fn a_tick_falls_on_its_nearest_frame_within_the_range() {
-        // At 120 BPM a frame is 0.04 ticks, so these 100 frames are 4.
-        let range = TickRange {
-            start: ClockPos(10.0),
-            end: ClockPos(14.0),
+        // At 120 BPM a frame is 0.04 ticks, so these 100 frames are 4, and
+        // a block's edges fall between whole ticks.
+        let rounds_down = TickRange {
+            start: 9.99,
+            end: 13.99,
             frames: FrameCount(100),
             bpm: 120.0,
         };
-        assert_eq!(range.frame_of(ClockPos(10.0)), Some(FramePos(0)));
-        // 25.25 and 25.75 frames in.
-        assert_eq!(range.frame_of(ClockPos(11.01)), Some(FramePos(25)));
-        assert_eq!(range.frame_of(ClockPos(11.03)), Some(FramePos(26)));
+        // 0.25 and 75.25 frames in.
+        assert_eq!(rounds_down.frame_of(TickPos(10)), Some(FramePos(0)));
+        assert_eq!(rounds_down.frame_of(TickPos(13)), Some(FramePos(75)));
+        assert_eq!(rounds_down.frame_of(TickPos(9)), None);
+        assert_eq!(rounds_down.frame_of(TickPos(14)), None);
+
+        let rounds_up = TickRange {
+            start: 9.01,
+            end: 13.01,
+            frames: FrameCount(100),
+            bpm: 120.0,
+        };
+        // 24.75 frames in.
+        assert_eq!(rounds_up.frame_of(TickPos(10)), Some(FramePos(25)));
         // 99.75 frames in, nearest the next range's first.
-        assert_eq!(range.frame_of(ClockPos(13.99)), Some(FramePos(99)));
-        assert_eq!(range.frame_of(ClockPos(9.99)), None);
-        assert_eq!(range.frame_of(ClockPos(14.0)), None);
+        assert_eq!(rounds_up.frame_of(TickPos(13)), Some(FramePos(99)));
+        assert_eq!(rounds_up.frame_of(TickPos(9)), None);
+        assert_eq!(rounds_up.frame_of(TickPos(14)), None);
     }
 
     #[test]
