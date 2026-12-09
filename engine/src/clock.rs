@@ -83,10 +83,11 @@ impl ClockHandle {
 #[derive(Debug)]
 pub(crate) struct Clock {
     state: Arc<ClockState>,
-    /// The tick where the current tempo began, or 0 after a stop. The
-    /// position is worked out from it each block rather than added to,
-    /// so rounding never builds up between tempo changes.
-    tempo_start: ClockPos,
+    /// The tick where the current tempo began, or 0 after a stop; in
+    /// fractional ticks, as it falls on a block's edge. The position is
+    /// worked out from it each block rather than added to, so rounding
+    /// never builds up between tempo changes.
+    tempo_start: f64,
     /// Frames run since `tempo_start`; still while paused.
     frames_at_tempo: FrameCount,
     /// Beats per minute, compared with the state's each block so a change
@@ -100,7 +101,7 @@ impl Clock {
         let bpm = state.tempo();
         Self {
             state,
-            tempo_start: ClockPos(0.0),
+            tempo_start: 0.0,
             frames_at_tempo: FrameCount(0),
             bpm,
         }
@@ -111,7 +112,7 @@ impl Clock {
         // The reset before the running check, so a stop and a start
         // inside one block still go back to 0.
         if self.state.take_reset() {
-            self.tempo_start = ClockPos(0.0);
+            self.tempo_start = 0.0;
             self.frames_at_tempo = FrameCount(0);
         }
         if !self.state.running() {
@@ -135,17 +136,11 @@ impl Clock {
         })
     }
 
-    fn position(&self) -> ClockPos {
+    fn position(&self) -> f64 {
         let ticks = self.frames_at_tempo.0 as f64 * ticks_per_frame(self.bpm);
-        ClockPos(self.tempo_start.0 + ticks)
+        self.tempo_start + ticks
     }
 }
-
-/// A place in fractional ticks, where a block's edges fall: whole frames
-/// rarely land on whole ticks. Only the clock measures in it; everything
-/// outside speaks whole `TickPos`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-struct ClockPos(f64);
 
 /// The one rate both ways between frames and ticks, so they never drift
 /// apart. Above zero, since the handle holds a tempo to `MIN_BPM`.
@@ -158,10 +153,11 @@ fn ticks_per_frame(bpm: f64) -> f64 {
 /// in one range.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TickRange {
-    /// The tick at the first frame advanced.
-    start: ClockPos,
-    /// The tick just past the last frame advanced.
-    end: ClockPos,
+    /// The tick at the first frame advanced, in fractional ticks: whole
+    /// frames rarely land on whole ticks.
+    start: f64,
+    /// The tick just past the last frame advanced, in fractional ticks.
+    end: f64,
     pub(crate) frames: FrameCount,
     /// Beats per minute across the whole range, since a change waits for
     /// the next `advance`.
@@ -173,12 +169,12 @@ impl TickRange {
     /// `None` outside the range. Kept below `frames`, since a tick in
     /// the range's last half frame is nearest the next range's first.
     pub(crate) fn frame_of(self, tick: TickPos) -> Option<FramePos> {
-        let tick = ClockPos(f64::from(tick.0));
+        let tick = f64::from(tick.0);
         if tick < self.start || tick >= self.end {
             return None;
         }
         // Not negative: the tick is at or after the start.
-        let ticks_after_start = tick.0 - self.start.0;
+        let ticks_after_start = tick - self.start;
         let frames = (ticks_after_start / ticks_per_frame(self.bpm)).round();
         let frames_after_start = FrameCount(frames as usize);
         let last_frame = self.frames.saturating_sub(FrameCount(1));
@@ -189,14 +185,14 @@ impl TickRange {
     /// on a whole tick is that tick.
     pub(crate) fn first_tick(self) -> TickPos {
         // Not negative: the clock starts at 0 and only moves on.
-        TickPos(self.start.0.ceil() as u32)
+        TickPos(self.start.ceil() as u32)
     }
 
     /// The first whole tick after the range, so the whole ticks in it are
     /// `first_tick` up to but not including this. Its end rounded up, as
     /// the end itself is not in the range.
     pub(crate) fn end_tick(self) -> TickPos {
-        TickPos(self.end.0.ceil() as u32)
+        TickPos(self.end.ceil() as u32)
     }
 }
 
