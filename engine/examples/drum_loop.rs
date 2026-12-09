@@ -10,7 +10,6 @@ use std::num::NonZeroU8;
 
 use engine::ChannelLayout;
 use engine::SAMPLE_RATE;
-use engine::Tempo;
 
 mod device;
 use device::Device;
@@ -76,7 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    control.clock().set_tempo(Tempo::new(100.0)?);
+    control.clock().set_tempo(100.0);
     control.sequencer().queue(pattern_place);
     control.clock().start();
     println!("looping; press Enter to stop");

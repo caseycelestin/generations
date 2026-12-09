@@ -2,7 +2,7 @@
 //! output. An offline bounce runs the same code with no deadline.
 
 use crate::audio::Audio;
-use crate::clock::realtime::Clock;
+use crate::clock::Clock;
 use crate::format::{FrameCount, OUTPUT_CHANNELS, StereoSample};
 use crate::inputs::InputId;
 use crate::inputs::realtime::Inputs;

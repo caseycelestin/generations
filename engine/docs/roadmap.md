@@ -248,6 +248,8 @@ might be tried again.
   control side's record of a place is its `AudioPlaceControl`. Rejected:
   one set of names on both sides kept apart by a `mod realtime`, and a
   `Realtime` prefix, which says where a struct runs and not what it is.
+  The clock follows: `ClockHandle` for the caller, `Clock` on the audio
+  thread, its shared atomics in `clock/state.rs`.
   Also rejected, for the collection: `AudioPool` once the caller names
   the place, `Sounds` and `Samples` (sample already names a value) and
   `LoadedAudio`.
@@ -425,22 +427,29 @@ might be tried again.
   place's state with its two ends, so nothing outside the place can read
   or write one.
 - **Time has a type for a moment and one for a length,** in each kind:
-  `FramePos` and `FrameCount` for audio time, in the format; in music
-  time, in the clock, `ClockPos` and `ClockDuration` for where the clock
-  is, an `f64` that falls between ticks, and `TickPos` and `TickCount`
-  for a place and a length on the grid named ahead, a whole `u32`, whose
-  type is its limit: about 26 days in at 120 BPM, 3 at `MAX_BPM`. A wider tick behind a checked
-  constructor, as `Tempo` has, and a `u48` crate were rejected: a longer
-  reach no session needs, at the cost of a check on every tick. One
-  `TickPos` for both was split when a recorder's start had to fit a
-  packed word. A moment plus a length is a moment and a moment less a
-  moment is a length; two moments do not add. One `Frames` and one
-  `Tick` for both were dropped when the mix-up hid what a step search
-  compared. Frame types wrap `usize` so they index buffers; `u64` was
-  rejected for a cast at every index. A stereo pair of samples is a `StereoSample`, not a frame, so
-  "frame" means only a moment of audio time. A `time.rs` holding both
-  kinds was weighed and left: nothing beyond the clock and sequencer uses
-  the tick types yet.
+  `FramePos` and `FrameCount` for audio time, in `format.rs`, and
+  `TickPos` and `TickCount` for music time, in `time.rs`: a place and a
+  length on the grid named ahead, a whole `u32`, whose type is its
+  limit: about 26 days in at 120 BPM, 3 at `MAX_BPM`. A wider tick
+  behind a checked constructor and a `u48` crate were rejected: a longer
+  reach no session needs, at the cost of a check on every tick. A moment
+  plus a length is a moment, a moment less a moment is a length, and a
+  moment over a length counts the lengths from tick 0; two moments do
+  not add. One `Frames` and one `Tick` for both were dropped when the
+  mix-up hid what a step search compared. Frame types wrap `usize` so
+  they index buffers; `u64` was rejected for a cast at every index. A
+  stereo pair of samples is a `StereoSample`, not a frame, so "frame"
+  means only a moment of audio time. `time.rs` is its own file, with no
+  sides, as patterns and recording use the tick types as well as the
+  clock.
+- **Ticks outside the clock are whole.** Fractional ticks, where a
+  block's edges fall, are `f64` fields private to `clock.rs`; the
+  sequencer and recording ask a `TickRange` with a `TickPos`. A
+  `ClockPos` and `ClockDuration` pair for them, public in `time.rs`,
+  was dropped once nothing outside the clock used it, and the type
+  itself once its only job was labelling three fields beside a bpm. One
+  `TickPos` for both was split from it when a recorder's start had to
+  fit a packed word.
 - **Pads are the caller's,** built over audio places and their voices;
   the engine has none.
 
@@ -451,26 +460,33 @@ might be tried again.
   it. A clock in frames was rejected: a tempo change would wait for the
   control side to resend what it scheduled. 960 splits into triplets and
   quintuplets, and a tick is finer than a press can be heard to land.
-- **The clock's position is an `f64` `ClockPos`,** since a block rarely
-  begins on a whole tick. Its error never builds up, as the position is
-  worked out each block from an exact frame count. Integer time for the
-  clock, whole sub-ticks as Ardour's superclock or fixed point as CLAP's,
-  was rejected for now: it needs a smallest unit and conversions, and
-  fixes nothing a shared block edge does not. What is scheduled ahead is
-  a whole `TickPos`, turned into a `ClockPos` to compare with a block.
+- **The clock's position is in fractional ticks, an `f64`,** since a
+  block rarely begins on a whole tick. Its error never builds up, as the
+  position is worked out each block from an exact frame count. Integer
+  time for the clock, whole sub-ticks as Ardour's superclock or fixed
+  point as CLAP's, was rejected for now: it needs a smallest unit and
+  conversions, and fixes nothing a shared block edge does not; so was
+  rounding the tempo's start to a whole tick, as blocks would overlap or
+  leave a gap. What is scheduled ahead is a whole `TickPos`.
 - **Each block the clock hands the renderer a `TickRange`:** the ticks
   from its first frame to just past its last, as VST3 and CLAP hand a
   plug-in its transport. It is half-open, and each block's end is stored
   as the next one's start, so every tick falls in exactly one block; a
   start and a length were rejected, since the sum can miss the next
   start by a rounding. It also carries the block's frame count and
-  tempo, so a tick in it converts to a frame from the range alone;
+  bpm, so a tick in it converts to a frame from the range alone;
   converting from the clock's own position was tried and dropped as
-  hidden state.
+  hidden state. Its fields are private: a caller asks `frame_of` with a
+  `TickPos`, and `first_tick` and `end_tick` for the whole ticks in it,
+  its edges rounded up. A `has_passed` was dropped for comparing with
+  `first_tick`, and edges handed out as `f64` for reading as whole ticks
+  when they are not.
 - **Only the clock module converts between audio and music time:** the
   clock turns frames to ticks each block, and `TickRange::frame_of` a
-  tick back to the nearest frame of the block. The sequencer finds steps
-  by comparing ticks and passes the frame on. Which block a step plays in
+  tick back to the nearest frame of the block, through one
+  `ticks_per_frame` so the two never drift apart. The sequencer narrows
+  its step search from `first_tick` and `end_tick`, keeps a step only
+  if `frame_of` places it, and passes the frame on. Which block a step plays in
   is decided by its tick alone, so it plays exactly once; only its frame
   is rounded. A tick in a block's last half frame is held on that block's
   last frame, at most a frame early. Shifting each block's window half a
@@ -486,17 +502,25 @@ might be tried again.
   `control.clock()` is a shared borrow. A handle that stops on drop was
   rejected for plain verbs.
 - **A pause keeps the position; a stop returns it to tick 0,** so a
-  start after a stop plays from the top. The clock is running, paused or
-  stopped, stored only by the control side, and the renderer goes back to
-  0 on each block it sees stopped. A stop count the renderer compares was
-  rejected: its only gain is catching a stop and start inside one block,
-  which no press makes; a restart can get its own verb if needed.
-- **`ClockPos`, `ClockDuration`, `TickPos`, `TickCount` and `PPQN` are
-  public,** so a caller can write a step length or a start in ticks.
-- **A `Tempo` is validated when made:** above zero and at most `MAX_BPM`
-  (999), which bounds the ticks one block covers; there is no minimum. A
-  bad tempo is an error, not clamped. The clock starts at 120 BPM rather
-  than taking one at `create`, since `set_tempo` before `start` covers it.
+  start after a stop plays from the top. The state is a running flag
+  only the control side stores and a reset request `stop` sets, which
+  the renderer takes back with a swap at its next block, before it
+  checks running, so a stop and a start inside one block still go back
+  to 0. Three states the control side stored, running, paused and
+  stopped, were dropped for missing that. A reset count the renderer
+  compares, keeping one writer per atomic, was weighed against the swap
+  audio code more often uses; a command ring was rejected, as it can
+  fill, needs `&mut` and leaves nothing to read back.
+- **`TickPos`, `TickCount` and `PPQN` are public,** so a caller can
+  write a step length or a start in ticks; fractional ticks are not.
+- **A tempo is beats per minute, an `f64` the handle clamps** to
+  `MIN_BPM` (20) through `MAX_BPM` (999), a NaN to the minimum, as a
+  place's level is held; the state only stores it. The maximum bounds
+  the ticks one block covers, and the minimum keeps a frame covering
+  some ticks. A `Tempo` type validated when made, refusing a bad tempo
+  with an error, was dropped: a caller could do nothing with the error
+  but clamp. The clock starts at 120 BPM rather than taking one at
+  `create`, since `set_tempo` before `start` covers it.
 
 ### Patterns
 
@@ -595,10 +619,10 @@ might be tried again.
 Not planned yet; kept so they are not forgotten.
 
 **Engine**
-- Inputs, the clock, patterns, the sequencer and recording laid out as
-  audio is: split by thing, the control side named as handles, and no
-  `mod realtime`. Each is still one file with one set of names on both
-  sides.
+- Inputs, patterns, the sequencer and recording laid out as audio and
+  the clock are: split by thing, the control side named as handles, and
+  no `mod realtime`. Each is still one file with one set of names on
+  both sides.
 - Effects on the render side, heard live.
 - Offline bounce: a renderer driven in a loop with timestamped requests.
 - A level change ramped across its block, and a level above 1.0.

@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rtrb::{Consumer, RingBuffer};
 
-use crate::clock::TickPos;
 use crate::format::{FrameCount, StereoSample};
 use crate::inputs::{InputId, MAX_INPUTS};
 use crate::renderer::BLOCK_LENGTH;
+use crate::time::TickPos;
 
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -256,8 +256,7 @@ pub(crate) mod realtime {
     use rtrb::Producer;
 
     use super::{Chunk, RecordingState, Tap};
-    use crate::clock::ClockPos;
-    use crate::clock::realtime::TickRange;
+    use crate::clock::TickRange;
     use crate::format::{FrameCount, FramePos, StereoSample};
     use crate::renderer::BLOCK_LENGTH;
 
@@ -307,12 +306,12 @@ pub(crate) mod realtime {
                 if tap_recorded != tap {
                     continue;
                 }
-                let start = start.map(ClockPos::from);
                 let offset = match (range, start) {
                     (_, None) => FramePos(0),
                     // Scheduled on a clock not running: waits for it.
                     (None, Some(_)) => continue,
-                    (Some(range), Some(start)) if start < range.start => FramePos(0),
+                    // Before this block: the clock passed it, so record from now.
+                    (Some(range), Some(start)) if start < range.first_tick() => FramePos(0),
                     (Some(range), Some(start)) => match range.frame_of(start) {
                         Some(frame) => frame,
                         None => continue,

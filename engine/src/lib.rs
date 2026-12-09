@@ -8,6 +8,8 @@
 //! control          Control, the door to one renderer
 //! format           the one fixed format: 48 kHz f32, mono or stereo, in
 //!                  RAM and on the render path alike
+//! time             musical time in whole ticks, at `PPQN` to a quarter
+//!                  note; only the clock measures in fractions of one
 //! audio, inputs,   one file per feature: its shared state, its views,
 //! recording        and its real-time part; voices belong to audio places
 //! renderer, math   the audio thread
@@ -20,9 +22,10 @@
 //! # Threads
 //!
 //! Code runs on control threads, where it may lock and allocate, unless it
-//! is in the renderer or a `mod realtime`. Those run on the audio thread,
-//! which has a deadline: they never allocate, free, lock, block or make
-//! system calls. A helper they call says so where it is defined.
+//! is in the renderer, in a `mod realtime`, or a type whose doc says it is
+//! the audio thread's. Those run on the audio thread, which has a
+//! deadline: they never allocate, free, lock, block or make system calls.
+//! A helper they call says so where it is defined.
 //!
 //! The two sides cross in four ways, each with one job:
 //!
@@ -30,8 +33,8 @@
 //!   when a place's use begins. It is sized to the places, so a push never
 //!   fails.
 //! - Atomics in a state carry everything else, both ways: flags where the
-//!   latest value wins, numbers that only grow, counters, a lifecycle moved
-//!   by compare-exchange.
+//!   latest value wins, numbers that only grow, counters, and a request
+//!   the audio thread takes back with a swap.
 //! - A stream ring, made at `create`, carries audio that keeps flowing.
 //! - `render`'s arguments carry what the device hands over each period.
 //!
@@ -55,15 +58,14 @@ mod pattern;
 mod recording;
 mod renderer;
 mod sequencer;
+mod time;
 
 pub use audio::events::VoiceError;
 pub use audio::{
     AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, PointError,
     VoiceId,
 };
-pub use clock::{
-    Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
-};
+pub use clock::{ClockHandle, MAX_BPM, MIN_BPM};
 pub use control::Control;
 pub use format::{
     ChannelLayout, ChannelLayoutError, FrameCount, FramePos, OUTPUT_CHANNELS, SAMPLE_RATE,
@@ -73,6 +75,7 @@ pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig,
 pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::Sequencer;
+pub use time::{PPQN, TickCount, TickPos};
 
 use renderer::RendererParts;
 
