@@ -28,8 +28,6 @@ pub(crate) fn create() -> (ClockHandle, Clock) {
 /// Every change is heard from the renderer's next block.
 ///
 /// ```no_run
-/// use engine::Tempo;
-///
 /// let engine::Created {
 ///     control,
 ///     mut renderer,
@@ -37,7 +35,7 @@ pub(crate) fn create() -> (ClockHandle, Clock) {
 /// } = engine::create(engine::Config::default());
 /// let clock = control.clock();
 /// // Set before the start, so the first block runs at it.
-/// clock.set_tempo(Tempo::new(90.0)?);
+/// clock.set_tempo(90.0);
 /// clock.start();
 /// renderer.render(&[], &mut [0.0; 512 * 2]);
 ///
@@ -45,7 +43,6 @@ pub(crate) fn create() -> (ClockHandle, Clock) {
 /// clock.pause();
 /// renderer.render(&[], &mut [0.0; 512 * 2]);
 /// clock.start();
-/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct ClockHandle {
@@ -239,7 +236,7 @@ mod tests {
         let (control, mut clock) = create();
         control.start();
         let at_120 = clock.advance(SECOND).unwrap();
-        control.set_tempo(Tempo::new(60.0).unwrap());
+        control.set_tempo(60.0);
         let at_60 = clock.advance(SECOND).unwrap();
         assert_eq!(at_60.start, at_120.end);
         assert_near(at_60.end, 3.0 * 960.0);
@@ -248,7 +245,7 @@ mod tests {
     #[test]
     fn a_tempo_set_before_the_start_is_heard_from_the_first_block() {
         let (control, mut clock) = create();
-        control.set_tempo(Tempo::new(60.0).unwrap());
+        control.set_tempo(60.0);
         control.start();
         let range = clock.advance(SECOND).unwrap();
         assert_near(range.end, 960.0);
@@ -261,7 +258,7 @@ mod tests {
             start: ClockPos(10.0),
             end: ClockPos(14.0),
             frames: FrameCount(100),
-            tempo: Tempo::new(120.0).unwrap(),
+            bpm: 120.0,
         };
         assert_eq!(range.frame_of(ClockPos(10.0)), Some(FramePos(0)));
         // 25.25 and 25.75 frames in.
@@ -274,17 +271,24 @@ mod tests {
     }
 
     #[test]
-    fn a_tempo_not_above_zero_is_refused() {
+    fn a_tempo_below_the_minimum_or_nan_is_held_to_the_minimum() {
+        let (control, _clock) = create();
+        control.set_tempo(MIN_BPM);
+        assert_eq!(control.state.tempo(), MIN_BPM);
         for bpm in [0.0, -1.0, f64::NAN, f64::NEG_INFINITY] {
-            assert_eq!(Tempo::new(bpm), Err(TempoError::NotPositive), "{bpm}");
+            control.set_tempo(bpm);
+            assert_eq!(control.state.tempo(), MIN_BPM, "{bpm}");
         }
     }
 
     #[test]
-    fn a_tempo_above_the_maximum_is_refused() {
-        assert!(Tempo::new(MAX_BPM).is_ok());
+    fn a_tempo_above_the_maximum_is_held_to_the_maximum() {
+        let (control, _clock) = create();
+        control.set_tempo(MAX_BPM);
+        assert_eq!(control.state.tempo(), MAX_BPM);
         for bpm in [MAX_BPM + 0.1, f64::INFINITY] {
-            assert_eq!(Tempo::new(bpm), Err(TempoError::TooFast), "{bpm}");
+            control.set_tempo(bpm);
+            assert_eq!(control.state.tempo(), MAX_BPM, "{bpm}");
         }
     }
 }

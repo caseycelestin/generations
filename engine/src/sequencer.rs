@@ -156,7 +156,7 @@ pub(crate) mod realtime {
 
     #[cfg(test)]
     mod tests {
-        use crate::clock::{self, Tempo};
+        use crate::clock;
         use crate::format::FrameCount;
         use crate::pattern::{self, PatternsConfig};
 
@@ -172,7 +172,7 @@ pub(crate) mod realtime {
                 let (_, patterns) = pattern::create(config);
                 let (_, sequencer) = super::super::create(patterns);
                 let (control, mut clock) = clock::create();
-                control.set_tempo(Tempo::new(bpm).unwrap());
+                control.set_tempo(bpm);
                 control.start();
                 let frames_per_step = 720_000.0 / bpm;
                 let mut heard = Vec::new();
