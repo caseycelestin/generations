@@ -65,8 +65,10 @@ impl ClockState {
         Tempo(f64::from_bits(self.tempo.load(Ordering::Relaxed)))
     }
 
-    pub(super) fn set_tempo(&self, tempo: Tempo) {
+    /// In beats per minute, already held to `MIN_BPM` through `MAX_BPM` by
+    /// the handle, so `tempo` can rebuild one unchecked.
+    pub(super) fn set_tempo(&self, bpm: f64) {
         // Relaxed: nothing else is published with it.
-        self.tempo.store(tempo.0.to_bits(), Ordering::Relaxed);
+        self.tempo.store(bpm.to_bits(), Ordering::Relaxed);
     }
 }

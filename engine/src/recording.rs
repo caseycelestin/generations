@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rtrb::{Consumer, RingBuffer};
 
-use crate::clock::TickPos;
 use crate::format::{FrameCount, StereoSample};
 use crate::inputs::{InputId, MAX_INPUTS};
 use crate::renderer::BLOCK_LENGTH;
+use crate::time::TickPos;
 
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -256,10 +256,10 @@ pub(crate) mod realtime {
     use rtrb::Producer;
 
     use super::{Chunk, RecordingState, Tap};
-    use crate::clock::ClockPos;
     use crate::clock::TickRange;
     use crate::format::{FrameCount, FramePos, StereoSample};
     use crate::renderer::BLOCK_LENGTH;
+    use crate::time::ClockPos;
 
     #[derive(Debug)]
     pub(crate) struct Recorders {

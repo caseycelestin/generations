@@ -55,15 +55,14 @@ mod pattern;
 mod recording;
 mod renderer;
 mod sequencer;
+mod time;
 
 pub use audio::events::VoiceError;
 pub use audio::{
     AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, PointError,
     VoiceId,
 };
-pub use clock::{
-    ClockDuration, ClockHandle, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
-};
+pub use clock::{ClockHandle, MAX_BPM, MIN_BPM, Tempo, TempoError};
 pub use control::Control;
 pub use format::{
     ChannelLayout, ChannelLayoutError, FrameCount, FramePos, OUTPUT_CHANNELS, SAMPLE_RATE,
@@ -73,6 +72,7 @@ pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig,
 pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::Sequencer;
+pub use time::{ClockDuration, ClockPos, PPQN, TickCount, TickPos};
 
 use renderer::RendererParts;
 

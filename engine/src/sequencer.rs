@@ -69,8 +69,8 @@ pub(crate) mod realtime {
     use super::SequencerState;
     use crate::audio::events::{Event, Play};
     use crate::clock::TickRange;
-    use crate::clock::{ClockDuration, ClockPos, TickPos};
     use crate::pattern::realtime::Patterns;
+    use crate::time::{ClockDuration, ClockPos, TickPos};
 
     /// Only reads the state.
     #[derive(Debug)]

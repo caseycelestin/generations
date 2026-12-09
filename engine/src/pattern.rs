@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 use thiserror::Error;
 
 use crate::audio::AudioPlaceId;
-use crate::clock::{PPQN, TickCount};
+use crate::time::{PPQN, TickCount};
 
 /// The same for every pattern, fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -339,7 +339,7 @@ pub(crate) mod realtime {
     use std::sync::atomic::Ordering;
 
     use super::{NoteState, PatternState};
-    use crate::clock::TickCount;
+    use crate::time::TickCount;
 
     /// Shares the control side's places and note entries and only reads
     /// them. The rest is set once at `create` and the same for every
