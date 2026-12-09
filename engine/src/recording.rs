@@ -257,7 +257,7 @@ pub(crate) mod realtime {
 
     use super::{Chunk, RecordingState, Tap};
     use crate::clock::ClockPos;
-    use crate::clock::realtime::TickRange;
+    use crate::clock::TickRange;
     use crate::format::{FrameCount, FramePos, StereoSample};
     use crate::renderer::BLOCK_LENGTH;
 

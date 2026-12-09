@@ -6,7 +6,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use self::state::ClockState;
-use crate::format::{FrameCount, SAMPLE_RATE};
+use crate::format::{FrameCount, FramePos, SAMPLE_RATE};
 
 /// Ticks per quarter note. 960 splits into triplets and quintuplets, and a
 /// tick (about 0.5 ms at 120 BPM) is finer than a press can be heard to land.
@@ -195,208 +195,196 @@ impl ClockHandle {
     }
 }
 
-pub(crate) fn create() -> (ClockHandle, realtime::Clock) {
+pub(crate) fn create() -> (ClockHandle, Clock) {
     let (handle_state, clock_state) = state::create();
-    let realtime = realtime::Clock::new(clock_state);
+    let clock = Clock::new(clock_state);
     (
         ClockHandle {
             state: handle_state,
         },
-        realtime,
+        clock,
     )
 }
 
-pub(crate) mod realtime {
-    use std::sync::Arc;
+/// The audio thread's: where the clock is, moved on once a block.
+#[derive(Debug)]
+pub(crate) struct Clock {
+    state: Arc<ClockState>,
+    /// The tick where the current tempo began, or 0 after a stop. The
+    /// position is worked out from it each block rather than added to,
+    /// so rounding never builds up between tempo changes.
+    tempo_start: ClockPos,
+    /// Frames run since `tempo_start`; still while paused.
+    frames_at_tempo: FrameCount,
+    /// Compared with the state's each block so a change is noticed.
+    tempo: Tempo,
+}
 
-    use super::{ClockPos, ClockState, Tempo};
-    use crate::format::{FrameCount, FramePos};
-
-    #[derive(Debug)]
-    pub(crate) struct Clock {
-        state: Arc<ClockState>,
-        /// The tick where the current tempo began, or 0 after a stop. The
-        /// position is worked out from it each block rather than added to,
-        /// so rounding never builds up between tempo changes.
-        tempo_start: ClockPos,
-        /// Frames run since `tempo_start`; still while paused.
-        frames_at_tempo: FrameCount,
-        /// Compared with the state's each block so a change is noticed.
-        tempo: Tempo,
-    }
-
-    impl Clock {
-        /// At tick 0, at the state's tempo.
-        pub(super) fn new(state: Arc<ClockState>) -> Self {
-            let tempo = state.tempo();
-            Self {
-                state,
-                tempo_start: ClockPos(0.0),
-                frames_at_tempo: FrameCount(0),
-                tempo,
-            }
-        }
-
-        /// The ticks the next `length` covers; `None` unless running.
-        pub(crate) fn advance(&mut self, length: FrameCount) -> Option<TickRange> {
-            // The reset before the running check, so a stop and a start
-            // inside one block still go back to 0.
-            if self.state.take_reset() {
-                self.tempo_start = ClockPos(0.0);
-                self.frames_at_tempo = FrameCount(0);
-            }
-            if !self.state.running() {
-                return None;
-            }
-            let tempo = self.state.tempo();
-            if tempo != self.tempo {
-                // Frames so far ran at the old tempo, so `tempo_start` moves first.
-                self.tempo_start = self.position();
-                self.frames_at_tempo = FrameCount(0);
-                self.tempo = tempo;
-            }
-            let start = self.position();
-            self.frames_at_tempo += length;
-            let end = self.position();
-            Some(TickRange {
-                start,
-                end,
-                frames: length,
-                tempo,
-            })
-        }
-
-        fn position(&self) -> ClockPos {
-            self.tempo_start + self.tempo.ticks_in(self.frames_at_tempo)
+impl Clock {
+    /// At tick 0, at the state's tempo.
+    fn new(state: Arc<ClockState>) -> Self {
+        let tempo = state.tempo();
+        Self {
+            state,
+            tempo_start: ClockPos(0.0),
+            frames_at_tempo: FrameCount(0),
+            tempo,
         }
     }
 
-    /// Half-open, and each range's `end` is exactly the next one's `start`,
-    /// so every tick falls in one range.
-    #[derive(Debug, Clone, Copy)]
-    pub(crate) struct TickRange {
-        /// The tick at the first frame advanced.
-        pub(crate) start: ClockPos,
-        /// The tick just past the last frame advanced.
-        pub(crate) end: ClockPos,
-        pub(crate) frames: FrameCount,
-        /// The tempo across the whole range, since a change waits for the
-        /// next `advance`.
-        pub(crate) tempo: Tempo,
+    /// The ticks the next `length` covers; `None` unless running.
+    pub(crate) fn advance(&mut self, length: FrameCount) -> Option<TickRange> {
+        // The reset before the running check, so a stop and a start
+        // inside one block still go back to 0.
+        if self.state.take_reset() {
+            self.tempo_start = ClockPos(0.0);
+            self.frames_at_tempo = FrameCount(0);
+        }
+        if !self.state.running() {
+            return None;
+        }
+        let tempo = self.state.tempo();
+        if tempo != self.tempo {
+            // Frames so far ran at the old tempo, so `tempo_start` moves first.
+            self.tempo_start = self.position();
+            self.frames_at_tempo = FrameCount(0);
+            self.tempo = tempo;
+        }
+        let start = self.position();
+        self.frames_at_tempo += length;
+        let end = self.position();
+        Some(TickRange {
+            start,
+            end,
+            frames: length,
+            tempo,
+        })
     }
 
-    impl TickRange {
-        /// The frame nearest `tick`, counted from the range's first frame;
-        /// `None` outside the range. Kept below `frames`, since a tick in
-        /// the range's last half frame is nearest the next range's first.
-        pub(crate) fn frame_of(self, tick: ClockPos) -> Option<FramePos> {
-            if tick < self.start || tick >= self.end {
-                return None;
-            }
-            let frames_after_start = self.tempo.frames_in(tick - self.start);
-            let last_frame = self.frames.saturating_sub(FrameCount(1));
-            Some(FramePos(0) + frames_after_start.min(last_frame))
-        }
+    fn position(&self) -> ClockPos {
+        self.tempo_start + self.tempo.ticks_in(self.frames_at_tempo)
     }
+}
 
-    #[cfg(test)]
-    mod tests {
-        use super::super::create;
-        use super::*;
-        use crate::format::SAMPLE_RATE;
+/// The audio thread's: the ticks one block covers. Half-open, and each
+/// range's `end` is exactly the next one's `start`, so every tick falls
+/// in one range.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TickRange {
+    /// The tick at the first frame advanced.
+    pub(crate) start: ClockPos,
+    /// The tick just past the last frame advanced.
+    pub(crate) end: ClockPos,
+    pub(crate) frames: FrameCount,
+    /// The tempo across the whole range, since a change waits for the
+    /// next `advance`.
+    pub(crate) tempo: Tempo,
+}
 
-        const SECOND: FrameCount = FrameCount(SAMPLE_RATE as usize);
-
-        /// Ticks are summed in floats, so equal to within rounding.
-        fn assert_near(tick: ClockPos, expected: f64) {
-            assert!(
-                (tick.0 - expected).abs() < 1e-9,
-                "{} is not {expected}",
-                tick.0
-            );
+impl TickRange {
+    /// The frame nearest `tick`, counted from the range's first frame;
+    /// `None` outside the range. Kept below `frames`, since a tick in
+    /// the range's last half frame is nearest the next range's first.
+    pub(crate) fn frame_of(self, tick: ClockPos) -> Option<FramePos> {
+        if tick < self.start || tick >= self.end {
+            return None;
         }
-
-        #[test]
-        fn a_stopped_clock_covers_no_ticks() {
-            let (_control, mut clock) = create();
-            assert!(clock.advance(FrameCount(64)).is_none());
-        }
-
-        #[test]
-        fn a_started_clock_begins_at_zero_and_its_ranges_meet() {
-            let (control, mut clock) = create();
-            control.start();
-            let first = clock.advance(FrameCount(64)).unwrap();
-            let second = clock.advance(FrameCount(64)).unwrap();
-            assert_eq!(first.start, ClockPos(0.0));
-            assert_eq!(first.end, second.start);
-            assert_eq!(second.frames, FrameCount(64));
-        }
-
-        #[test]
-        fn a_second_at_120_bpm_covers_two_beats() {
-            let (control, mut clock) = create();
-            control.start();
-            let range = clock.advance(SECOND).unwrap();
-            assert_near(range.end, 2.0 * 960.0);
-        }
-
-        #[test]
-        fn a_pause_keeps_the_position_for_the_next_start() {
-            let (control, mut clock) = create();
-            control.start();
-            let before = clock.advance(FrameCount(64)).unwrap();
-            control.pause();
-            assert!(clock.advance(FrameCount(64)).is_none());
-            control.start();
-            let after = clock.advance(FrameCount(64)).unwrap();
-            assert_eq!(after.start, before.end);
-        }
-
-        #[test]
-        fn a_tempo_change_keeps_the_position_and_changes_the_rate() {
-            let (control, mut clock) = create();
-            control.start();
-            let at_120 = clock.advance(SECOND).unwrap();
-            control.set_tempo(Tempo::new(60.0).unwrap());
-            let at_60 = clock.advance(SECOND).unwrap();
-            assert_eq!(at_60.start, at_120.end);
-            assert_near(at_60.end, 3.0 * 960.0);
-        }
-
-        #[test]
-        fn a_tempo_set_before_the_start_is_heard_from_the_first_block() {
-            let (control, mut clock) = create();
-            control.set_tempo(Tempo::new(60.0).unwrap());
-            control.start();
-            let range = clock.advance(SECOND).unwrap();
-            assert_near(range.end, 960.0);
-        }
-
-        #[test]
-        fn a_tick_falls_on_its_nearest_frame_within_the_range() {
-            // At 120 BPM a frame is 0.04 ticks, so these 100 frames are 4.
-            let range = TickRange {
-                start: ClockPos(10.0),
-                end: ClockPos(14.0),
-                frames: FrameCount(100),
-                tempo: Tempo::new(120.0).unwrap(),
-            };
-            assert_eq!(range.frame_of(ClockPos(10.0)), Some(FramePos(0)));
-            // 25.25 and 25.75 frames in.
-            assert_eq!(range.frame_of(ClockPos(11.01)), Some(FramePos(25)));
-            assert_eq!(range.frame_of(ClockPos(11.03)), Some(FramePos(26)));
-            // 99.75 frames in, nearest the next range's first.
-            assert_eq!(range.frame_of(ClockPos(13.99)), Some(FramePos(99)));
-            assert_eq!(range.frame_of(ClockPos(9.99)), None);
-            assert_eq!(range.frame_of(ClockPos(14.0)), None);
-        }
+        let frames_after_start = self.tempo.frames_in(tick - self.start);
+        let last_frame = self.frames.saturating_sub(FrameCount(1));
+        Some(FramePos(0) + frames_after_start.min(last_frame))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SECOND: FrameCount = FrameCount(SAMPLE_RATE as usize);
+
+    /// Ticks are summed in floats, so equal to within rounding.
+    fn assert_near(tick: ClockPos, expected: f64) {
+        assert!(
+            (tick.0 - expected).abs() < 1e-9,
+            "{} is not {expected}",
+            tick.0
+        );
+    }
+
+    #[test]
+    fn a_stopped_clock_covers_no_ticks() {
+        let (_control, mut clock) = create();
+        assert!(clock.advance(FrameCount(64)).is_none());
+    }
+
+    #[test]
+    fn a_started_clock_begins_at_zero_and_its_ranges_meet() {
+        let (control, mut clock) = create();
+        control.start();
+        let first = clock.advance(FrameCount(64)).unwrap();
+        let second = clock.advance(FrameCount(64)).unwrap();
+        assert_eq!(first.start, ClockPos(0.0));
+        assert_eq!(first.end, second.start);
+        assert_eq!(second.frames, FrameCount(64));
+    }
+
+    #[test]
+    fn a_second_at_120_bpm_covers_two_beats() {
+        let (control, mut clock) = create();
+        control.start();
+        let range = clock.advance(SECOND).unwrap();
+        assert_near(range.end, 2.0 * 960.0);
+    }
+
+    #[test]
+    fn a_pause_keeps_the_position_for_the_next_start() {
+        let (control, mut clock) = create();
+        control.start();
+        let before = clock.advance(FrameCount(64)).unwrap();
+        control.pause();
+        assert!(clock.advance(FrameCount(64)).is_none());
+        control.start();
+        let after = clock.advance(FrameCount(64)).unwrap();
+        assert_eq!(after.start, before.end);
+    }
+
+    #[test]
+    fn a_tempo_change_keeps_the_position_and_changes_the_rate() {
+        let (control, mut clock) = create();
+        control.start();
+        let at_120 = clock.advance(SECOND).unwrap();
+        control.set_tempo(Tempo::new(60.0).unwrap());
+        let at_60 = clock.advance(SECOND).unwrap();
+        assert_eq!(at_60.start, at_120.end);
+        assert_near(at_60.end, 3.0 * 960.0);
+    }
+
+    #[test]
+    fn a_tempo_set_before_the_start_is_heard_from_the_first_block() {
+        let (control, mut clock) = create();
+        control.set_tempo(Tempo::new(60.0).unwrap());
+        control.start();
+        let range = clock.advance(SECOND).unwrap();
+        assert_near(range.end, 960.0);
+    }
+
+    #[test]
+    fn a_tick_falls_on_its_nearest_frame_within_the_range() {
+        // At 120 BPM a frame is 0.04 ticks, so these 100 frames are 4.
+        let range = TickRange {
+            start: ClockPos(10.0),
+            end: ClockPos(14.0),
+            frames: FrameCount(100),
+            tempo: Tempo::new(120.0).unwrap(),
+        };
+        assert_eq!(range.frame_of(ClockPos(10.0)), Some(FramePos(0)));
+        // 25.25 and 25.75 frames in.
+        assert_eq!(range.frame_of(ClockPos(11.01)), Some(FramePos(25)));
+        assert_eq!(range.frame_of(ClockPos(11.03)), Some(FramePos(26)));
+        // 99.75 frames in, nearest the next range's first.
+        assert_eq!(range.frame_of(ClockPos(13.99)), Some(FramePos(99)));
+        assert_eq!(range.frame_of(ClockPos(9.99)), None);
+        assert_eq!(range.frame_of(ClockPos(14.0)), None);
+    }
 
     #[test]
     fn a_tempo_not_above_zero_is_refused() {
