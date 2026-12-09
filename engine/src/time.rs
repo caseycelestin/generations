@@ -20,6 +20,11 @@ pub struct TickPos(pub u32);
 impl TickPos {
     /// About 26 days in at 120 BPM, 3 at `MAX_BPM`.
     pub const MAX: Self = Self(u32::MAX);
+
+    /// As `/`, but a part of `count` left over counts as one more.
+    pub fn div_ceil(self, count: TickCount) -> u32 {
+        self.0.div_ceil(count.0)
+    }
 }
 
 /// A whole number of ticks on the grid, such as a step's length.
@@ -33,6 +38,16 @@ impl Add<TickCount> for TickPos {
 
     fn add(self, count: TickCount) -> Self {
         Self(self.0 + count.0)
+    }
+}
+
+/// How many whole `count`s fit from tick 0 to this moment. A zero `count`
+/// panics, as with `u32`.
+impl Div<TickCount> for TickPos {
+    type Output = u32;
+
+    fn div(self, count: TickCount) -> u32 {
+        self.0 / count.0
     }
 }
 

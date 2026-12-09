@@ -70,7 +70,7 @@ pub(crate) mod realtime {
     use crate::audio::events::{Event, Play};
     use crate::clock::TickRange;
     use crate::pattern::realtime::Patterns;
-    use crate::time::{ClockDuration, ClockPos, TickPos};
+    use crate::time::TickPos;
 
     /// Only reads the state.
     #[derive(Debug)]
@@ -141,9 +141,8 @@ pub(crate) mod realtime {
             // The division only narrows the search, a step either side; the
             // filter decides through `TickRange::frame_of`, so a step it keeps
             // always has a frame.
-            let clock_step = ClockDuration::from(step_length);
-            let first_step = ((range.start - ClockPos(0.0)) / clock_step).floor() as usize;
-            let end_step = ((range.end - ClockPos(0.0)) / clock_step).ceil() as usize + 1;
+            let first_step = (range.first_tick() / step_length) as usize;
+            let end_step = range.end_tick().div_ceil(step_length) as usize + 1;
             (first_step..end_step)
                 .map(move |step| (step, TickPos(0) + step_length * step as u32))
                 .filter(move |&(_, tick)| range.frame_of(tick).is_some())
