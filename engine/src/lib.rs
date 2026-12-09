@@ -62,7 +62,7 @@ pub use audio::{
     AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, PointError,
     VoiceId,
 };
-pub use clock::{ClockHandle, MAX_BPM, MIN_BPM, Tempo, TempoError};
+pub use clock::{ClockHandle, MAX_BPM, MIN_BPM};
 pub use control::Control;
 pub use format::{
     ChannelLayout, ChannelLayoutError, FrameCount, FramePos, OUTPUT_CHANNELS, SAMPLE_RATE,

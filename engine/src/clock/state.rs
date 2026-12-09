@@ -3,8 +3,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::Tempo;
-
 /// One state, held by each side.
 pub(super) fn create() -> (Arc<ClockState>, Arc<ClockState>) {
     let state = Arc::new(ClockState::default());
@@ -20,13 +18,13 @@ pub(super) struct ClockState {
     /// A request to go back to tick 0 at the renderer's next block. Any
     /// number of requests before that block are one reset.
     reset_pending: AtomicBool,
-    /// A `Tempo`'s `f64` bits, since no atomic holds a float. The latest
-    /// store wins, heard from the renderer's next block.
+    /// Beats per minute as an `f64`'s bits, since no atomic holds a float.
+    /// The latest store wins, heard from the renderer's next block.
     tempo: AtomicU64,
 }
 
 impl Default for ClockState {
-    /// Not derived: a tempo of zero bits is not a `Tempo`.
+    /// Not derived: zero bits is a tempo of 0, below `MIN_BPM`.
     fn default() -> Self {
         Self {
             running: AtomicBool::new(false),
@@ -60,13 +58,14 @@ impl ClockState {
         self.reset_pending.swap(false, Ordering::Acquire)
     }
 
-    pub(super) fn tempo(&self) -> Tempo {
-        // Not through `Tempo::new`: only a `Tempo` is ever stored.
-        Tempo(f64::from_bits(self.tempo.load(Ordering::Relaxed)))
+    /// In beats per minute, from `MIN_BPM` to `MAX_BPM`: the handle clamps
+    /// before it stores.
+    pub(super) fn tempo(&self) -> f64 {
+        f64::from_bits(self.tempo.load(Ordering::Relaxed))
     }
 
     /// In beats per minute, already held to `MIN_BPM` through `MAX_BPM` by
-    /// the handle, so `tempo` can rebuild one unchecked.
+    /// the handle.
     pub(super) fn set_tempo(&self, bpm: f64) {
         // Relaxed: nothing else is published with it.
         self.tempo.store(bpm.to_bits(), Ordering::Relaxed);

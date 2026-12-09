@@ -2,8 +2,6 @@ mod state;
 
 use std::sync::Arc;
 
-use thiserror::Error;
-
 use self::state::ClockState;
 use crate::format::{FrameCount, FramePos, SAMPLE_RATE};
 use crate::time::{ClockDuration, ClockPos, PPQN};
@@ -15,48 +13,6 @@ pub const MAX_BPM: f64 = 999.0;
 /// Above zero, so a frame always covers some ticks; 20 is the floor many
 /// DAWs use.
 pub const MIN_BPM: f64 = 20.0;
-
-/// In beats per minute. Only `new` makes one, so every tempo is from
-/// `MIN_BPM` to `MAX_BPM`.
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct Tempo(f64);
-
-impl Tempo {
-    /// Held to the nearest of `MIN_BPM` and `MAX_BPM` outside them; a NaN
-    /// is the minimum.
-    pub fn new(bpm: f64) -> Self {
-        // `clamp` passes a NaN through.
-        if bpm.is_nan() {
-            return Self(MIN_BPM);
-        }
-        Self(bpm.clamp(MIN_BPM, MAX_BPM))
-    }
-
-    /// The ticks `length` covers at this tempo.
-    fn ticks_in(self, length: FrameCount) -> ClockDuration {
-        let per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
-        ClockDuration(length.0 as f64 * per_frame)
-    }
-
-    /// The whole frames nearest to `length` at this tempo; 0 for a negative
-    /// length.
-    fn frames_in(self, length: ClockDuration) -> FrameCount {
-        let ticks_per_frame = self.0 * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE));
-        // A negative result saturates to 0 in the cast.
-        FrameCount((length.0 / ticks_per_frame).round() as usize)
-    }
-}
-
-/// No `Tempo` was made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum TempoError {
-    /// Zero, negative or NaN.
-    #[error("the tempo is not above zero")]
-    NotPositive,
-    /// Infinity included.
-    #[error("the tempo is above the maximum")]
-    TooFast,
-}
 
 pub(crate) fn create() -> (ClockHandle, Clock) {
     let (handle_state, clock_state) = state::create();
@@ -136,19 +92,20 @@ pub(crate) struct Clock {
     tempo_start: ClockPos,
     /// Frames run since `tempo_start`; still while paused.
     frames_at_tempo: FrameCount,
-    /// Compared with the state's each block so a change is noticed.
-    tempo: Tempo,
+    /// Beats per minute, compared with the state's each block so a change
+    /// is noticed.
+    bpm: f64,
 }
 
 impl Clock {
     /// At tick 0, at the state's tempo.
     fn new(state: Arc<ClockState>) -> Self {
-        let tempo = state.tempo();
+        let bpm = state.tempo();
         Self {
             state,
             tempo_start: ClockPos(0.0),
             frames_at_tempo: FrameCount(0),
-            tempo,
+            bpm,
         }
     }
 
@@ -163,12 +120,12 @@ impl Clock {
         if !self.state.running() {
             return None;
         }
-        let tempo = self.state.tempo();
-        if tempo != self.tempo {
+        let bpm = self.state.tempo();
+        if bpm != self.bpm {
             // Frames so far ran at the old tempo, so `tempo_start` moves first.
             self.tempo_start = self.position();
             self.frames_at_tempo = FrameCount(0);
-            self.tempo = tempo;
+            self.bpm = bpm;
         }
         let start = self.position();
         self.frames_at_tempo += length;
@@ -177,13 +134,20 @@ impl Clock {
             start,
             end,
             frames: length,
-            tempo,
+            bpm,
         })
     }
 
     fn position(&self) -> ClockPos {
-        self.tempo_start + self.tempo.ticks_in(self.frames_at_tempo)
+        let ticks = self.frames_at_tempo.0 as f64 * ticks_per_frame(self.bpm);
+        self.tempo_start + ClockDuration(ticks)
     }
+}
+
+/// The one rate both ways between frames and ticks, so they never drift
+/// apart. Above zero, since the handle holds a tempo to `MIN_BPM`.
+fn ticks_per_frame(bpm: f64) -> f64 {
+    bpm * PPQN as f64 / (60.0 * f64::from(SAMPLE_RATE))
 }
 
 /// The audio thread's: the ticks one block covers. Half-open, and each
@@ -196,9 +160,9 @@ pub(crate) struct TickRange {
     /// The tick just past the last frame advanced.
     pub(crate) end: ClockPos,
     pub(crate) frames: FrameCount,
-    /// The tempo across the whole range, since a change waits for the
-    /// next `advance`.
-    pub(crate) tempo: Tempo,
+    /// Beats per minute across the whole range, since a change waits for
+    /// the next `advance`.
+    pub(crate) bpm: f64,
 }
 
 impl TickRange {
@@ -209,7 +173,10 @@ impl TickRange {
         if tick < self.start || tick >= self.end {
             return None;
         }
-        let frames_after_start = self.tempo.frames_in(tick - self.start);
+        // Not negative: the tick is at or after the start.
+        let ticks_after_start = (tick - self.start).0;
+        let frames = (ticks_after_start / ticks_per_frame(self.bpm)).round();
+        let frames_after_start = FrameCount(frames as usize);
         let last_frame = self.frames.saturating_sub(FrameCount(1));
         Some(FramePos(0) + frames_after_start.min(last_frame))
     }
