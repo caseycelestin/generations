@@ -13,7 +13,7 @@ use engine::{Control, Renderer};
 
 pub use decode::DecodeError;
 pub use resample::ResampleError;
-pub use track::{LoadError, PlayError, Track};
+pub use track::{Audio, LoadError, PlayError, ReadError, Track, read};
 
 use track::TrackEntry;
 

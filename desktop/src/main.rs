@@ -1,7 +1,9 @@
 //! The desktop front end: one window, over `eframe`, and the audio device.
 
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 
 use eframe::egui;
 
@@ -39,12 +41,31 @@ struct Desktop {
     app: app::App,
     /// Kept so the audio keeps running: dropping it stops the stream.
     stream: Stream,
-    /// As typed, for each track's next load.
-    paths: [String; TRACKS],
-    /// What each track's last load or play came to.
+    /// The file each track holds, kept here since the app cannot be asked.
+    files: [Option<PathBuf>; TRACKS],
+    /// What each track's last refused load or play came to.
     statuses: [String; TRACKS],
-    /// Each fader's place, from 0 to 1. Nothing reads it yet.
+    /// Each fader's place, from 0 to 1: the track's level.
     levels: [f32; TRACKS],
+    /// The file dialog that is open or the read that follows it, if there
+    /// is one.
+    picking: Option<Picking>,
+}
+
+/// One press of Load, from its dialog opening to its file being read.
+struct Picking {
+    /// The track it is for.
+    index: usize,
+    steps: Receiver<Step>,
+    /// A file was chosen and is being read.
+    reading: bool,
+}
+
+/// What the dialog's thread reports, in order: `Reading` then `Read`, or
+/// nothing at all when the dialog is cancelled.
+enum Step {
+    Reading,
+    Read(PathBuf, Result<app::Audio, app::ReadError>),
 }
 
 impl Desktop {
@@ -52,22 +73,87 @@ impl Desktop {
         Self {
             app,
             stream,
-            paths: Default::default(),
+            files: Default::default(),
             statuses: Default::default(),
             levels: [1.0; TRACKS],
+            picking: None,
         }
     }
 
-    fn load(&mut self, index: usize) {
+    fn load(&mut self, index: usize, path: PathBuf, read: Result<app::Audio, app::ReadError>) {
+        let audio = match read {
+            Ok(audio) => audio,
+            Err(e) => {
+                self.statuses[index] = format!("not loaded: {e}");
+                return;
+            }
+        };
         let mut track = self
             .app
             .track(index)
             .expect("the app has a track for each column");
-        let path = self.paths[index].trim();
-        self.statuses[index] = match track.load(Path::new(path)) {
-            Ok(()) => format!("loaded {path}"),
-            Err(e) => format!("not loaded: {e}"),
-        };
+        match track.load(audio) {
+            Ok(()) => {
+                self.statuses[index].clear();
+                self.files[index] = Some(path);
+            }
+            Err(e) => self.statuses[index] = format!("not loaded: {e}"),
+        }
+    }
+
+    /// Opens a dialog for a WAV file, starting in the repository's
+    /// `samples`, and reads the file chosen. On its own thread, since the
+    /// dialog and the read both take time; `take_picked` loads the result.
+    fn pick(&mut self, index: usize, ctx: &egui::Context) {
+        // One dialog at a time.
+        if self.picking.is_some() {
+            return;
+        }
+        let (sender, steps) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let samples = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("samples");
+            let picked = rfd::FileDialog::new()
+                .set_title(format!("Audio for track {}", index + 1))
+                .set_directory(samples)
+                .add_filter("WAV", &["wav"])
+                .pick_file();
+            // Cancelled: the sender drops, which is how the window hears.
+            let Some(path) = picked else {
+                ctx.request_repaint();
+                return;
+            };
+            // The window may have closed first; then nobody is waiting.
+            let _ = sender.send(Step::Reading);
+            ctx.request_repaint();
+            let read = app::read(&path);
+            let _ = sender.send(Step::Read(path, read));
+            ctx.request_repaint();
+        });
+        self.picking = Some(Picking {
+            index,
+            steps,
+            reading: false,
+        });
+    }
+
+    /// Follows the dialog's thread, and loads the file once it is read.
+    fn take_picked(&mut self) {
+        loop {
+            let Some(picking) = &mut self.picking else {
+                return;
+            };
+            match picking.steps.try_recv() {
+                Ok(Step::Reading) => picking.reading = true,
+                Ok(Step::Read(path, read)) => {
+                    let index = picking.index;
+                    self.picking = None;
+                    self.load(index, path, read);
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.picking = None,
+            }
+        }
     }
 
     fn play(&mut self, index: usize) {
@@ -79,6 +165,14 @@ impl Desktop {
             self.statuses[index] = format!("not played: {e}");
         }
     }
+
+    fn set_level(&mut self, index: usize) {
+        let mut track = self
+            .app
+            .track(index)
+            .expect("the app has a track for each column");
+        track.set_level(self.levels[index]);
+    }
 }
 
 impl eframe::App for Desktop {
@@ -87,20 +181,29 @@ impl eframe::App for Desktop {
         while let Some(e) = self.stream.error() {
             eprintln!("audio stream error: {e}");
         }
+        self.take_picked();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.columns(TRACKS, |columns| {
                 for (index, ui) in columns.iter_mut().enumerate() {
                     ui.label(format!("Track {}", index + 1));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.paths[index])
-                            .hint_text("WAV file")
-                            .desired_width(f32::INFINITY),
-                    );
                     if ui.button("Load").clicked() {
-                        self.load(index);
+                        let ctx = ui.ctx().clone();
+                        self.pick(index, &ctx);
                     }
-                    if ui.button("Play").clicked() {
-                        self.play(index);
+                    let reading = self
+                        .picking
+                        .as_ref()
+                        .is_some_and(|picking| picking.index == index && picking.reading);
+                    let name = self.files[index].as_deref().and_then(Path::file_name);
+                    if reading {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("loading");
+                        });
+                    } else if let Some(name) = name {
+                        ui.label(name.to_string_lossy());
+                    } else {
+                        ui.weak("empty");
                     }
                     ui.label(&self.statuses[index]);
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -117,12 +220,15 @@ impl eframe::App for Desktop {
                         let size = egui::vec2(ui.spacing().interact_size.y, space.height());
                         let place = egui::Rect::from_center_size(space.center(), size);
                         ui.spacing_mut().slider_width = space.height();
-                        ui.put(
+                        let fader = ui.put(
                             place,
                             egui::Slider::new(&mut self.levels[index], 0.0..=1.0)
                                 .vertical()
                                 .show_value(false),
                         );
+                        if fader.changed() {
+                            self.set_level(index);
+                        }
                     });
                 }
             });
