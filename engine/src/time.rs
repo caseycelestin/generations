@@ -14,7 +14,7 @@ pub const PPQN: u64 = 960;
 pub struct TickPos(pub u32);
 
 impl TickPos {
-    /// About 26 days in at 120 BPM, 3 at `MAX_BPM`.
+    /// About 26 days in at 120 BPM, 3 at [`MAX_BPM`](crate::MAX_BPM).
     pub const MAX: Self = Self(u32::MAX);
 
     /// As `/`, but a part of `count` left over counts as one more.

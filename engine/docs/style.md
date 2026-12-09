@@ -6,9 +6,9 @@ expect there.
 ## Module layout
 
 A feature is one module: a file, with submodules once a part of it has
-work of its own. `audio` is laid out this way; the other features are
-still one file each, with one set of names on both sides and the audio
-thread's in a `mod realtime`.
+work of its own. `audio` and `clock` are laid out this way; the other
+features are still one file each, with one set of names on both sides
+and the audio thread's in a `mod realtime`.
 
 ### What goes in which file
 
