@@ -259,7 +259,6 @@ pub(crate) mod realtime {
     use crate::clock::TickRange;
     use crate::format::{FrameCount, FramePos, StereoSample};
     use crate::renderer::BLOCK_LENGTH;
-    use crate::time::ClockPos;
 
     #[derive(Debug)]
     pub(crate) struct Recorders {
@@ -307,12 +306,11 @@ pub(crate) mod realtime {
                 if tap_recorded != tap {
                     continue;
                 }
-                let start = start.map(ClockPos::from);
                 let offset = match (range, start) {
                     (_, None) => FramePos(0),
                     // Scheduled on a clock not running: waits for it.
                     (None, Some(_)) => continue,
-                    (Some(range), Some(start)) if start < range.start => FramePos(0),
+                    (Some(range), Some(start)) if range.has_passed(start) => FramePos(0),
                     (Some(range), Some(start)) => match range.frame_of(start) {
                         Some(frame) => frame,
                         None => continue,

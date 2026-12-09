@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use self::state::ClockState;
 use crate::format::{FrameCount, FramePos, SAMPLE_RATE};
-use crate::time::{ClockDuration, ClockPos, PPQN};
+use crate::time::{ClockDuration, ClockPos, PPQN, TickPos};
 
 /// Caps the ticks one block covers, so the renderer's work per block stays
 /// bounded however fast the tempo.
@@ -166,7 +166,8 @@ impl TickRange {
     /// The frame nearest `tick`, counted from the range's first frame;
     /// `None` outside the range. Kept below `frames`, since a tick in
     /// the range's last half frame is nearest the next range's first.
-    pub(crate) fn frame_of(self, tick: ClockPos) -> Option<FramePos> {
+    pub(crate) fn frame_of(self, tick: TickPos) -> Option<FramePos> {
+        let tick = ClockPos::from(tick);
         if tick < self.start || tick >= self.end {
             return None;
         }
@@ -176,6 +177,12 @@ impl TickRange {
         let frames_after_start = FrameCount(frames as usize);
         let last_frame = self.frames.saturating_sub(FrameCount(1));
         Some(FramePos(0) + frames_after_start.min(last_frame))
+    }
+
+    /// Whether `tick` is before the range's first tick: the clock passed it
+    /// in an earlier block.
+    pub(crate) fn has_passed(self, tick: TickPos) -> bool {
+        ClockPos::from(tick) < self.start
     }
 }
 
