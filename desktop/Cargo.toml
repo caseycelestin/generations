@@ -10,5 +10,6 @@ app = { path = "../app" }
 cpal = { git = "https://github.com/RustAudio/cpal", rev = "40ff3adea81757326debba6b2befb747a6699d50" }
 eframe = "0.38.0"
 engine = { path = "../engine" }
+rfd = "0.18.0"
 rtrb = "0.4.1"
 thiserror = "2"

@@ -1,0 +1,10 @@
+# `bacon` at the root runs the desktop window and starts it again on a save.
+
+default_job = "desktop"
+
+[jobs.desktop]
+command = ["cargo", "run", "-p", "desktop"]
+need_stdout = true
+allow_warnings = true
+background = false
+on_change_strategy = "kill_then_restart"
