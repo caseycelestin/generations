@@ -158,10 +158,10 @@ pub(crate) struct TickRange {
     start: f64,
     /// The tick just past the last frame advanced, in fractional ticks.
     end: f64,
-    pub(crate) frames: FrameCount,
+    frames: FrameCount,
     /// Beats per minute across the whole range, since a change waits for
     /// the next `advance`.
-    pub(crate) bpm: f64,
+    bpm: f64,
 }
 
 impl TickRange {
