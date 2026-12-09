@@ -179,10 +179,18 @@ impl TickRange {
         Some(FramePos(0) + frames_after_start.min(last_frame))
     }
 
-    /// Whether `tick` is before the range's first tick: the clock passed it
-    /// in an earlier block.
-    pub(crate) fn has_passed(self, tick: TickPos) -> bool {
-        ClockPos::from(tick) < self.start
+    /// The first whole tick in the range: its start rounded up, so a start
+    /// on a whole tick is that tick.
+    pub(crate) fn first_tick(self) -> TickPos {
+        // Not negative: the clock starts at 0 and only moves on.
+        TickPos(self.start.0.ceil() as u32)
+    }
+
+    /// The first whole tick after the range, so the whole ticks in it are
+    /// `first_tick` up to but not including this. Its end rounded up, as
+    /// the end itself is not in the range.
+    pub(crate) fn end_tick(self) -> TickPos {
+        TickPos(self.end.0.ceil() as u32)
     }
 }
 

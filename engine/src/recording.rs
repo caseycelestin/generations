@@ -310,7 +310,8 @@ pub(crate) mod realtime {
                     (_, None) => FramePos(0),
                     // Scheduled on a clock not running: waits for it.
                     (None, Some(_)) => continue,
-                    (Some(range), Some(start)) if range.has_passed(start) => FramePos(0),
+                    // Before this block: the clock passed it, so record from now.
+                    (Some(range), Some(start)) if start < range.first_tick() => FramePos(0),
                     (Some(range), Some(start)) => match range.frame_of(start) {
                         Some(frame) => frame,
                         None => continue,
