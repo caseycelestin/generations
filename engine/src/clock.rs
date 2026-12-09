@@ -232,6 +232,42 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_goes_back_to_zero_for_the_next_start() {
+        let (control, mut clock) = create();
+        control.start();
+        clock.advance(FrameCount(64)).unwrap();
+        control.stop();
+        assert!(clock.advance(FrameCount(64)).is_none());
+        control.start();
+        let after = clock.advance(FrameCount(64)).unwrap();
+        assert_eq!(after.start, ClockPos(0.0));
+    }
+
+    #[test]
+    fn a_stop_and_a_start_inside_one_block_still_go_back_to_zero() {
+        let (control, mut clock) = create();
+        control.start();
+        clock.advance(FrameCount(64)).unwrap();
+        // No block between them, so the renderer never sees the clock stopped.
+        control.stop();
+        control.start();
+        let after = clock.advance(FrameCount(64)).unwrap();
+        assert_eq!(after.start, ClockPos(0.0));
+    }
+
+    #[test]
+    fn a_stop_resets_once_and_the_clock_then_runs_on() {
+        let (control, mut clock) = create();
+        control.start();
+        clock.advance(FrameCount(64)).unwrap();
+        control.stop();
+        control.start();
+        let first = clock.advance(FrameCount(64)).unwrap();
+        let second = clock.advance(FrameCount(64)).unwrap();
+        assert_eq!(second.start, first.end);
+    }
+
+    #[test]
     fn a_tempo_change_keeps_the_position_and_changes_the_rate() {
         let (control, mut clock) = create();
         control.start();
