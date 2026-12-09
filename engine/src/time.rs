@@ -1,15 +1,11 @@
 //! Musical time: positions and lengths on the grid of ticks, as `format`
 //! has them in frames. The clock turns one into the other.
 
-use std::ops::{Add, Div, Mul, Sub};
+use std::ops::{Add, Div, Mul};
 
 /// Ticks per quarter note. 960 splits into triplets and quintuplets, and a
 /// tick (about 0.5 ms at 120 BPM) is finer than a press can be heard to land.
 pub const PPQN: u64 = 960;
-
-/// Fractional, since a block rarely begins on a whole tick.
-#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-pub struct ClockPos(pub f64);
 
 /// A place on the grid of `PPQN` ticks, named ahead for the clock to pass;
 /// whole, since nothing is scheduled between ticks. A `u32`, so the type
@@ -58,54 +54,5 @@ impl Mul<u32> for TickCount {
 
     fn mul(self, times: u32) -> Self {
         Self(self.0 * times)
-    }
-}
-
-impl From<TickPos> for ClockPos {
-    fn from(tick: TickPos) -> Self {
-        Self(f64::from(tick.0))
-    }
-}
-
-/// Fractional, since a block rarely covers a whole number of ticks.
-#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-pub struct ClockDuration(pub f64);
-
-impl From<TickCount> for ClockDuration {
-    fn from(count: TickCount) -> Self {
-        Self(f64::from(count.0))
-    }
-}
-
-impl Add<ClockDuration> for ClockPos {
-    type Output = Self;
-
-    fn add(self, length: ClockDuration) -> Self {
-        Self(self.0 + length.0)
-    }
-}
-
-impl Sub for ClockPos {
-    type Output = ClockDuration;
-
-    fn sub(self, earlier: Self) -> ClockDuration {
-        ClockDuration(self.0 - earlier.0)
-    }
-}
-
-impl Mul<usize> for ClockDuration {
-    type Output = Self;
-
-    fn mul(self, count: usize) -> Self {
-        Self(self.0 * count as f64)
-    }
-}
-
-/// How many of `other` fit in `self`.
-impl Div for ClockDuration {
-    type Output = f64;
-
-    fn div(self, other: Self) -> f64 {
-        self.0 / other.0
     }
 }

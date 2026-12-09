@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use self::state::ClockState;
 use crate::format::{FrameCount, FramePos, SAMPLE_RATE};
-use crate::time::{ClockDuration, ClockPos, PPQN, TickPos};
+use crate::time::{PPQN, TickPos};
 
 /// Caps the ticks one block covers, so the renderer's work per block stays
 /// bounded however fast the tempo.
@@ -137,9 +137,15 @@ impl Clock {
 
     fn position(&self) -> ClockPos {
         let ticks = self.frames_at_tempo.0 as f64 * ticks_per_frame(self.bpm);
-        self.tempo_start + ClockDuration(ticks)
+        ClockPos(self.tempo_start.0 + ticks)
     }
 }
+
+/// A place in fractional ticks, where a block's edges fall: whole frames
+/// rarely land on whole ticks. Only the clock measures in it; everything
+/// outside speaks whole `TickPos`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
+struct ClockPos(f64);
 
 /// The one rate both ways between frames and ticks, so they never drift
 /// apart. Above zero, since the handle holds a tempo to `MIN_BPM`.
@@ -153,9 +159,9 @@ fn ticks_per_frame(bpm: f64) -> f64 {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TickRange {
     /// The tick at the first frame advanced.
-    pub(crate) start: ClockPos,
+    start: ClockPos,
     /// The tick just past the last frame advanced.
-    pub(crate) end: ClockPos,
+    end: ClockPos,
     pub(crate) frames: FrameCount,
     /// Beats per minute across the whole range, since a change waits for
     /// the next `advance`.
@@ -167,12 +173,12 @@ impl TickRange {
     /// `None` outside the range. Kept below `frames`, since a tick in
     /// the range's last half frame is nearest the next range's first.
     pub(crate) fn frame_of(self, tick: TickPos) -> Option<FramePos> {
-        let tick = ClockPos::from(tick);
+        let tick = ClockPos(f64::from(tick.0));
         if tick < self.start || tick >= self.end {
             return None;
         }
         // Not negative: the tick is at or after the start.
-        let ticks_after_start = (tick - self.start).0;
+        let ticks_after_start = tick.0 - self.start.0;
         let frames = (ticks_after_start / ticks_per_frame(self.bpm)).round();
         let frames_after_start = FrameCount(frames as usize);
         let last_frame = self.frames.saturating_sub(FrameCount(1));

@@ -72,7 +72,7 @@ pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig,
 pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
 pub use sequencer::Sequencer;
-pub use time::{ClockDuration, ClockPos, PPQN, TickCount, TickPos};
+pub use time::{PPQN, TickCount, TickPos};
 
 use renderer::RendererParts;
 
