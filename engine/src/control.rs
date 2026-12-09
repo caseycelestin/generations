@@ -1,5 +1,5 @@
 use crate::audio::AudioHandle;
-use crate::clock::Clock;
+use crate::clock::ClockHandle;
 use crate::inputs::Inputs;
 use crate::pattern::Patterns;
 use crate::recording::Recorders;
@@ -12,7 +12,7 @@ pub struct Control {
     inputs: Inputs,
     audio: AudioHandle,
     recorders: Recorders,
-    clock: Clock,
+    clock: ClockHandle,
     patterns: Patterns,
     sequencer: Sequencer,
 }
@@ -22,7 +22,7 @@ impl Control {
         inputs: Inputs,
         audio: AudioHandle,
         recorders: Recorders,
-        clock: Clock,
+        clock: ClockHandle,
         patterns: Patterns,
         sequencer: Sequencer,
     ) -> Self {
@@ -53,7 +53,7 @@ impl Control {
     }
 
     /// Shared, unlike the others: its verbs only store atomics.
-    pub fn clock(&self) -> &Clock {
+    pub fn clock(&self) -> &ClockHandle {
         &self.clock
     }
 

@@ -1,9 +1,11 @@
+mod state;
+
 use std::ops::{Add, Div, Mul, Sub};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use thiserror::Error;
 
+use self::state::ClockState;
 use crate::format::{FrameCount, SAMPLE_RATE};
 
 /// Ticks per quarter note. 960 splits into triplets and quintuplets, and a
@@ -144,58 +146,6 @@ pub enum TempoError {
     TooFast,
 }
 
-/// Only the control side stores it; the renderer only reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum Lifecycle {
-    Running,
-    /// The position is kept for the next start.
-    Paused,
-    /// The renderer puts the position back to 0 on each block it sees this.
-    Stopped,
-}
-
-impl Lifecycle {
-    fn from_u8(value: u8) -> Self {
-        match value {
-            v if v == Self::Running as u8 => Self::Running,
-            v if v == Self::Paused as u8 => Self::Paused,
-            v if v == Self::Stopped as u8 => Self::Stopped,
-            _ => unreachable!("only a Lifecycle is stored"),
-        }
-    }
-}
-
-/// The one clock, made at `create` and held by both sides for the whole run.
-#[derive(Debug)]
-pub(crate) struct ClockState {
-    /// A `Lifecycle` as its `u8`, since no atomic holds an enum.
-    lifecycle: AtomicU8,
-    /// A `Tempo`'s `f64` bits, since no atomic holds a float. The latest
-    /// store wins, heard from the renderer's next block.
-    tempo: AtomicU64,
-}
-
-impl ClockState {
-    /// Stopped, at 120 BPM.
-    fn new() -> Self {
-        Self {
-            lifecycle: AtomicU8::new(Lifecycle::Stopped as u8),
-            tempo: AtomicU64::new(120.0_f64.to_bits()),
-        }
-    }
-
-    fn tempo(&self) -> Tempo {
-        // Not through `new`: only a `Tempo` is ever stored.
-        Tempo(f64::from_bits(self.tempo.load(Ordering::Relaxed)))
-    }
-
-    fn store_tempo(&self, tempo: Tempo) {
-        // Relaxed: nothing else is published with it.
-        self.tempo.store(tempo.0.to_bits(), Ordering::Relaxed);
-    }
-}
-
 /// Every change is heard from the renderer's next block.
 ///
 /// ```no_run
@@ -219,47 +169,47 @@ impl ClockState {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
-pub struct Clock {
+pub struct ClockHandle {
     state: Arc<ClockState>,
 }
 
-impl Clock {
+impl ClockHandle {
     pub fn start(&self) {
-        // Release: a tempo set before the start is seen with it.
-        let running = Lifecycle::Running as u8;
-        self.state.lifecycle.store(running, Ordering::Release);
+        self.state.set_running(true);
     }
 
     pub fn pause(&self) {
-        // Relaxed: nothing else is published with it.
-        let paused = Lifecycle::Paused as u8;
-        self.state.lifecycle.store(paused, Ordering::Relaxed);
+        self.state.set_running(false);
     }
 
-    /// Back to tick 0, unless a `start` comes before the renderer's next
-    /// block: the renderer never sees the stop, so the clock carries on.
+    /// Back to tick 0 at the renderer's next block, even if a `start`
+    /// comes before it.
     pub fn stop(&self) {
-        // Relaxed: nothing else is published with it.
-        let stopped = Lifecycle::Stopped as u8;
-        self.state.lifecycle.store(stopped, Ordering::Relaxed);
+        // The pause first, so a renderer that takes the reset is paused too.
+        self.state.set_running(false);
+        self.state.request_reset();
     }
 
     pub fn set_tempo(&self, tempo: Tempo) {
-        self.state.store_tempo(tempo);
+        self.state.set_tempo(tempo);
     }
 }
 
-pub(crate) fn create() -> (Clock, realtime::Clock) {
-    let state = Arc::new(ClockState::new());
-    let realtime = realtime::Clock::new(Arc::clone(&state));
-    (Clock { state }, realtime)
+pub(crate) fn create() -> (ClockHandle, realtime::Clock) {
+    let (handle_state, clock_state) = state::create();
+    let realtime = realtime::Clock::new(clock_state);
+    (
+        ClockHandle {
+            state: handle_state,
+        },
+        realtime,
+    )
 }
 
 pub(crate) mod realtime {
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
 
-    use super::{ClockPos, ClockState, Lifecycle, Tempo};
+    use super::{ClockPos, ClockState, Tempo};
     use crate::format::{FrameCount, FramePos};
 
     #[derive(Debug)]
@@ -289,16 +239,14 @@ pub(crate) mod realtime {
 
         /// The ticks the next `length` covers; `None` unless running.
         pub(crate) fn advance(&mut self, length: FrameCount) -> Option<TickRange> {
-            // Acquire: pairs with `start`, so a tempo set before it is seen.
-            let stored = self.state.lifecycle.load(Ordering::Acquire);
-            match Lifecycle::from_u8(stored) {
-                Lifecycle::Running => {}
-                Lifecycle::Paused => return None,
-                Lifecycle::Stopped => {
-                    self.tempo_start = ClockPos(0.0);
-                    self.frames_at_tempo = FrameCount(0);
-                    return None;
-                }
+            // The reset before the running check, so a stop and a start
+            // inside one block still go back to 0.
+            if self.state.take_reset() {
+                self.tempo_start = ClockPos(0.0);
+                self.frames_at_tempo = FrameCount(0);
+            }
+            if !self.state.running() {
+                return None;
             }
             let tempo = self.state.tempo();
             if tempo != self.tempo {

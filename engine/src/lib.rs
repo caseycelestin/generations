@@ -62,7 +62,7 @@ pub use audio::{
     VoiceId,
 };
 pub use clock::{
-    Clock, ClockDuration, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
+    ClockDuration, ClockHandle, ClockPos, MAX_BPM, PPQN, Tempo, TempoError, TickCount, TickPos,
 };
 pub use control::Control;
 pub use format::{
