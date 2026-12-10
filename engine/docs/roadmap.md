@@ -25,7 +25,8 @@ crate (`cargo doc --open`); how it got this way is in git.
     names one audio place, and each step holds notes with a velocity.
   - A sequencer that loops a pattern from tick 0, queued by its
     `PatternId` through `control.sequencer()` to start at the end of the
-    pass playing, each note on its nearest frame.
+    pass playing, each note on its nearest frame; a pause or a stop
+    ends its notes.
 - **Examples:** one per feature, over cpal, in `examples/`.
 
 ## Next
@@ -297,7 +298,7 @@ might be tried again.
   use, and both sides claiming slots by compare-exchange, which races once
   a play carries a velocity.
 - **A voice is named by a `VoiceId`,** `Copy`: its place and a
-  number from one counter that never resets, skipping 0. It names a play,
+  number from one counter that never resets. It names a play,
   not a slot, so a stop matches the number and a stale id stops nothing;
   the number wraps after about four billion plays. An owning `Voice` that
   stopped on drop was rejected, since stealing takes voices back. `play`
@@ -306,11 +307,14 @@ might be tried again.
 - **One `Event` for every source,** as MIDI has one note-on: a play
   carries its place, number, a frame offset into the block and a
   `NonZeroU8` velocity. A control-side play starts at offset 0 and full
-  velocity; a sequenced note carries number 0, so no stop matches it.
+  velocity. A play and its voice say who started them, a `StartedBy`:
+  the control side, with its play's number, or the sequencer. A control
+  stop matches only its own number; marking a sequenced note by a
+  number of 0 was dropped as a rule nothing in the code said.
   Velocity, not gain, so how it maps to level (linear for now) sits in
   one place.
 - **Stealing ranks voices by the place's own start count,** not the id
-  number, so a note with no id is ranked too.
+  number, so a sequenced note is ranked too.
 - **A voice reads its place's buffer each block;** an empty place ends
   its voices, and a place ends them when its buffer is replaced, since a
   playhead could be past the new audio's end. Loads and clears are taken
@@ -598,6 +602,16 @@ might be tried again.
   a play at its step's frame.
   A closure passed in was rejected, since it read as a hook for changing
   events; a buffer audio reads, for needing a capacity at `create`.
+- **A pause or a stop ends the sequencer's notes:** each block the
+  clock is not running, the renderer has every place end the voices
+  `StartedBy::Sequencer`, and the voices played by hand sound on, as on
+  hardware a stop sends the sequence's note-offs. A note cut this way is
+  not chased on the next start. The sequencer keeping the ids of the
+  voices it started was rejected, as those ids would flow back to it
+  from audio; so was the clock's handle sending stops on the ring, which
+  can fill and lands off the clock's block. Every stopped block is
+  checked, not only the first, as the scan costs about what rendering
+  the same slots does. It is a cut until there is an envelope.
 - **A step plays in the block whose range holds its tick,** on its
   nearest frame, as the clock bullet says. "Player" was dropped as a
   name, since outside the pattern module it read as anything that plays.
@@ -626,8 +640,12 @@ Not planned yet; kept so they are not forgotten.
 - Effects on the render side, heard live.
 - Offline bounce: a renderer driven in a loop with timestamped requests.
 - A level change ramped across its block, and a level above 1.0.
-- An amplitude envelope on a place, attack and release, so a stop and an
-  end point fade; a fixed fade-out was left for it.
+- An amplitude envelope on a place, attack and release, so a stop, an
+  end point and a pause's or stop's end of the pattern's notes fade; a
+  fixed fade-out was left for it.
+- A kill that ends every voice at once, played by hand or sequenced, as
+  a second stop does on hardware, once releases or effect tails would
+  otherwise ring on.
 - A step's own start and end over its place's, copied into the voice
   when its note starts and fixed for that note, and the same on a press,
   for one audio chopped across pads. A sounding note following an edit

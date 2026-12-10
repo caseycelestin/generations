@@ -69,7 +69,7 @@ impl Renderer {
             let range = self.clock.advance(FrameCount(out_block.len()));
             self.audio.receive();
             // After the control side's events, so a pattern's notes steal
-            // last; nothing while the clock is not running.
+            // last.
             if let Some(range) = range {
                 for event in self.sequencer.events(range) {
                     self.audio.handle(event);
