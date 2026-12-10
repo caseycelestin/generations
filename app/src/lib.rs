@@ -57,9 +57,10 @@ impl App {
 /// ```
 pub fn create() -> Created {
     let mut config = engine::Config::default();
-    // One pattern of one bar, a step to each of the 8 buttons: 8th notes,
-    // a track for each of the app's tracks, one note to a step.
-    let steps = 8;
+    // One pattern of 128 bars of 8th notes, 4:16 at 120 BPM, seen 8 steps
+    // at a time on the 8 buttons: a track for each of the app's tracks, one
+    // note to a step.
+    let steps = 1024;
     let tracks = config.audio.count;
     config.patterns = engine::PatternsConfig {
         step_length: engine::TickCount(engine::PPQN as u32 / 2),
