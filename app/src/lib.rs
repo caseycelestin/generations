@@ -39,6 +39,12 @@ impl App {
         let entry = self.tracks.get(index)?;
         Some(Track::new(entry, &mut self.control))
     }
+
+    /// The transport: start, pause, stop and the tempo, each heard from
+    /// the renderer's next block.
+    pub fn clock(&self) -> &engine::ClockHandle {
+        self.control.clock()
+    }
 }
 
 /// ```
