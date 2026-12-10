@@ -27,11 +27,18 @@ pub(super) fn create(queue_length: usize) -> (EventSender, EventReceiver) {
 pub(crate) struct Play {
     /// The place to play.
     pub(crate) place: usize,
-    /// 0 for a voice no id names, so no stop matches it.
-    pub(crate) number: u32,
+    pub(crate) started_by: StartedBy,
     /// From the block's first frame.
     pub(crate) offset: FramePos,
     pub(crate) velocity: NonZeroU8,
+}
+
+/// Who started a voice, so a stop can find the voices it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartedBy {
+    /// A play the control side sent, by its message number.
+    Control(u32),
+    Sequencer,
 }
 
 /// What voices are asked to do, by the control side or the sequencer, in
@@ -61,7 +68,7 @@ impl EventSender {
         // Played now: from the block's first frame, at full velocity.
         let event = Event::Play(Play {
             place,
-            number,
+            started_by: StartedBy::Control(number),
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
         });

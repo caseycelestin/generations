@@ -74,6 +74,9 @@ impl Renderer {
                 for event in self.sequencer.events(range) {
                     self.audio.handle(event);
                 }
+            } else {
+                // A pause or a stop ends the pattern's notes.
+                self.audio.stop_sequencer_voices();
             }
             self.audio.render(out_block, scratch);
             for (index, input) in self.inputs.iter().enumerate() {

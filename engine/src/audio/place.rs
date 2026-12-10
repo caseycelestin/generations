@@ -12,7 +12,7 @@ use self::state::AudioPlaceState;
 use self::voice::{PlaceSettings, Voice};
 use super::VoiceId;
 use super::buffer::AudioBuffer;
-use super::events::Play;
+use super::events::{Play, StartedBy};
 use crate::format::{FrameCount, FramePos, StereoSample};
 
 /// For each of `count` places, the control side's end and the audio
@@ -144,7 +144,7 @@ impl AudioPlace {
             .expect("an audio has at least one voice");
         let start = self.state.start();
         *slot = Some(Voice::new(
-            play.number,
+            play.started_by,
             self.started,
             start,
             play.offset,
@@ -180,12 +180,20 @@ impl AudioPlace {
     /// Ends the voice `id` names; nothing once it has ended or been
     /// stolen.
     pub(super) fn stop(&mut self, id: VoiceId) {
-        let playing = self
-            .voices
-            .iter_mut()
-            .find(|slot| slot.is_some_and(|voice| voice.number == id.number));
+        let playing = self.voices.iter_mut().find(|slot| {
+            slot.is_some_and(|voice| voice.started_by == StartedBy::Control(id.number))
+        });
         if let Some(slot) = playing {
             *slot = None;
+        }
+    }
+
+    /// Ends every voice the sequencer started.
+    pub(super) fn stop_sequencer_voices(&mut self) {
+        for slot in self.voices.iter_mut() {
+            if slot.is_some_and(|voice| voice.started_by == StartedBy::Sequencer) {
+                *slot = None;
+            }
         }
     }
 }
