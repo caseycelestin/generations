@@ -614,6 +614,86 @@ mod tests {
         assert_eq!(heard, [0, 2400]);
     }
 
+    /// Queues pattern 0 with a note on its first step that plays `place`,
+    /// and starts the clock.
+    fn sequence(control: &mut Control, place: AudioPlaceId) {
+        let mut pattern = control.patterns().get(0).unwrap();
+        let id = pattern.id();
+        let mut track = pattern.track(0).unwrap();
+        track.set_audio(place);
+        track.cell(0, 0).unwrap().set(NonZeroU8::MAX).unwrap();
+        control.sequencer().queue(id);
+        control.clock().start();
+    }
+
+    #[test]
+    fn a_pause_ends_the_patterns_notes_but_not_a_played_voice() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let note = load(&mut control, 0, vec![0.5; 64]);
+        let pad = load(&mut control, 1, vec![0.25; 64]);
+        sequence(&mut control, note);
+        play(&mut control, pad);
+        let mut out = vec![0.0; 4 * 2];
+        renderer.render(&[], &mut out);
+        assert_eq!(out, vec![0.75; 4 * 2]);
+
+        control.clock().pause();
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.25; 4 * 2]);
+    }
+
+    #[test]
+    fn a_stop_ends_the_patterns_notes() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let note = load(&mut control, 0, vec![0.5; 64]);
+        sequence(&mut control, note);
+        let mut out = vec![0.0; 4 * 2];
+        renderer.render(&[], &mut out);
+        assert_eq!(out, vec![0.5; 4 * 2]);
+
+        control.clock().stop();
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.0; 4 * 2]);
+    }
+
+    #[test]
+    fn a_cut_note_does_not_sound_again_on_the_next_start() {
+        // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config {
+            patterns: PatternsConfig {
+                step_length: TickCount(4),
+                ..PatternsConfig::default()
+            },
+            ..Config::default()
+        });
+        let note = load(&mut control, 0, vec![0.5; 1000]);
+        sequence(&mut control, note);
+        let mut out = vec![0.0; 50 * 2];
+        renderer.render(&[], &mut out);
+
+        control.clock().pause();
+        renderer.render(&[], &mut out);
+        // The rest of step 0, before step 1, which holds no note.
+        control.clock().start();
+        renderer.render(&[], &mut out);
+
+        assert_eq!(out, vec![0.0; 50 * 2]);
+    }
+
     #[test]
     fn there_is_no_place_past_the_last() {
         let Created {
