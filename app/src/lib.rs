@@ -56,7 +56,20 @@ impl App {
 /// assert!(out.iter().all(|&sample| sample == 0.0));
 /// ```
 pub fn create() -> Created {
-    let config = engine::Config::default();
+    let mut config = engine::Config::default();
+    // One pattern of one bar, a step to each of the 8 buttons: 8th notes,
+    // a track for each of the app's tracks, one note to a step.
+    let steps = 8;
+    let tracks = config.audio.count;
+    config.patterns = engine::PatternsConfig {
+        step_length: engine::TickCount(engine::PPQN as u32 / 2),
+        count: 1,
+        tracks,
+        steps,
+        notes_per_step: 1,
+        // Every step of every track holding its note.
+        notes: tracks * steps,
+    };
     // The default sizes have no recorders, so there are no recordings to
     // keep.
     let engine::Created {
