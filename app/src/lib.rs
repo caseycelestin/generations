@@ -90,6 +90,10 @@ pub fn create() -> Created {
             .expect("a pattern track for each track");
         track.set_audio(place);
     }
+    // Queued once and never changed: the clock's transport alone starts and
+    // stops it, from tick 0 after a stop.
+    let pattern = pattern.id();
+    control.sequencer().queue(pattern);
     let tracks = places.into_iter().map(TrackEntry::new).collect();
     Created {
         app: App { control, tracks },
