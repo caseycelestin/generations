@@ -39,8 +39,6 @@ out, and records the main out or any input to a stream the caller
 drains. A clock and a step sequencer play patterns of loaded audio in a
 loop. There are no effects yet.
 
-- [docs/roadmap.md](docs/roadmap.md): the plan as it stands and the
-  decisions that shape it.
 - [docs/decisions.md](docs/decisions.md): how the engine reached its
   shape, written once as of November 2026.
 - [docs/style.md](docs/style.md): how a module is laid out.

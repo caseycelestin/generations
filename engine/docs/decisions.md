@@ -3,7 +3,7 @@
 A one-time look back over how the engine reached its shape, written
 2026-11-19 at `main` 7c8c367 (PR #93), when steps 1–7 and mixing were done
 and planning turned to timing and sequencing. It is not kept up to date:
-the roadmap holds what stands now, and git holds the detail.
+the engine's README holds what stands now, and git holds the detail.
 
 ## What the shape came from
 
