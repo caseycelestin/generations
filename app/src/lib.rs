@@ -79,12 +79,18 @@ pub fn create() -> Created {
         ..
     } = engine::create(config);
     let audio = control.audio();
-    let tracks = (0..config.audio.count)
-        .map(|index| {
-            let place = audio.get(index).expect("one place for each track");
-            TrackEntry::new(place.id())
-        })
+    let places: Vec<_> = (0..config.audio.count)
+        .map(|index| audio.get(index).expect("one place for each track").id())
         .collect();
+    // Each pattern track plays the app's track at the same index.
+    let mut pattern = control.patterns().get(0).expect("the one pattern");
+    for (index, &place) in places.iter().enumerate() {
+        let track = pattern
+            .track(index)
+            .expect("a pattern track for each track");
+        track.set_audio(place);
+    }
+    let tracks = places.into_iter().map(TrackEntry::new).collect();
     Created {
         app: App { control, tracks },
         renderer,
