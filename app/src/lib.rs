@@ -17,6 +17,9 @@ pub use track::{Audio, LoadError, PlayError, ReadError, Track, read};
 
 use track::TrackEntry;
 
+/// The steps in the pattern: 128 bars of 8th notes, 4:16 at 120 BPM.
+pub const STEPS: usize = 1024;
+
 /// What [`create`] makes, each part for the thread that owns it.
 #[derive(Debug)]
 pub struct Created {
@@ -57,10 +60,9 @@ impl App {
 /// ```
 pub fn create() -> Created {
     let mut config = engine::Config::default();
-    // One pattern of 128 bars of 8th notes, 4:16 at 120 BPM, seen 8 steps
-    // at a time on the 8 buttons: a track for each of the app's tracks, one
-    // note to a step.
-    let steps = 1024;
+    // One pattern of `STEPS` 8th notes: a track for each of the app's
+    // tracks, one note to a step.
+    let steps = STEPS;
     let tracks = config.audio.count;
     config.patterns = engine::PatternsConfig {
         step_length: engine::TickCount(engine::PPQN as u32 / 2),

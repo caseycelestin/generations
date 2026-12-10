@@ -36,6 +36,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// The columns the window shows, one for each of the app's tracks.
 const TRACKS: usize = 8;
 
+/// The steps one page shows, one to each button at the foot of a column:
+/// a bar of 8th notes.
+const PAGE: usize = 8;
+
+/// The pages the pattern's steps fill.
+const PAGES: usize = app::STEPS / PAGE;
+
 /// The window's state, drawn again on every repaint.
 struct Desktop {
     app: app::App,
@@ -50,6 +57,10 @@ struct Desktop {
     /// The track the screen shows, chosen by the button at the foot of its
     /// column.
     selected: usize,
+    /// What the buttons at the foot of the columns do.
+    mode: Mode,
+    /// The page of steps the buttons show, counted from 0.
+    page: usize,
     /// Which transport button is lit, kept here since the clock cannot be
     /// asked.
     transport: Transport,
@@ -59,6 +70,16 @@ struct Desktop {
     /// The file dialog that is open or the read that follows it, if there
     /// is one.
     picking: Option<Picking>,
+}
+
+/// What the buttons at the foot of the columns do, switched by the mode
+/// button, as one row of buttons on hardware does two jobs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Each selects its column's track for the screen.
+    Tracks,
+    /// Each is a step of the selected track.
+    Steps,
 }
 
 /// Where the transport was last sent; the button for it is lit.
@@ -102,6 +123,8 @@ impl Desktop {
             statuses: Default::default(),
             levels: [1.0; TRACKS],
             selected: 0,
+            mode: Mode::Tracks,
+            page: 0,
             transport: Transport::Stopped,
             // The tempo the clock starts at.
             bpm: 120.0,
@@ -123,6 +146,10 @@ impl Desktop {
             ui.set_width(ui.available_width());
             let index = self.selected;
             ui.heading(format!("Track {}", index + 1));
+            if self.mode == Mode::Steps {
+                ui.strong("Step edit");
+                ui.label(format!("Bar {} of {PAGES}", self.page + 1));
+            }
             let name = self.files[index].as_deref().and_then(Path::file_name);
             if self.reading(index) {
                 ui.horizontal(|ui| {
@@ -140,6 +167,30 @@ impl Desktop {
             let ctx = ui.ctx().clone();
             self.pick(self.selected, &ctx);
         }
+        // Lit while the buttons are steps.
+        let steps = self.mode == Mode::Steps;
+        if ui.add(egui::Button::new("Steps").selected(steps)).clicked() {
+            self.mode = if steps { Mode::Tracks } else { Mode::Steps };
+        }
+        // The page buttons, for steps only.
+        ui.add_enabled_ui(steps, |ui| {
+            ui.horizontal(|ui| {
+                let first = self.page == 0;
+                if ui
+                    .add_enabled(!first, egui::Button::new("Prev bar"))
+                    .clicked()
+                {
+                    self.page -= 1;
+                }
+                let last = self.page + 1 == PAGES;
+                if ui
+                    .add_enabled(!last, egui::Button::new("Next bar"))
+                    .clicked()
+                {
+                    self.page += 1;
+                }
+            });
+        });
         // Bottom up, so the buttons sit at the foot and the tempo above them.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             let clock = self.app.clock();
@@ -330,15 +381,22 @@ impl eframe::App for Desktop {
                 for (index, ui) in columns.iter_mut().enumerate() {
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                         let side = ui.available_width();
-                        let select = egui::Button::new("")
-                            .selected(self.selected == index)
+                        // Lit for the selected track; as steps, unlit until a step
+                        // can be read.
+                        let lit = self.mode == Mode::Tracks && self.selected == index;
+                        let button = egui::Button::new("")
+                            .selected(lit)
                             .min_size(egui::vec2(side, side));
-                        let select = ui.add(select);
+                        let button = ui.add(button);
                         // Takes as it goes down, as a hardware button does, not on the
                         // release a click waits for.
                         let pressed = ui.input(|input| input.pointer.any_pressed());
-                        if pressed && select.is_pointer_button_down_on() {
-                            self.selected = index;
+                        if pressed && button.is_pointer_button_down_on() {
+                            match self.mode {
+                                Mode::Tracks => self.selected = index,
+                                // Nothing yet: the app cannot set a step.
+                                Mode::Steps => {}
+                            }
                         }
                         // Bottom up, so what is added after the button sits above it.
                         // Placed by hand: a vertical slider lays itself out from the left edge.
