@@ -61,6 +61,9 @@ struct Desktop {
     mode: Mode,
     /// The page of steps the buttons show, counted from 0.
     page: usize,
+    /// Which steps of each track hold a note, kept here since the pattern
+    /// cannot be asked.
+    notes: Box<[[bool; app::STEPS]]>,
     /// Which transport button is lit, kept here since the clock cannot be
     /// asked.
     transport: Transport,
@@ -125,6 +128,7 @@ impl Desktop {
             selected: 0,
             mode: Mode::Tracks,
             page: 0,
+            notes: vec![[false; app::STEPS]; TRACKS].into_boxed_slice(),
             transport: Transport::Stopped,
             // The tempo the clock starts at.
             bpm: 120.0,
@@ -310,6 +314,22 @@ impl Desktop {
         }
     }
 
+    /// Sets the selected track's `step` if it is empty, or clears it.
+    fn toggle_step(&mut self, step: usize) {
+        let index = self.selected;
+        let mut track = self
+            .app
+            .track(index)
+            .expect("the app has a track for each column");
+        let note = &mut self.notes[index][step];
+        if *note {
+            track.clear_step(step);
+        } else {
+            track.set_step(step);
+        }
+        *note = !*note;
+    }
+
     fn set_level(&mut self, index: usize) {
         let mut track = self
             .app
@@ -381,9 +401,13 @@ impl eframe::App for Desktop {
                 for (index, ui) in columns.iter_mut().enumerate() {
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                         let side = ui.available_width();
-                        // Lit for the selected track; as steps, unlit until a step
-                        // can be read.
-                        let lit = self.mode == Mode::Tracks && self.selected == index;
+                        // Lit for the selected track, or as steps for a step holding a
+                        // note.
+                        let step = self.page * PAGE + index;
+                        let lit = match self.mode {
+                            Mode::Tracks => self.selected == index,
+                            Mode::Steps => self.notes[self.selected][step],
+                        };
                         let button = egui::Button::new("")
                             .selected(lit)
                             .min_size(egui::vec2(side, side));
@@ -394,8 +418,7 @@ impl eframe::App for Desktop {
                         if pressed && button.is_pointer_button_down_on() {
                             match self.mode {
                                 Mode::Tracks => self.selected = index,
-                                // Nothing yet: the app cannot set a step.
-                                Mode::Steps => {}
+                                Mode::Steps => self.toggle_step(step),
                             }
                         }
                         // Bottom up, so what is added after the button sits above it.

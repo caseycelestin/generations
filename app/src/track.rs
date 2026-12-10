@@ -1,5 +1,6 @@
 //! A track: one audio source, and what the engine does for it.
 
+use std::num::NonZeroU8;
 use std::path::Path;
 
 use engine::{AudioPlaceId, ChannelLayout, Control, VoiceError};
@@ -133,6 +134,50 @@ impl<'a> Track<'a> {
             .expect("an id names a place that exists");
         place.play()?;
         Ok(())
+    }
+
+    /// Puts a note at full velocity on `step` of this track in the
+    /// pattern, played each time the clock passes it; one already there
+    /// stays. Steps count from 0 to [`STEPS`](crate::STEPS); one past the
+    /// last panics.
+    ///
+    /// ```no_run
+    /// let app::Created { mut app, .. } = app::create();
+    /// let mut track = app.track(0).expect("the first of 8 tracks");
+    /// // A note on every beat of the first bar.
+    /// for step in [0, 2, 4, 6] {
+    ///     track.set_step(step);
+    /// }
+    /// track.clear_step(6);
+    /// ```
+    pub fn set_step(&mut self, step: usize) {
+        let index = self.pattern_track();
+        let mut pattern = self.control.patterns().get(0).expect("the one pattern");
+        let mut track = pattern
+            .track(index)
+            .expect("a pattern track for each track");
+        let mut cell = track.cell(step, 0).expect("a step below STEPS");
+        cell.set(NonZeroU8::MAX)
+            .expect("create sizes the pool to hold a note on every step");
+    }
+
+    /// Takes the note off `step`, if one is there. Past the last step
+    /// there is nothing to take.
+    pub fn clear_step(&mut self, step: usize) {
+        let index = self.pattern_track();
+        let mut pattern = self.control.patterns().get(0).expect("the one pattern");
+        let mut track = pattern
+            .track(index)
+            .expect("a pattern track for each track");
+        if let Some(mut cell) = track.cell(step, 0) {
+            cell.clear();
+        }
+    }
+
+    /// `create` points the pattern track at each index at the place with
+    /// the same index.
+    fn pattern_track(&self) -> usize {
+        self.entry.place.index()
     }
 }
 
