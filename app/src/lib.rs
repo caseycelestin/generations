@@ -114,4 +114,61 @@ mod tests {
         assert!(app.track(places - 1).is_some());
         assert!(app.track(places).is_none());
     }
+
+    /// A one-frame file on track 0 with a note on steps 0 and 1, at 120
+    /// BPM: an 8th note is 12,000 frames.
+    fn two_steps() -> (App, engine::Renderer, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::testing::float_wav(&dir, 48_000, 1, &[0.5]);
+        let Created { mut app, renderer } = create();
+        let mut track = app.track(0).unwrap();
+        track.load(read(&path).unwrap()).unwrap();
+        track.set_step(0);
+        track.set_step(1);
+        app.clock().set_tempo(120.0);
+        (app, renderer, dir)
+    }
+
+    /// The frames of `out` that sound.
+    fn sounding(out: &[f32]) -> Vec<usize> {
+        let frames = out.chunks(2).enumerate();
+        frames
+            .filter(|(_, frame)| frame[0] != 0.0)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    #[test]
+    fn a_started_clock_plays_each_step_on_its_8th_note() {
+        let (app, mut renderer, _dir) = two_steps();
+        app.clock().start();
+
+        let mut out = vec![0.0; 12_001 * 2];
+        renderer.render(&[], &mut out);
+        assert_eq!(sounding(&out), vec![0, 12_000]);
+    }
+
+    #[test]
+    fn a_clock_that_is_not_started_plays_no_steps() {
+        let (_app, mut renderer, _dir) = two_steps();
+
+        let mut out = vec![0.0; 12_001 * 2];
+        renderer.render(&[], &mut out);
+        assert!(sounding(&out).is_empty());
+    }
+
+    #[test]
+    fn a_stopped_clock_starts_again_from_step_0() {
+        let (app, mut renderer, _dir) = two_steps();
+        let clock = app.clock();
+        clock.start();
+        renderer.render(&[], &mut vec![0.0; 6_000 * 2]);
+        clock.stop();
+        renderer.render(&[], &mut [0.0; 2]);
+        clock.start();
+
+        let mut out = vec![0.0; 12_001 * 2];
+        renderer.render(&[], &mut out);
+        assert_eq!(sounding(&out), vec![0, 12_000]);
+    }
 }
