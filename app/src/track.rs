@@ -1,5 +1,6 @@
 //! A track: one audio source, and what the engine does for it.
 
+use std::num::NonZeroU8;
 use std::path::Path;
 
 use engine::{AudioPlaceId, ChannelLayout, Control, VoiceError};
@@ -133,6 +134,50 @@ impl<'a> Track<'a> {
             .expect("an id names a place that exists");
         place.play()?;
         Ok(())
+    }
+
+    /// Puts a note at full velocity on `step` of this track in the
+    /// pattern, played each time the clock passes it; one already there
+    /// stays. Steps count from 0 to [`STEPS`](crate::STEPS); one past the
+    /// last panics.
+    ///
+    /// ```no_run
+    /// let app::Created { mut app, .. } = app::create();
+    /// let mut track = app.track(0).expect("the first of 8 tracks");
+    /// // A note on every beat of the first bar.
+    /// for step in [0, 2, 4, 6] {
+    ///     track.set_step(step);
+    /// }
+    /// track.clear_step(6);
+    /// ```
+    pub fn set_step(&mut self, step: usize) {
+        let index = self.pattern_track();
+        let mut pattern = self.control.patterns().get(0).expect("the one pattern");
+        let mut track = pattern
+            .track(index)
+            .expect("a pattern track for each track");
+        let mut cell = track.cell(step, 0).expect("a step below STEPS");
+        cell.set(NonZeroU8::MAX)
+            .expect("create sizes the pool to hold a note on every step");
+    }
+
+    /// Takes the note off `step`, if one is there. Past the last step
+    /// there is nothing to take.
+    pub fn clear_step(&mut self, step: usize) {
+        let index = self.pattern_track();
+        let mut pattern = self.control.patterns().get(0).expect("the one pattern");
+        let mut track = pattern
+            .track(index)
+            .expect("a pattern track for each track");
+        if let Some(mut cell) = track.cell(step, 0) {
+            cell.clear();
+        }
+    }
+
+    /// `create` points the pattern track at each index at the place with
+    /// the same index.
+    fn pattern_track(&self) -> usize {
+        self.entry.place.index()
     }
 }
 
@@ -307,5 +352,104 @@ mod tests {
         }
         let refused = track.load(read(&path).unwrap()).unwrap_err();
         assert!(matches!(refused, LoadError::QueueFull));
+    }
+
+    /// The frames of `out` that sound, from a clock started at 120 BPM:
+    /// an 8th-note step is 12,000 frames.
+    fn played(app: &mut crate::App, renderer: &mut engine::Renderer, frames: usize) -> Vec<usize> {
+        app.clock().set_tempo(120.0);
+        app.clock().start();
+        let mut out = vec![0.0; frames * 2];
+        renderer.render(&[], &mut out);
+        let frames = out.chunks(2).enumerate();
+        frames
+            .filter(|(_, frame)| frame[0] != 0.0)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    #[test]
+    fn a_set_step_plays_the_tracks_audio_on_that_step() {
+        let dir = tempdir().unwrap();
+        let path = float_wav(&dir, 48_000, 1, &[0.5]);
+        let Created {
+            mut app,
+            mut renderer,
+        } = create();
+        let mut track = app.track(0).unwrap();
+        track.load(read(&path).unwrap()).unwrap();
+        track.set_step(2);
+
+        assert_eq!(played(&mut app, &mut renderer, 24_001), vec![24_000]);
+    }
+
+    #[test]
+    fn a_cleared_step_plays_nothing() {
+        let dir = tempdir().unwrap();
+        let path = float_wav(&dir, 48_000, 1, &[0.5]);
+        let Created {
+            mut app,
+            mut renderer,
+        } = create();
+        let mut track = app.track(0).unwrap();
+        track.load(read(&path).unwrap()).unwrap();
+        track.set_step(0);
+        track.set_step(1);
+        track.clear_step(0);
+
+        assert_eq!(played(&mut app, &mut renderer, 12_001), vec![12_000]);
+    }
+
+    #[test]
+    fn a_step_set_twice_plays_once() {
+        let dir = tempdir().unwrap();
+        let path = float_wav(&dir, 48_000, 1, &[0.5]);
+        let Created {
+            mut app,
+            mut renderer,
+        } = create();
+        let mut track = app.track(0).unwrap();
+        track.load(read(&path).unwrap()).unwrap();
+        track.set_step(0);
+        track.set_step(0);
+
+        let mut out = vec![0.0; 2];
+        app.clock().start();
+        renderer.render(&[], &mut out);
+        // Full velocity, so a second note would double it.
+        assert_eq!(out, vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn each_tracks_steps_play_its_own_audio() {
+        let dir = tempdir().unwrap();
+        let Created {
+            mut app,
+            mut renderer,
+        } = create();
+        let first = float_wav(&dir, 48_000, 1, &[0.5]);
+        app.track(0).unwrap().load(read(&first).unwrap()).unwrap();
+        let second = float_wav(&dir, 48_000, 1, &[-0.25]);
+        let mut track = app.track(1).unwrap();
+        track.load(read(&second).unwrap()).unwrap();
+        track.set_step(0);
+
+        let mut out = vec![0.0; 2];
+        app.clock().start();
+        renderer.render(&[], &mut out);
+        assert_eq!(out, vec![-0.25, -0.25]);
+    }
+
+    #[test]
+    fn clearing_a_step_past_the_last_does_nothing() {
+        let Created { mut app, .. } = create();
+        app.track(0).unwrap().clear_step(crate::STEPS);
+    }
+
+    #[test]
+    #[should_panic]
+    fn setting_a_step_past_the_last_panics() {
+        let Created { mut app, .. } = create();
+        app.track(0).unwrap().set_step(crate::STEPS);
     }
 }
