@@ -4,6 +4,7 @@ use std::num::NonZeroU8;
 
 use self::playhead::Playhead;
 use crate::audio::buffer::AudioBuffer;
+use crate::audio::events::StartedBy;
 use crate::format::{FrameCount, FramePos, StereoSample};
 use crate::math::add;
 
@@ -22,8 +23,8 @@ pub(super) struct PlaceSettings {
 /// A sounding voice, on the audio thread only; a free slot holds none.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Voice {
-    /// Its id's number, which a stop must match.
-    pub(super) number: u32,
+    /// Which a stop must match.
+    pub(super) started_by: StartedBy,
     /// From the renderer's own count, so the lowest is the oldest to
     /// steal.
     pub(super) started: u64,
@@ -38,14 +39,14 @@ impl Voice {
     /// Sounds from `start` in its audio, `offset` frames into the next
     /// block.
     pub(super) fn new(
-        number: u32,
+        started_by: StartedBy,
         started: u64,
         start: FramePos,
         offset: FramePos,
         velocity: NonZeroU8,
     ) -> Self {
         Self {
-            number,
+            started_by,
             started,
             playhead: Playhead::new(start),
             wait: offset - FramePos(0),

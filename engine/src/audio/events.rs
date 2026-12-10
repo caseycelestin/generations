@@ -22,13 +22,20 @@ pub(super) fn create(queue_length: usize) -> (EventSender, EventReceiver) {
     (sender, receiver)
 }
 
+/// Who started a voice, so a stop can find the voices it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartedBy {
+    /// A play the control side sent, by its message number.
+    Control(u32),
+    Sequencer,
+}
+
 /// One voice to start.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Play {
     /// The place to play.
     pub(crate) place: usize,
-    /// 0 for a voice no id names, so no stop matches it.
-    pub(crate) number: u32,
+    pub(crate) started_by: StartedBy,
     /// From the block's first frame.
     pub(crate) offset: FramePos,
     pub(crate) velocity: NonZeroU8,
@@ -47,8 +54,8 @@ pub(crate) enum Event {
 #[derive(Debug)]
 pub(super) struct EventSender {
     events: Producer<Event>,
-    /// The last play's number, 0 before any, so no id is 0. One count for
-    /// every place, so a stop sent to the wrong place matches nothing.
+    /// The last play's number, 0 before any. One count for every place,
+    /// so a stop sent to the wrong place matches nothing.
     played: u32,
 }
 
@@ -56,12 +63,11 @@ impl EventSender {
     /// Asks for a voice of `place` from the renderer's next block, and
     /// names it.
     pub(super) fn play(&mut self, place: usize) -> Result<VoiceId, VoiceError> {
-        // Past `u32::MAX` it starts again at 1, since 0 is never an id.
-        let number = self.played.wrapping_add(1).max(1);
+        let number = self.played.wrapping_add(1);
         // Played now: from the block's first frame, at full velocity.
         let event = Event::Play(Play {
             place,
-            number,
+            started_by: StartedBy::Control(number),
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
         });

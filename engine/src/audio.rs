@@ -314,6 +314,13 @@ impl Audio {
         }
     }
 
+    /// Ends every voice the sequencer started, in every place.
+    pub(crate) fn stop_sequencer_voices(&mut self) {
+        for place in self.places.iter_mut() {
+            place.stop_sequencer_voices();
+        }
+    }
+
     /// Adds every place's sounding voices into `out`, after `receive`.
     /// `scratch` is each voice's working space in turn, as long as
     /// `out` at least.

@@ -54,12 +54,14 @@ impl ClockHandle {
         self.state.set_running(true);
     }
 
+    /// The notes the pattern started end at the renderer's next block.
     pub fn pause(&self) {
         self.state.set_running(false);
     }
 
     /// Back to tick 0 at the renderer's next block, even if a `start`
-    /// comes before it.
+    /// comes before it. The notes the pattern started end there, as on a
+    /// pause.
     pub fn stop(&self) {
         // The pause first, so a renderer that takes the reset is paused too.
         self.state.set_running(false);

@@ -67,7 +67,7 @@ pub(crate) mod realtime {
     use std::sync::Arc;
 
     use super::SequencerState;
-    use crate::audio::events::{Event, Play};
+    use crate::audio::events::{Event, Play, StartedBy};
     use crate::clock::TickRange;
     use crate::pattern::realtime::Patterns;
     use crate::time::TickPos;
@@ -122,8 +122,7 @@ pub(crate) mod realtime {
                         pattern.notes_on(step).map(move |note| {
                             Event::Play(Play {
                                 place: note.place,
-                                // No id names a sequenced note.
-                                number: 0,
+                                started_by: StartedBy::Sequencer,
                                 offset,
                                 velocity: note.velocity,
                             })
