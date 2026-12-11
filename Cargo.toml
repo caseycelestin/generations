@@ -1,3 +1,7 @@
 [workspace]
 members = ["engine", "app", "desktop"]
 resolver = "3"
+exclude = ["vendor/cpal"]
+
+[patch."https://github.com/RustAudio/cpal"]
+cpal = { path = "vendor/cpal" }

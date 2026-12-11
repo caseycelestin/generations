@@ -50,7 +50,9 @@ prints yet. The workspace has three packages:
 - **Nothing is settled by having been written.** A step is designed from
   its decision, and existing code changes to fit.
 - **cpal is pinned to a master commit** for duplex streams, in the
-  desktop app and the engine's examples, until 0.19 ships.
+  desktop app and the engine's examples, until 0.19 ships. A copy with
+  one local fix is in `vendor/cpal`, until upstream fixes it: see
+  `vendor/cpal/PATCHED.md`.
 
 ## License
 
