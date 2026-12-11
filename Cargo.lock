@@ -765,7 +765,7 @@ dependencies = [
 [[package]]
 name = "cpal"
 version = "0.19.0"
-source = "git+https://github.com/RustAudio/cpal?rev=40ff3adea81757326debba6b2befb747a6699d50#40ff3adea81757326debba6b2befb747a6699d50"
+source = "git+https://github.com/caseycelestin/cpal?rev=0d03e7261f9c1481ecfac4a7008e4bb2a68ab08a#0d03e7261f9c1481ecfac4a7008e4bb2a68ab08a"
 dependencies = [
  "alsa",
  "block2 0.6.2",

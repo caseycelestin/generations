@@ -1,3 +1,8 @@
 [workspace]
 members = ["engine", "app", "desktop"]
 resolver = "3"
+
+# A fix for the ALSA duplex busy-poll, on the pinned commit; drop it once
+# upstream has one.
+[patch."https://github.com/RustAudio/cpal"]
+cpal = { git = "https://github.com/caseycelestin/cpal", rev = "0d03e7261f9c1481ecfac4a7008e4bb2a68ab08a" }
