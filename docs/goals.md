@@ -1,9 +1,7 @@
 # Goals
 
 What the generations project is meant to do on top of the engine. None of
-it is built or planned yet; it is kept so it is not forgotten. The
-engine's own plan is in
-[engine/docs/roadmap.md](../engine/docs/roadmap.md).
+it is built or planned yet; it is kept so it is not forgotten.
 
 ## Printing
 

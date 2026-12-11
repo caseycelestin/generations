@@ -46,7 +46,7 @@
 //!
 //! [`create`] for what a caller does;
 //! `examples/` for the engine on a device;
-//! `docs/roadmap.md` for the plan and the decisions behind it.
+//! `README.md` for what shapes it.
 
 mod audio;
 mod clock;

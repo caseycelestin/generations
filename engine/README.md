@@ -20,6 +20,16 @@ portable recorder could each sit on it.
   crate has no audio dependency, and the same call runs offline.
 - **Time is counted in frames.** The clock and the sequencer run on the
   audio thread, so a sequenced step lands on its sample.
+- **One format: 48 kHz `f32`,** in memory and on the render path, mixed
+  to stereo. An `i16` build waits until hardware needs one.
+- **Shared state is atomics with one writer;** what happens is an event
+  on a ring. A buffer is moved between the sides, never shared, and freed
+  on the control side.
+- **A step sequencer, one pattern at a time.** Notes sit on steps, not
+  at free ticks, and patterns are switched, not layered.
+- **The instrument is the caller's.** Pads, tracks and timing arithmetic
+  are built by the caller over places and voices; the engine reports no
+  timing.
 
 ## Status
 
@@ -29,8 +39,6 @@ out, and records the main out or any input to a stream the caller
 drains. A clock and a step sequencer play patterns of loaded audio in a
 loop. There are no effects yet.
 
-- [docs/roadmap.md](docs/roadmap.md): the plan as it stands and the
-  decisions that shape it.
 - [docs/decisions.md](docs/decisions.md): how the engine reached its
   shape, written once as of November 2026.
 - [docs/style.md](docs/style.md): how a module is laid out.
