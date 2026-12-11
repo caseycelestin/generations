@@ -396,6 +396,13 @@ impl eframe::App for Desktop {
             .resizable(false)
             .exact_size(260.0)
             .show(ui, |ui| self.side(ui));
+        // Redrawn every frame while playing, so the step light keeps up:
+        // egui otherwise draws only on input.
+        if self.transport == Transport::Playing {
+            ui.ctx().request_repaint();
+        }
+        // Held while paused; none while stopped.
+        let playing_step = (self.transport != Transport::Stopped).then(|| self.app.playing_step());
         egui::CentralPanel::default().show(ui, |ui| {
             ui.columns(TRACKS, |columns| {
                 for (index, ui) in columns.iter_mut().enumerate() {
@@ -412,6 +419,17 @@ impl eframe::App for Desktop {
                             .selected(lit)
                             .min_size(egui::vec2(side, side));
                         let button = ui.add(button);
+                        // A ring, so it shows over a button lit for a note.
+                        if self.mode == Mode::Steps && playing_step == Some(step) {
+                            let corner = ui.visuals().widgets.inactive.corner_radius;
+                            let ring = egui::Stroke::new(3.0, egui::Color32::from_rgb(255, 170, 0));
+                            ui.painter().rect_stroke(
+                                button.rect,
+                                corner,
+                                ring,
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         // Takes as it goes down, as a hardware button does, not on the
                         // release a click waits for.
                         let pressed = ui.input(|input| input.pointer.any_pressed());
