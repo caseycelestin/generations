@@ -17,8 +17,11 @@ pub use track::{Audio, LoadError, PlayError, ReadError, Track, read};
 
 use track::TrackEntry;
 
-/// The steps in the pattern: 128 bars of 8th notes, 4:16 at 120 BPM.
-pub const STEPS: usize = 1024;
+/// The steps in the pattern: one bar of 8th notes, looped.
+pub const STEPS: usize = 8;
+
+/// An 8th note.
+const STEP_LENGTH: engine::TickCount = engine::TickCount(engine::PPQN as u32 / 2);
 
 /// What [`create`] makes, each part for the thread that owns it.
 #[derive(Debug)]
@@ -48,6 +51,20 @@ impl App {
     pub fn clock(&self) -> &engine::ClockHandle {
         self.control.clock()
     }
+
+    /// The step the clock is on, counted from 0 and back to 0 past the
+    /// last, as the pattern loops; 0 from a stop, and held while paused.
+    ///
+    /// ```
+    /// let app::Created { app, mut renderer } = app::create();
+    /// app.clock().start();
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// assert_eq!(app.playing_step(), 0);
+    /// ```
+    pub fn playing_step(&self) -> usize {
+        let steps_from_zero = self.clock().position() / STEP_LENGTH;
+        steps_from_zero as usize % STEPS
+    }
 }
 
 /// ```
@@ -65,7 +82,7 @@ pub fn create() -> Created {
     let steps = STEPS;
     let tracks = config.audio.count;
     config.patterns = engine::PatternsConfig {
-        step_length: engine::TickCount(engine::PPQN as u32 / 2),
+        step_length: STEP_LENGTH,
         count: 1,
         tracks,
         steps,
