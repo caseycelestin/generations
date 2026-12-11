@@ -116,6 +116,8 @@ impl Clock {
         if self.state.take_reset() {
             self.tempo_start = 0.0;
             self.frames_at_tempo = FrameCount(0);
+            // Stored here, as a stopped clock returns before the store below.
+            self.state.set_position(TickPos(0));
         }
         if !self.state.running() {
             return None;
@@ -130,12 +132,16 @@ impl Clock {
         let start = self.position();
         self.frames_at_tempo += length;
         let end = self.position();
-        Some(TickRange {
+        let range = TickRange {
             start,
             end,
             frames: length,
             bpm,
-        })
+        };
+        // The first tick, not the end: the block is heard after the
+        // device's latency, so its start is nearer what is sounding.
+        self.state.set_position(range.first_tick());
+        Some(range)
     }
 
     fn position(&self) -> f64 {
