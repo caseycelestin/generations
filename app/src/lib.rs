@@ -188,4 +188,19 @@ mod tests {
         renderer.render(&[], &mut out);
         assert_eq!(sounding(&out), vec![0, 12_000]);
     }
+
+    #[test]
+    fn the_playing_step_goes_back_to_0_past_the_last() {
+        let Created { app, mut renderer } = create();
+        let clock = app.clock();
+        clock.set_tempo(120.0);
+        clock.start();
+        // At 120 BPM an 8th note is 12,000 frames, so the second block
+        // starts on the last step and the third on the bar after.
+        renderer.render(&[], &mut vec![0.0; 7 * 12_000 * 2]);
+        renderer.render(&[], &mut vec![0.0; 12_000 * 2]);
+        assert_eq!(app.playing_step(), STEPS - 1);
+        renderer.render(&[], &mut [0.0; 2]);
+        assert_eq!(app.playing_step(), 0);
+    }
 }

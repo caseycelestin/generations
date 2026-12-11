@@ -379,4 +379,39 @@ mod tests {
             assert_eq!(control.state.tempo(), MAX_BPM, "{bpm}");
         }
     }
+
+    #[test]
+    fn the_position_is_the_first_tick_of_the_last_block() {
+        let (control, mut clock) = create();
+        assert_eq!(control.position(), TickPos(0));
+        control.start();
+        let first = clock.advance(FrameCount(512)).unwrap();
+        assert_eq!(control.position(), first.first_tick());
+        let second = clock.advance(FrameCount(512)).unwrap();
+        assert_eq!(control.position(), second.first_tick());
+        assert!(second.first_tick() > first.first_tick());
+    }
+
+    #[test]
+    fn a_pause_holds_the_position() {
+        let (control, mut clock) = create();
+        control.start();
+        clock.advance(FrameCount(512)).unwrap();
+        let last = clock.advance(FrameCount(512)).unwrap();
+        control.pause();
+        assert!(clock.advance(FrameCount(512)).is_none());
+        assert_eq!(control.position(), last.first_tick());
+    }
+
+    #[test]
+    fn a_stop_puts_the_position_back_to_zero_without_a_start() {
+        let (control, mut clock) = create();
+        control.start();
+        clock.advance(FrameCount(512)).unwrap();
+        clock.advance(FrameCount(512)).unwrap();
+        assert_ne!(control.position(), TickPos(0));
+        control.stop();
+        assert!(clock.advance(FrameCount(512)).is_none());
+        assert_eq!(control.position(), TickPos(0));
+    }
 }
