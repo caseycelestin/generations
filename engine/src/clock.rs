@@ -79,6 +79,26 @@ impl ClockHandle {
         };
         self.state.set_tempo(bpm);
     }
+
+    /// The first tick of the renderer's last block, or 0 from a stop;
+    /// unchanged while paused.
+    ///
+    /// ```no_run
+    /// let engine::Created {
+    ///     control,
+    ///     mut renderer,
+    ///     ..
+    /// } = engine::create(engine::Config::default());
+    /// let clock = control.clock();
+    /// clock.start();
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// // The second block's first tick: 512 frames at 120 BPM.
+    /// assert_eq!(clock.position(), engine::TickPos(21));
+    /// ```
+    pub fn position(&self) -> TickPos {
+        self.state.position()
+    }
 }
 
 /// The audio thread's: where the clock is, moved on once a block.
