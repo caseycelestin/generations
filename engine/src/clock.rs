@@ -79,6 +79,26 @@ impl ClockHandle {
         };
         self.state.set_tempo(bpm);
     }
+
+    /// The first tick of the renderer's last block, or 0 from a stop;
+    /// unchanged while paused.
+    ///
+    /// ```no_run
+    /// let engine::Created {
+    ///     control,
+    ///     mut renderer,
+    ///     ..
+    /// } = engine::create(engine::Config::default());
+    /// let clock = control.clock();
+    /// clock.start();
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// // The second block's first tick: 512 frames at 120 BPM.
+    /// assert_eq!(clock.position(), engine::TickPos(21));
+    /// ```
+    pub fn position(&self) -> TickPos {
+        self.state.position()
+    }
 }
 
 /// The audio thread's: where the clock is, moved on once a block.
@@ -116,6 +136,8 @@ impl Clock {
         if self.state.take_reset() {
             self.tempo_start = 0.0;
             self.frames_at_tempo = FrameCount(0);
+            // Stored here, as a stopped clock returns before the store below.
+            self.state.set_position(TickPos(0));
         }
         if !self.state.running() {
             return None;
@@ -130,12 +152,16 @@ impl Clock {
         let start = self.position();
         self.frames_at_tempo += length;
         let end = self.position();
-        Some(TickRange {
+        let range = TickRange {
             start,
             end,
             frames: length,
             bpm,
-        })
+        };
+        // The first tick, not the end: the block is heard after the
+        // device's latency, so its start is nearer what is sounding.
+        self.state.set_position(range.first_tick());
+        Some(range)
     }
 
     fn position(&self) -> f64 {
@@ -352,5 +378,40 @@ mod tests {
             control.set_tempo(bpm);
             assert_eq!(control.state.tempo(), MAX_BPM, "{bpm}");
         }
+    }
+
+    #[test]
+    fn the_position_is_the_first_tick_of_the_last_block() {
+        let (control, mut clock) = create();
+        assert_eq!(control.position(), TickPos(0));
+        control.start();
+        let first = clock.advance(FrameCount(512)).unwrap();
+        assert_eq!(control.position(), first.first_tick());
+        let second = clock.advance(FrameCount(512)).unwrap();
+        assert_eq!(control.position(), second.first_tick());
+        assert!(second.first_tick() > first.first_tick());
+    }
+
+    #[test]
+    fn a_pause_holds_the_position() {
+        let (control, mut clock) = create();
+        control.start();
+        clock.advance(FrameCount(512)).unwrap();
+        let last = clock.advance(FrameCount(512)).unwrap();
+        control.pause();
+        assert!(clock.advance(FrameCount(512)).is_none());
+        assert_eq!(control.position(), last.first_tick());
+    }
+
+    #[test]
+    fn a_stop_puts_the_position_back_to_zero_without_a_start() {
+        let (control, mut clock) = create();
+        control.start();
+        clock.advance(FrameCount(512)).unwrap();
+        clock.advance(FrameCount(512)).unwrap();
+        assert_ne!(control.position(), TickPos(0));
+        control.stop();
+        assert!(clock.advance(FrameCount(512)).is_none());
+        assert_eq!(control.position(), TickPos(0));
     }
 }
