@@ -25,20 +25,20 @@ pub(super) struct AudioPlaceState {
     scheduled: Box<[ScheduledPlayState]>,
 }
 
-impl Default for AudioPlaceState {
-    /// Not derived: a level of zero bits would be silence.
-    fn default() -> Self {
+impl AudioPlaceState {
+    /// With `scheduled_count` slots, each empty.
+    pub(super) fn new(scheduled_count: usize) -> Self {
         Self {
             start: AtomicUsize::new(0),
             end: AtomicUsize::new(0),
             looping: AtomicBool::new(false),
             level: AtomicU32::new(1.0_f32.to_bits()),
-            scheduled: Box::default(),
+            scheduled: (0..scheduled_count)
+                .map(|_| ScheduledPlayState::default())
+                .collect(),
         }
     }
-}
 
-impl AudioPlaceState {
     // Relaxed throughout: each value is a whole change on its own. Only the
     // control side stores.
 
@@ -75,8 +75,8 @@ impl AudioPlaceState {
     }
 }
 
-/// One scheduled-play slot of a place.
-#[derive(Debug)]
+/// One scheduled-play slot of a place; empty by default.
+#[derive(Debug, Default)]
 pub(super) struct ScheduledPlayState {
     /// The tick it plays at, as a `TickPos`'s value.
     at: AtomicU32,

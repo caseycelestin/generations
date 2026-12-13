@@ -20,8 +20,11 @@ use crate::format::{FrameCount, FramePos, StereoSample};
 pub(super) fn create(
     count: usize,
     voices_per_audio: usize,
+    scheduled_per_audio: usize,
 ) -> (Box<[AudioPlaceControl]>, Box<[AudioPlace]>) {
-    let states: Box<[Arc<AudioPlaceState>]> = (0..count).map(|_| Arc::default()).collect();
+    let states: Box<[Arc<AudioPlaceState>]> = (0..count)
+        .map(|_| Arc::new(AudioPlaceState::new(scheduled_per_audio)))
+        .collect();
     let controls = states.iter().cloned().map(AudioPlaceControl::new).collect();
     let places = states
         .into_iter()

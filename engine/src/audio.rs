@@ -24,6 +24,8 @@ pub struct AudioConfig {
     pub event_queue_length: usize,
     /// Voices each audio place has of its own. Above zero.
     pub voices_per_audio: usize,
+    /// Scheduled-play slots each audio place has of its own.
+    pub scheduled_per_audio: usize,
 }
 
 /// Small sizes for tests and examples: a little loaded audio.
@@ -34,6 +36,7 @@ impl Default for AudioConfig {
             load_queue_length: 8,
             event_queue_length: 256,
             voices_per_audio: 4,
+            scheduled_per_audio: 16,
         }
     }
 }
@@ -45,7 +48,11 @@ pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
     );
     let (load_sender, load_receiver) = loading::create(config.load_queue_length);
     let (event_sender, event_receiver) = events::create(config.event_queue_length);
-    let (controls, places) = place::create(config.count, config.voices_per_audio);
+    let (controls, places) = place::create(
+        config.count,
+        config.voices_per_audio,
+        config.scheduled_per_audio,
+    );
     let control = AudioHandle::new(load_sender, event_sender, controls);
     let realtime = Audio::new(load_receiver, event_receiver, places);
     (control, realtime)
