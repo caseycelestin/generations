@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::format::FramePos;
+use crate::time::TickPos;
 
 /// One place's settings, stored by the control side and read by the
 /// renderer each block. It starts empty: no frames, and not looping. The
@@ -20,6 +21,8 @@ pub(super) struct AudioPlaceState {
     /// A gain on every voice of the place, as an `f32`'s bits: 1.0 is the
     /// audio as loaded.
     level: AtomicU32,
+    /// Its scheduled plays, by slot index; never resized.
+    scheduled: Box<[ScheduledPlayState]>,
 }
 
 impl Default for AudioPlaceState {
@@ -30,6 +33,7 @@ impl Default for AudioPlaceState {
             end: AtomicUsize::new(0),
             looping: AtomicBool::new(false),
             level: AtomicU32::new(1.0_f32.to_bits()),
+            scheduled: Box::default(),
         }
     }
 }
@@ -68,5 +72,40 @@ impl AudioPlaceState {
 
     pub(super) fn set_level(&self, level: f32) {
         self.level.store(level.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// One scheduled-play slot of a place.
+#[derive(Debug)]
+pub(super) struct ScheduledPlayState {
+    /// The tick it plays at, as a `TickPos`'s value.
+    at: AtomicU32,
+    /// Whether the slot holds a play: stored after `at` and read before
+    /// it, so a held slot is never seen with an old tick.
+    held: AtomicBool,
+}
+
+impl ScheduledPlayState {
+    // Only the control side stores. `held` is Release on store and Acquire
+    // on load, so `at` may be Relaxed.
+
+    /// The renderer's, after `is_held`.
+    pub(super) fn at(&self) -> TickPos {
+        TickPos(self.at.load(Ordering::Relaxed))
+    }
+
+    /// The control side's, before `set_held`.
+    pub(super) fn set_at(&self, at: TickPos) {
+        self.at.store(at.0, Ordering::Relaxed);
+    }
+
+    /// The renderer's, before `at`.
+    pub(super) fn is_held(&self) -> bool {
+        self.held.load(Ordering::Acquire)
+    }
+
+    /// The control side's, after `set_at`.
+    pub(super) fn set_held(&self, held: bool) {
+        self.held.store(held, Ordering::Release);
     }
 }
