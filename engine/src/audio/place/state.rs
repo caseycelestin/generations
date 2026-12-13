@@ -1,9 +1,11 @@
 //! An audio place's state: what both sides hold of it, in atomics.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use crate::format::FramePos;
-use crate::time::TickPos;
+use std::num::NonZeroU8;
+
+use crate::time::{PPQN, TickCount, TickPos};
 
 /// One place's settings, stored by the control side and read by the
 /// renderer each block. It starts empty: no frames, and not looping. The
@@ -85,19 +87,42 @@ impl AudioPlaceState {
     }
 }
 
-/// One scheduled-play slot of a place; at tick 0 and off by default.
-#[derive(Debug, Default)]
+/// One scheduled-play slot of a place.
+#[derive(Debug)]
 pub(super) struct ScheduledPlayState {
     /// The tick it plays at, as a `TickPos`'s value.
     at: AtomicU32,
+    /// As a `NonZeroU8`'s value, so never 0.
+    velocity: AtomicU8,
+    /// Whether it plays again every `loop_length` ticks after `at`,
+    /// rather than once.
+    looping: AtomicBool,
+    /// In ticks, as a `TickCount`'s value; above zero.
+    loop_length: AtomicU32,
     /// Whether it plays: stored after `at` and read before it, so a slot
     /// switched on is seen with the tick set before it.
     active: AtomicBool,
 }
 
+impl Default for ScheduledPlayState {
+    /// At tick 0, full velocity, playing once, and off. Not derived: a
+    /// velocity or a loop length of 0 is none.
+    fn default() -> Self {
+        Self {
+            at: AtomicU32::new(0),
+            velocity: AtomicU8::new(u8::MAX),
+            looping: AtomicBool::new(false),
+            // A bar of 4/4.
+            loop_length: AtomicU32::new(4 * PPQN as u32),
+            active: AtomicBool::new(false),
+        }
+    }
+}
+
 impl ScheduledPlayState {
     // Only the control side stores; both sides read. `active` is Release
-    // on store and Acquire on load, so `at` may be Relaxed.
+    // on store and Acquire on load, so the rest may be Relaxed: each is
+    // stored before `set_active` and read after `active`.
 
     /// After `active`.
     pub(super) fn at(&self) -> TickPos {
@@ -107,6 +132,31 @@ impl ScheduledPlayState {
     /// Before `set_active`.
     pub(super) fn set_at(&self, at: TickPos) {
         self.at.store(at.0, Ordering::Relaxed);
+    }
+
+    pub(super) fn velocity(&self) -> NonZeroU8 {
+        NonZeroU8::new(self.velocity.load(Ordering::Relaxed)).expect("only a NonZeroU8 is stored")
+    }
+
+    pub(super) fn set_velocity(&self, velocity: NonZeroU8) {
+        self.velocity.store(velocity.get(), Ordering::Relaxed);
+    }
+
+    pub(super) fn looping(&self) -> bool {
+        self.looping.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn set_looping(&self, looping: bool) {
+        self.looping.store(looping, Ordering::Relaxed);
+    }
+
+    pub(super) fn loop_length(&self) -> TickCount {
+        TickCount(self.loop_length.load(Ordering::Relaxed))
+    }
+
+    /// Above zero; the control side checks first.
+    pub(super) fn set_loop_length(&self, length: TickCount) {
+        self.loop_length.store(length.0, Ordering::Relaxed);
     }
 
     /// Before `at`.

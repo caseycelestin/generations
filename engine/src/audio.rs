@@ -3,16 +3,18 @@ pub(crate) mod events;
 mod loading;
 mod place;
 
+use std::num::NonZeroU8;
+
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;
 use self::events::{Event, EventReceiver, EventSender, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
-pub use self::place::PointError;
 use self::place::{AudioPlace, AudioPlaceControl};
+pub use self::place::{LoopLengthError, PointError};
 use crate::clock::TickRange;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
-use crate::time::TickPos;
+use crate::time::{TickCount, TickPos};
 
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -300,6 +302,32 @@ impl ScheduledPlayHandle<'_> {
     /// may play the old tick or the new.
     pub fn set_at(&self, at: TickPos) {
         self.place.set_scheduled_at(self.index, at);
+    }
+
+    pub fn velocity(&self) -> NonZeroU8 {
+        self.place.scheduled_velocity(self.index)
+    }
+
+    pub fn set_velocity(&self, velocity: NonZeroU8) {
+        self.place.set_scheduled_velocity(self.index, velocity);
+    }
+
+    pub fn looping(&self) -> bool {
+        self.place.scheduled_looping(self.index)
+    }
+
+    /// Plays every `loop_length` ticks after its tick, rather than once.
+    pub fn set_looping(&self, looping: bool) {
+        self.place.set_scheduled_looping(self.index, looping);
+    }
+
+    pub fn loop_length(&self) -> TickCount {
+        self.place.scheduled_loop_length(self.index)
+    }
+
+    /// A bar of 4/4 until set.
+    pub fn set_loop_length(&self, length: TickCount) -> Result<(), LoopLengthError> {
+        self.place.set_scheduled_loop_length(self.index, length)
     }
 
     pub fn active(&self) -> bool {

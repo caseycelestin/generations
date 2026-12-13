@@ -16,7 +16,7 @@ use super::buffer::AudioBuffer;
 use super::events::{Play, StartedBy};
 use crate::clock::TickRange;
 use crate::format::{FrameCount, FramePos, StereoSample};
-use crate::time::TickPos;
+use crate::time::{TickCount, TickPos};
 
 /// For each of `count` places, the control side's end and the audio
 /// thread's, sharing one state.
@@ -101,6 +101,39 @@ impl AudioPlaceControl {
         self.state.scheduled(index).set_at(at);
     }
 
+    pub(super) fn scheduled_velocity(&self, index: usize) -> NonZeroU8 {
+        self.state.scheduled(index).velocity()
+    }
+
+    pub(super) fn set_scheduled_velocity(&self, index: usize, velocity: NonZeroU8) {
+        self.state.scheduled(index).set_velocity(velocity);
+    }
+
+    pub(super) fn scheduled_looping(&self, index: usize) -> bool {
+        self.state.scheduled(index).looping()
+    }
+
+    pub(super) fn set_scheduled_looping(&self, index: usize, looping: bool) {
+        self.state.scheduled(index).set_looping(looping);
+    }
+
+    pub(super) fn scheduled_loop_length(&self, index: usize) -> TickCount {
+        self.state.scheduled(index).loop_length()
+    }
+
+    /// Refused at zero.
+    pub(super) fn set_scheduled_loop_length(
+        &self,
+        index: usize,
+        length: TickCount,
+    ) -> Result<(), LoopLengthError> {
+        if length.0 == 0 {
+            return Err(LoopLengthError::Zero);
+        }
+        self.state.scheduled(index).set_loop_length(length);
+        Ok(())
+    }
+
     pub(super) fn scheduled_active(&self, index: usize) -> bool {
         self.state.scheduled(index).active()
     }
@@ -128,6 +161,13 @@ pub enum PointError {
     StartPastEnd,
     #[error("the end would be past the audio's last frame")]
     PastAudio,
+}
+
+/// Nothing was set; the slot's loop length is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum LoopLengthError {
+    #[error("a loop is at least one tick long")]
+    Zero,
 }
 
 /// The audio thread's. Used only there.
