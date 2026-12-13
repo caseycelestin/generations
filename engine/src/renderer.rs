@@ -76,8 +76,10 @@ impl Renderer {
                 }
                 self.audio.play_scheduled(range);
             } else {
-                // A pause or a stop ends the pattern's notes.
+                // A pause or a stop ends the pattern's notes and the
+                // scheduled ones.
                 self.audio.stop_sequencer_voices();
+                self.audio.stop_scheduled_voices();
             }
             self.audio.render(out_block, scratch);
             for (index, input) in self.inputs.iter().enumerate() {

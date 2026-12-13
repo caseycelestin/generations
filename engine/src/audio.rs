@@ -374,6 +374,13 @@ impl Audio {
         }
     }
 
+    /// Ends every voice a scheduled slot started, in every place.
+    pub(crate) fn stop_scheduled_voices(&mut self) {
+        for place in self.places.iter_mut() {
+            place.stop_scheduled_voices();
+        }
+    }
+
     /// Adds every place's sounding voices into `out`, after `receive`.
     /// `scratch` is each voice's working space in turn, as long as
     /// `out` at least.
