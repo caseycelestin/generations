@@ -272,6 +272,21 @@ impl AudioPlaceHandle<'_> {
     pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
         self.audio.event_sender.stop(id)
     }
+
+    /// `None` past the place's last slot.
+    pub fn scheduled(&self, index: usize) -> Option<ScheduledPlayHandle<'_>> {
+        let place = &self.audio.entries[self.index];
+        (index < place.scheduled_count()).then_some(ScheduledPlayHandle { place, index })
+    }
+}
+
+/// The control side's handle to one scheduled-play slot of a place,
+/// borrowed for as long as it is used: slots always exist, so nothing is
+/// held or freed.
+#[derive(Debug)]
+pub struct ScheduledPlayHandle<'a> {
+    place: &'a AudioPlaceControl,
+    index: usize,
 }
 
 /// The audio thread's: what [`AudioHandle`] sends to. Used only there.

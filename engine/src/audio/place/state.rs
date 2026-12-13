@@ -73,6 +73,11 @@ impl AudioPlaceState {
     pub(super) fn set_level(&self, level: f32) {
         self.level.store(level.to_bits(), Ordering::Relaxed);
     }
+
+    /// Fixed at `new`.
+    pub(super) fn scheduled_count(&self) -> usize {
+        self.scheduled.len()
+    }
 }
 
 /// One scheduled-play slot of a place; empty by default.

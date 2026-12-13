@@ -86,6 +86,10 @@ impl AudioPlaceControl {
         self.state.set_looping(looping);
     }
 
+    pub(super) fn scheduled_count(&self) -> usize {
+        self.state.scheduled_count()
+    }
+
     /// Held to 0.0 through 1.0; a NaN is silence, since on the audio
     /// thread it would spread to the whole mix.
     pub(super) fn set_level(&self, level: f32) {
