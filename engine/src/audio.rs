@@ -382,16 +382,17 @@ impl Audio {
     /// One play or stop, from the ring or the sequencer, handed to its
     /// place.
     pub(crate) fn handle(&mut self, event: Event) {
-        match event {
-            Event::Play(play) => self.places[play.place].play(play),
-            Event::Stop(id) => self.places[id.place].stop(id),
-        }
+        let place = match event {
+            Event::Play(play) => play.place,
+            Event::Stop(id) => id.place,
+        };
+        self.places[place].handle(event);
     }
 
     /// Each place's scheduled plays that fall in `range`.
     pub(crate) fn play_scheduled(&mut self, range: TickRange) {
-        for (index, place) in self.places.iter_mut().enumerate() {
-            place.play_scheduled(index, range);
+        for place in self.places.iter_mut() {
+            place.play_scheduled(range);
         }
     }
 

@@ -1,6 +1,7 @@
 //! One audio place as each side keeps it: the control side's record of it,
 //! and the audio thread's audio and the voices playing it.
 
+mod scheduled;
 mod state;
 mod voice;
 
@@ -9,11 +10,11 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+use self::scheduled::ScheduledPlay;
 use self::state::AudioPlaceState;
-use self::voice::{PlaceSettings, Voice};
-use super::VoiceId;
+use self::voice::{PlaceSettings, Voices};
 use super::buffer::AudioBuffer;
-use super::events::{Play, StartedBy};
+use super::events::{Event, StartedBy};
 use crate::clock::TickRange;
 use crate::format::{FrameCount, FramePos, StereoSample};
 use crate::time::{TickCount, TickPos};
@@ -175,19 +176,21 @@ pub enum LoopLengthError {
 pub(super) struct AudioPlace {
     buffer: Option<AudioBuffer>,
     state: Arc<AudioPlaceState>,
-    /// A free slot holds none; never resized.
-    voices: Box<[Option<Voice>]>,
-    /// Voices started here so far, each stamped with it as its age.
-    started: u64,
+    voices: Voices,
+    /// One for each of the state's scheduled-play slots, in its order.
+    scheduled: Box<[ScheduledPlay]>,
 }
 
 impl AudioPlace {
     fn new(state: Arc<AudioPlaceState>, voice_count: usize) -> Self {
+        let scheduled = (0..state.scheduled_count())
+            .map(|_| ScheduledPlay {})
+            .collect();
         Self {
             buffer: None,
             state,
-            voices: vec![None; voice_count].into_boxed_slice(),
-            started: 0,
+            voices: Voices::new(voice_count),
+            scheduled,
         }
     }
 
@@ -195,48 +198,23 @@ impl AudioPlace {
     /// on the control side. Ends its voices: a playhead may be past
     /// the new audio's end.
     pub(super) fn replace(&mut self, buffer: Option<AudioBuffer>) -> Option<AudioBuffer> {
-        self.voices.fill(None);
+        self.voices.slots.fill(None);
         std::mem::replace(&mut self.buffer, buffer)
     }
 
-    /// Starts a voice at the place's start as it is now.
-    pub(super) fn play(&mut self, play: Play) {
-        // `None` sorts first, so a free slot is taken; with none free
-        // the oldest is cut, since a play must sound.
-        let slot = self
-            .voices
-            .iter_mut()
-            .min_by_key(|slot| slot.map(|voice| voice.started))
-            .expect("an audio has at least one voice");
-        let start = self.state.start();
-        *slot = Some(Voice::new(
-            play.started_by,
-            self.started,
-            start,
-            play.offset,
-            play.velocity,
-        ));
-        self.started += 1;
+    /// One play or stop for this place.
+    pub(super) fn handle(&mut self, event: Event) {
+        self.voices.handle(event, self.state.start());
     }
 
-    /// Starts a voice for each active slot whose tick falls in `range`,
-    /// reading the shared slots directly. `place` is its own index.
-    pub(super) fn play_scheduled(&mut self, place: usize, range: TickRange) {
-        for index in 0..self.state.scheduled_count() {
-            let slot = self.state.scheduled(index);
-            if !slot.active() {
-                continue;
+    /// Starts a voice for each time an active slot's tick, or a looping
+    /// slot's repeat of it, falls in `range`, reading the shared slots
+    /// directly.
+    pub(super) fn play_scheduled(&mut self, range: TickRange) {
+        for scheduled in self.scheduled.iter() {
+            for event in scheduled.events(range) {
+                self.voices.handle(event, self.state.start());
             }
-            let at = slot.at();
-            let Some(offset) = range.frame_of(at) else {
-                continue;
-            };
-            self.play(Play {
-                place,
-                started_by: StartedBy::Scheduled,
-                offset,
-                velocity: NonZeroU8::MAX,
-            });
         }
     }
 
@@ -245,7 +223,7 @@ impl AudioPlace {
     pub(super) fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
         let Some(buffer) = &self.buffer else {
             // Empty: its voices end.
-            self.voices.fill(None);
+            self.voices.slots.fill(None);
             return;
         };
         // Once a block, so every voice of the place stops or goes back
@@ -255,7 +233,7 @@ impl AudioPlace {
             end: self.state.end(),
             level: self.state.level(),
         };
-        for slot in self.voices.iter_mut() {
+        for slot in self.voices.slots.iter_mut() {
             if let Some(voice) = slot
                 && !voice.render(out, scratch, buffer, settings)
             {
@@ -264,20 +242,9 @@ impl AudioPlace {
         }
     }
 
-    /// Ends the voice `id` names; nothing once it has ended or been
-    /// stolen.
-    pub(super) fn stop(&mut self, id: VoiceId) {
-        let playing = self.voices.iter_mut().find(|slot| {
-            slot.is_some_and(|voice| voice.started_by == StartedBy::Control(id.number))
-        });
-        if let Some(slot) = playing {
-            *slot = None;
-        }
-    }
-
     /// Ends every voice the sequencer started.
     pub(super) fn stop_sequencer_voices(&mut self) {
-        for slot in self.voices.iter_mut() {
+        for slot in self.voices.slots.iter_mut() {
             if slot.is_some_and(|voice| voice.started_by == StartedBy::Sequencer) {
                 *slot = None;
             }
@@ -286,7 +253,7 @@ impl AudioPlace {
 
     /// Ends every voice a scheduled slot started.
     pub(super) fn stop_scheduled_voices(&mut self) {
-        for slot in self.voices.iter_mut() {
+        for slot in self.voices.slots.iter_mut() {
             if slot.is_some_and(|voice| voice.started_by == StartedBy::Scheduled) {
                 *slot = None;
             }

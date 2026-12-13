@@ -4,7 +4,7 @@ use std::num::NonZeroU8;
 
 use self::playhead::Playhead;
 use crate::audio::buffer::AudioBuffer;
-use crate::audio::events::StartedBy;
+use crate::audio::events::{Event, StartedBy};
 use crate::format::{FrameCount, FramePos, StereoSample};
 use crate::math::add;
 
@@ -18,6 +18,57 @@ pub(super) struct PlaceSettings {
     pub(super) end: FramePos,
     /// A gain on every voice.
     pub(super) level: f32,
+}
+
+/// A place's voices, on the audio thread only.
+#[derive(Debug)]
+pub(super) struct Voices {
+    /// A free slot holds none; never resized.
+    pub(super) slots: Box<[Option<Voice>]>,
+    /// Voices started here so far, each stamped with it as its age.
+    started: u64,
+}
+
+impl Voices {
+    pub(super) fn new(count: usize) -> Self {
+        Self {
+            slots: vec![None; count].into_boxed_slice(),
+            started: 0,
+        }
+    }
+
+    /// A play starts a voice at `start`, the place's start as it is now;
+    /// a stop ends the voice it names, nothing once that has ended or
+    /// been stolen.
+    pub(super) fn handle(&mut self, event: Event, start: FramePos) {
+        match event {
+            Event::Play(play) => {
+                // `None` sorts first, so a free slot is taken; with none
+                // free the oldest is cut, since a play must sound.
+                let slot = self
+                    .slots
+                    .iter_mut()
+                    .min_by_key(|slot| slot.map(|voice| voice.started))
+                    .expect("an audio has at least one voice");
+                *slot = Some(Voice::new(
+                    play.started_by,
+                    self.started,
+                    start,
+                    play.offset,
+                    play.velocity,
+                ));
+                self.started += 1;
+            }
+            Event::Stop(id) => {
+                let playing = self.slots.iter_mut().find(|slot| {
+                    slot.is_some_and(|voice| voice.started_by == StartedBy::Control(id.number))
+                });
+                if let Some(slot) = playing {
+                    *slot = None;
+                }
+            }
+        }
+    }
 }
 
 /// A sounding voice, on the audio thread only; a free slot holds none.
