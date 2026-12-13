@@ -4,6 +4,7 @@
 mod state;
 mod voice;
 
+use std::num::NonZeroU8;
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -13,6 +14,7 @@ use self::voice::{PlaceSettings, Voice};
 use super::VoiceId;
 use super::buffer::AudioBuffer;
 use super::events::{Play, StartedBy};
+use crate::clock::TickRange;
 use crate::format::{FrameCount, FramePos, StereoSample};
 use crate::time::TickPos;
 
@@ -175,6 +177,27 @@ impl AudioPlace {
             play.velocity,
         ));
         self.started += 1;
+    }
+
+    /// Starts a voice for each active slot whose tick falls in `range`,
+    /// reading the shared slots directly. `place` is its own index.
+    pub(super) fn play_scheduled(&mut self, place: usize, range: TickRange) {
+        for index in 0..self.state.scheduled_count() {
+            let slot = self.state.scheduled(index);
+            if !slot.active() {
+                continue;
+            }
+            let at = slot.at();
+            let Some(offset) = range.frame_of(at) else {
+                continue;
+            };
+            self.play(Play {
+                place,
+                started_by: StartedBy::Scheduled,
+                offset,
+                velocity: NonZeroU8::MAX,
+            });
+        }
     }
 
     /// Adds each of its sounding voices into `out`. `scratch` is each

@@ -28,6 +28,8 @@ pub(crate) enum StartedBy {
     /// A play the control side sent, by its message number.
     Control(u32),
     Sequencer,
+    /// A scheduled-play slot whose tick came round.
+    Scheduled,
 }
 
 /// One voice to start.

@@ -10,6 +10,7 @@ pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
 pub use self::place::PointError;
 use self::place::{AudioPlace, AudioPlaceControl};
+use crate::clock::TickRange;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 use crate::time::TickPos;
 
@@ -356,6 +357,13 @@ impl Audio {
         match event {
             Event::Play(play) => self.places[play.place].play(play),
             Event::Stop(id) => self.places[id.place].stop(id),
+        }
+    }
+
+    /// Each place's scheduled plays that fall in `range`.
+    pub(crate) fn play_scheduled(&mut self, range: TickRange) {
+        for (index, place) in self.places.iter_mut().enumerate() {
+            place.play_scheduled(index, range);
         }
     }
 
