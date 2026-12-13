@@ -85,37 +85,37 @@ impl AudioPlaceState {
     }
 }
 
-/// One scheduled-play slot of a place; empty by default.
+/// One scheduled-play slot of a place; at tick 0 and off by default.
 #[derive(Debug, Default)]
 pub(super) struct ScheduledPlayState {
     /// The tick it plays at, as a `TickPos`'s value.
     at: AtomicU32,
-    /// Whether the slot holds a play: stored after `at` and read before
-    /// it, so a held slot is never seen with an old tick.
-    held: AtomicBool,
+    /// Whether it plays: stored after `at` and read before it, so a slot
+    /// switched on is seen with the tick set before it.
+    active: AtomicBool,
 }
 
 impl ScheduledPlayState {
-    // Only the control side stores. `held` is Release on store and Acquire
-    // on load, so `at` may be Relaxed.
+    // Only the control side stores; both sides read. `active` is Release
+    // on store and Acquire on load, so `at` may be Relaxed.
 
-    /// The renderer's, after `is_held`.
+    /// After `active`.
     pub(super) fn at(&self) -> TickPos {
         TickPos(self.at.load(Ordering::Relaxed))
     }
 
-    /// The control side's, before `set_held`.
+    /// Before `set_active`.
     pub(super) fn set_at(&self, at: TickPos) {
         self.at.store(at.0, Ordering::Relaxed);
     }
 
-    /// The renderer's, before `at`.
-    pub(super) fn is_held(&self) -> bool {
-        self.held.load(Ordering::Acquire)
+    /// Before `at`.
+    pub(super) fn active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
     }
 
-    /// The control side's, after `set_at`.
-    pub(super) fn set_held(&self, held: bool) {
-        self.held.store(held, Ordering::Release);
+    /// After `set_at`.
+    pub(super) fn set_active(&self, active: bool) {
+        self.active.store(active, Ordering::Release);
     }
 }

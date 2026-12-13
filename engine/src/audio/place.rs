@@ -91,12 +91,20 @@ impl AudioPlaceControl {
         self.state.scheduled_count()
     }
 
-    /// The tick before the flag, so the renderer never sees a held slot
-    /// with an old tick.
-    pub(super) fn set_scheduled(&self, index: usize, at: TickPos) {
-        let slot = self.state.scheduled(index);
-        slot.set_at(at);
-        slot.set_held(true);
+    pub(super) fn scheduled_at(&self, index: usize) -> TickPos {
+        self.state.scheduled(index).at()
+    }
+
+    pub(super) fn set_scheduled_at(&self, index: usize, at: TickPos) {
+        self.state.scheduled(index).set_at(at);
+    }
+
+    pub(super) fn scheduled_active(&self, index: usize) -> bool {
+        self.state.scheduled(index).active()
+    }
+
+    pub(super) fn set_scheduled_active(&self, index: usize, active: bool) {
+        self.state.scheduled(index).set_active(active);
     }
 
     /// Held to 0.0 through 1.0; a NaN is silence, since on the audio

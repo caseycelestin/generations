@@ -291,9 +291,24 @@ pub struct ScheduledPlayHandle<'a> {
 }
 
 impl ScheduledPlayHandle<'_> {
-    /// Plays the place at `at`, replacing what the slot held.
-    pub fn set(&self, at: TickPos) {
-        self.place.set_scheduled(self.index, at);
+    pub fn at(&self) -> TickPos {
+        self.place.scheduled_at(self.index)
+    }
+
+    /// Moving an active slot is best effort: for one block the renderer
+    /// may play the old tick or the new.
+    pub fn set_at(&self, at: TickPos) {
+        self.place.set_scheduled_at(self.index, at);
+    }
+
+    pub fn active(&self) -> bool {
+        self.place.scheduled_active(self.index)
+    }
+
+    /// Set the tick first: switched on before it moves, the slot may
+    /// play its old tick.
+    pub fn set_active(&self, active: bool) {
+        self.place.set_scheduled_active(self.index, active);
     }
 }
 
