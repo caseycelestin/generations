@@ -1,22 +1,22 @@
-//! A bar of kick, snare and hats at 100 BPM, looped by the sequencer until
-//! Enter is pressed.
+//! A bar of kick, snare and hats at 100 BPM, from scheduled-play slots.
+//! Slots do not loop yet, so the bar plays once; Enter quits.
 //!
 //! Usage: `cargo run --example drum_loop`. Needs a duplex device.
 
 use std::error::Error;
 use std::f32::consts::TAU;
 use std::io::stdin;
-use std::num::NonZeroU8;
 
 use engine::ChannelLayout;
 use engine::SAMPLE_RATE;
+use engine::{PPQN, TickPos};
 
 mod device;
 use device::Device;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
-    // Room to load three audio; the default patterns are a bar of 16ths.
+    // Room to load three audio, each with 16 scheduled-play slots.
     let engine::Created {
         mut control,
         mut renderer,
@@ -42,43 +42,27 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     // A short burst of noise.
     let hat = sound(0.05, |t, noise| 0.2 * noise * (-90.0 * t).exp());
-    // Loaded first: a pattern view borrows `control` until it is dropped.
-    let mut audio = control.audio().get(0).expect("3 places");
-    audio.load(kick, ChannelLayout::Mono)?;
-    let kick_place = audio.id();
-    let mut audio = control.audio().get(1).expect("3 places");
-    audio.load(snare, ChannelLayout::Mono)?;
-    let snare_place = audio.id();
-    let mut audio = control.audio().get(2).expect("3 places");
-    audio.load(hat, ChannelLayout::Mono)?;
-    let hat_place = audio.id();
-
-    let loud = NonZeroU8::MAX;
-    let soft = NonZeroU8::new(110).expect("not zero");
-    // One track a sound; each step is a 16th.
+    // One place a sound; each step is a 16th.
+    let sixteenth = PPQN as u32 / 4;
     let beat = [
-        (kick_place, vec![(0, loud), (7, soft), (10, loud)]),
-        (snare_place, vec![(4, loud), (12, loud), (15, soft)]),
-        (
-            hat_place,
-            (0..16).step_by(2).map(|step| (step, soft)).collect(),
-        ),
+        (kick, vec![0, 7, 10]),
+        (snare, vec![4, 12, 15]),
+        (hat, (0..16).step_by(2).collect()),
     ];
-    let patterns = control.patterns();
-    let mut pattern = patterns.get(0).expect("the default has 4 patterns");
-    let pattern_place = pattern.id();
-    for (index, (place, hits)) in beat.into_iter().enumerate() {
-        let mut track = pattern.track(index).expect("and 4 tracks");
-        track.set_audio(place);
-        for (step, velocity) in hits {
-            track.cell(step, 0).expect("16 steps").set(velocity)?;
+    for (index, (samples, steps)) in beat.into_iter().enumerate() {
+        let mut audio = control.audio().get(index).expect("3 places");
+        audio.load(samples, ChannelLayout::Mono)?;
+        for (slot, step) in steps.into_iter().enumerate() {
+            let scheduled = audio.scheduled(slot).expect("16 slots a place");
+            // The tick first, then on.
+            scheduled.set_at(TickPos(step * sixteenth));
+            scheduled.set_active(true);
         }
     }
 
     control.clock().set_tempo(100.0);
-    control.sequencer().queue(pattern_place);
     control.clock().start();
-    println!("looping; press Enter to stop");
+    println!("playing one bar; press Enter to quit");
     stdin().read_line(&mut String::new())?;
 
     // The audio thread queues its complaints; this is where they are read.
