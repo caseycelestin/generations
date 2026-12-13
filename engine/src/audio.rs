@@ -11,6 +11,7 @@ use self::loading::{LoadReceiver, LoadSender};
 pub use self::place::PointError;
 use self::place::{AudioPlace, AudioPlaceControl};
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
+use crate::time::TickPos;
 
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -287,6 +288,13 @@ impl AudioPlaceHandle<'_> {
 pub struct ScheduledPlayHandle<'a> {
     place: &'a AudioPlaceControl,
     index: usize,
+}
+
+impl ScheduledPlayHandle<'_> {
+    /// Plays the place at `at`, replacing what the slot held.
+    pub fn set(&self, at: TickPos) {
+        self.place.set_scheduled(self.index, at);
+    }
 }
 
 /// The audio thread's: what [`AudioHandle`] sends to. Used only there.

@@ -78,6 +78,11 @@ impl AudioPlaceState {
     pub(super) fn scheduled_count(&self) -> usize {
         self.scheduled.len()
     }
+
+    /// Panics past the last slot; the control side checks first.
+    pub(super) fn scheduled(&self, index: usize) -> &ScheduledPlayState {
+        &self.scheduled[index]
+    }
 }
 
 /// One scheduled-play slot of a place; empty by default.

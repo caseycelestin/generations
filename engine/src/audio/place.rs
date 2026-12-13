@@ -14,6 +14,7 @@ use super::VoiceId;
 use super::buffer::AudioBuffer;
 use super::events::{Play, StartedBy};
 use crate::format::{FrameCount, FramePos, StereoSample};
+use crate::time::TickPos;
 
 /// For each of `count` places, the control side's end and the audio
 /// thread's, sharing one state.
@@ -88,6 +89,14 @@ impl AudioPlaceControl {
 
     pub(super) fn scheduled_count(&self) -> usize {
         self.state.scheduled_count()
+    }
+
+    /// The tick before the flag, so the renderer never sees a held slot
+    /// with an old tick.
+    pub(super) fn set_scheduled(&self, index: usize, at: TickPos) {
+        let slot = self.state.scheduled(index);
+        slot.set_at(at);
+        slot.set_held(true);
     }
 
     /// Held to 0.0 through 1.0; a NaN is silence, since on the audio
