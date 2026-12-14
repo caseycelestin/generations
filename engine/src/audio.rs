@@ -72,11 +72,11 @@ pub struct AudioHandle {
     event_sender: EventSender,
     /// By index, the same on both sides.
     entries: Box<[AudioPlaceControl]>,
-    /// Scheduled-play slots, for every place; never resized.
+    /// Scheduled plays, for every place; never resized.
     scheduled_pool: Arc<[ScheduledState]>,
-    /// Which scheduled play each slot holds, by slot index; `None` when
+    /// Which scheduled play each entry of the pool holds, by index; `None` when
     /// free.
-    slot_ids: Box<[Option<ScheduledId>]>,
+    scheduled_ids: Box<[Option<ScheduledId>]>,
     /// The last scheduled play's number, 0 before any.
     scheduled: u32,
 }
@@ -92,7 +92,7 @@ impl AudioHandle {
             load_sender,
             event_sender,
             entries,
-            slot_ids: vec![None; scheduled_pool.len()].into_boxed_slice(),
+            scheduled_ids: vec![None; scheduled_pool.len()].into_boxed_slice(),
             scheduled_pool,
             scheduled: 0,
         }
@@ -295,7 +295,7 @@ impl AudioPlaceHandle<'_> {
     }
 
     /// Plays this place at `at`, and again every `loop_length` after it
-    /// if given, until cancelled. `None` when every slot is taken.
+    /// if given, until cancelled. `None` when the pool is full.
     pub fn schedule(
         &mut self,
         at: TickPos,
@@ -306,17 +306,17 @@ impl AudioPlaceHandle<'_> {
             .audio
             .scheduled_pool
             .iter()
-            .position(|slot| !slot.active())?;
-        let slot = &self.audio.scheduled_pool[index];
-        slot.set_audio_place(self.index);
-        slot.set_at(at);
-        slot.set_velocity(velocity);
-        slot.set_loop_length(loop_length);
-        slot.set_active(true);
+            .position(|scheduled| !scheduled.active())?;
+        let scheduled = &self.audio.scheduled_pool[index];
+        scheduled.set_audio_place(self.index);
+        scheduled.set_at(at);
+        scheduled.set_velocity(velocity);
+        scheduled.set_loop_length(loop_length);
+        scheduled.set_active(true);
         let number = self.audio.scheduled.wrapping_add(1);
         self.audio.scheduled = number;
         let id = ScheduledId(number);
-        self.audio.slot_ids[index] = Some(id);
+        self.audio.scheduled_ids[index] = Some(id);
         Some(id)
     }
 
@@ -325,14 +325,14 @@ impl AudioPlaceHandle<'_> {
     pub fn cancel(&mut self, id: ScheduledId) {
         let Some(index) = self
             .audio
-            .slot_ids
+            .scheduled_ids
             .iter()
-            .position(|slot_id| *slot_id == Some(id))
+            .position(|scheduled_id| *scheduled_id == Some(id))
         else {
             return;
         };
         self.audio.scheduled_pool[index].set_active(false);
-        self.audio.slot_ids[index] = None;
+        self.audio.scheduled_ids[index] = None;
     }
 }
 
@@ -346,7 +346,7 @@ pub(crate) struct Audio {
     load_receiver: LoadReceiver,
     /// Plays and stops, for every place.
     event_receiver: EventReceiver,
-    /// Scheduled-play slots, for every place; never resized.
+    /// Scheduled plays, for every place; never resized.
     scheduled_pool: Arc<[ScheduledState]>,
 }
 
@@ -422,7 +422,7 @@ impl Audio {
         }
     }
 
-    /// Ends every voice a scheduled slot started, in every place.
+    /// Ends every voice a scheduled play started, in every place.
     pub(crate) fn stop_scheduled_voices(&mut self) {
         for place in self.places.iter_mut() {
             place.stop_scheduled_voices();

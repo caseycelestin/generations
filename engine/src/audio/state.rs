@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use crate::time::{TickCount, TickPos};
 
-/// One scheduled-play slot.
+/// One scheduled play.
 #[derive(Debug)]
 pub(super) struct ScheduledState {
     /// The index of the audio place it plays.

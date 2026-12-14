@@ -168,7 +168,7 @@ impl AudioPlace {
         }
     }
 
-    /// Ends every voice a scheduled slot started.
+    /// Ends every voice a scheduled play started.
     pub(super) fn stop_scheduled_voices(&mut self) {
         for slot in self.voices.slots.iter_mut() {
             if slot.is_some_and(|voice| voice.started_by == StartedBy::Scheduled) {
