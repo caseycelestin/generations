@@ -1,22 +1,23 @@
-//! A bar of kick, snare and hats at 100 BPM, from scheduled-play slots.
-//! Slots do not loop yet, so the bar plays once; Enter quits.
+//! A bar of kick, snare and hats at 100 BPM, each hit a scheduled play
+//! that repeats every bar; Enter quits.
 //!
 //! Usage: `cargo run --example drum_loop`. Needs a duplex device.
 
 use std::error::Error;
 use std::f32::consts::TAU;
 use std::io::stdin;
+use std::num::NonZeroU8;
 
 use engine::ChannelLayout;
 use engine::SAMPLE_RATE;
-use engine::{PPQN, TickPos};
+use engine::{PPQN, TickCount, TickPos};
 
 mod device;
 use device::Device;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
-    // Room to load three audio, each with 16 scheduled-play slots.
+    // Room to load three audio.
     let engine::Created {
         mut control,
         mut renderer,
@@ -44,6 +45,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let hat = sound(0.05, |t, noise| 0.2 * noise * (-90.0 * t).exp());
     // One place a sound; each step is a 16th.
     let sixteenth = PPQN as u32 / 4;
+    let bar = TickCount(16 * sixteenth);
     let beat = [
         (kick, vec![0, 7, 10]),
         (snare, vec![4, 12, 15]),
@@ -52,17 +54,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     for (index, (samples, steps)) in beat.into_iter().enumerate() {
         let mut audio = control.audio().get(index).expect("3 places");
         audio.load(samples, ChannelLayout::Mono)?;
-        for (slot, step) in steps.into_iter().enumerate() {
-            let scheduled = audio.scheduled(slot).expect("16 slots a place");
-            // The tick first, then on.
-            scheduled.set_at(TickPos(step * sixteenth));
-            scheduled.set_active(true);
+        for step in steps {
+            let at = TickPos(step * sixteenth);
+            audio
+                .schedule(at, NonZeroU8::MAX, Some(bar))
+                .expect("room in the pool");
         }
     }
 
     control.clock().set_tempo(100.0);
     control.clock().start();
-    println!("playing one bar; press Enter to quit");
+    println!("playing; press Enter to quit");
     stdin().read_line(&mut String::new())?;
 
     // The audio thread queues its complaints; this is where they are read.
