@@ -1,9 +1,7 @@
 use crate::audio::AudioHandle;
 use crate::clock::ClockHandle;
 use crate::inputs::Inputs;
-use crate::pattern::Patterns;
 use crate::recording::Recorders;
-use crate::sequencer::Sequencer;
 
 /// One per renderer; an app shares it its own way. Everything done here or
 /// on a view takes effect at the renderer's next block.
@@ -13,8 +11,6 @@ pub struct Control {
     audio: AudioHandle,
     recorders: Recorders,
     clock: ClockHandle,
-    patterns: Patterns,
-    sequencer: Sequencer,
 }
 
 impl Control {
@@ -23,16 +19,12 @@ impl Control {
         audio: AudioHandle,
         recorders: Recorders,
         clock: ClockHandle,
-        patterns: Patterns,
-        sequencer: Sequencer,
     ) -> Self {
         Self {
             inputs,
             audio,
             recorders,
             clock,
-            patterns,
-            sequencer,
         }
     }
 
@@ -48,17 +40,8 @@ impl Control {
         &mut self.recorders
     }
 
-    pub fn patterns(&mut self) -> &mut Patterns {
-        &mut self.patterns
-    }
-
     /// Shared, unlike the others: its verbs only store atomics.
     pub fn clock(&self) -> &ClockHandle {
         &self.clock
-    }
-
-    /// Shared, like the clock.
-    pub fn sequencer(&self) -> &Sequencer {
-        &self.sequencer
     }
 }

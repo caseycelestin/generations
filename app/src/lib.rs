@@ -17,11 +17,14 @@ pub use track::{Audio, LoadError, PlayError, ReadError, Track, read};
 
 use track::TrackEntry;
 
-/// The steps in the pattern: one bar of 8th notes, looped.
+/// The steps of a track: one bar of 8th notes, looped.
 pub const STEPS: usize = 8;
 
 /// An 8th note.
 const STEP_LENGTH: engine::TickCount = engine::TickCount(engine::PPQN as u32 / 2);
+
+/// The bar the steps loop over.
+const BAR: engine::TickCount = engine::TickCount(STEP_LENGTH.0 * STEPS as u32);
 
 /// What [`create`] makes, each part for the thread that owns it.
 #[derive(Debug)]
@@ -42,7 +45,7 @@ pub struct App {
 impl App {
     /// `None` past the last track.
     pub fn track(&mut self, index: usize) -> Option<Track<'_>> {
-        let entry = self.tracks.get(index)?;
+        let entry = self.tracks.get_mut(index)?;
         Some(Track::new(entry, &mut self.control))
     }
 
@@ -53,7 +56,7 @@ impl App {
     }
 
     /// The step the clock is on, counted from 0 and back to 0 past the
-    /// last, as the pattern loops; 0 from a stop, and held while paused.
+    /// last, as the bar loops; 0 from a stop, and held while paused.
     ///
     /// ```
     /// let app::Created { app, mut renderer } = app::create();
@@ -77,19 +80,8 @@ impl App {
 /// ```
 pub fn create() -> Created {
     let mut config = engine::Config::default();
-    // One pattern of `STEPS` 8th notes: a track for each of the app's
-    // tracks, one note to a step.
-    let steps = STEPS;
-    let tracks = config.audio.count;
-    config.patterns = engine::PatternsConfig {
-        step_length: STEP_LENGTH,
-        count: 1,
-        tracks,
-        steps,
-        notes_per_step: 1,
-        // Every step of every track holding its note.
-        notes: tracks * steps,
-    };
+    // Room for every step of every track to hold its note.
+    config.audio.scheduled_count = config.audio.count * STEPS;
     // The default sizes have no recorders, so there are no recordings to
     // keep.
     let engine::Created {
@@ -101,18 +93,6 @@ pub fn create() -> Created {
     let places: Vec<_> = (0..config.audio.count)
         .map(|index| audio.get(index).expect("one place for each track").id())
         .collect();
-    // Each pattern track plays the app's track at the same index.
-    let mut pattern = control.patterns().get(0).expect("the one pattern");
-    for (index, &place) in places.iter().enumerate() {
-        let track = pattern
-            .track(index)
-            .expect("a pattern track for each track");
-        track.set_audio(place);
-    }
-    // Queued once and never changed: the clock's transport alone starts and
-    // stops it, from tick 0 after a stop.
-    let pattern = pattern.id();
-    control.sequencer().queue(pattern);
     let tracks = places.into_iter().map(TrackEntry::new).collect();
     Created {
         app: App { control, tracks },

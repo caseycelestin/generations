@@ -404,8 +404,7 @@ impl Audio {
         }
     }
 
-    /// One play or stop, from the ring or the sequencer, handed to its
-    /// place.
+    /// One play or stop, from the ring, handed to its place.
     pub(crate) fn handle(&mut self, event: Event) {
         let place = match event {
             Event::Play(play) => play.place,
@@ -438,13 +437,6 @@ impl Audio {
                 offset,
                 velocity: scheduled.velocity(),
             }));
-        }
-    }
-
-    /// Ends every voice the sequencer started, in every place.
-    pub(crate) fn stop_sequencer_voices(&mut self) {
-        for place in self.places.iter_mut() {
-            place.stop_sequencer_voices();
         }
     }
 

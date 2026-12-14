@@ -9,7 +9,6 @@ use crate::inputs::realtime::Inputs;
 use crate::math::{add, hard_clip};
 use crate::recording::Tap;
 use crate::recording::realtime::Recorders;
-use crate::sequencer::realtime::Sequencer;
 
 /// A period of any length is mixed in blocks this long, so scratch never
 /// grows.
@@ -23,7 +22,6 @@ pub struct Renderer {
     audio: Audio,
     recorders: Recorders,
     clock: Clock,
-    sequencer: Sequencer,
     /// One sound's frames for the block, before they join the mix.
     scratch: Box<[StereoSample]>,
 }
@@ -37,14 +35,12 @@ impl Renderer {
             audio,
             recorders,
             clock,
-            sequencer,
         } = parts;
         Self {
             inputs,
             audio,
             recorders,
             clock,
-            sequencer,
             scratch: vec![[0.0; OUTPUT_CHANNELS]; BLOCK_LENGTH.0].into_boxed_slice(),
         }
     }
@@ -68,17 +64,12 @@ impl Renderer {
             let scratch = &mut self.scratch[..out_block.len()];
             let range = self.clock.advance(FrameCount(out_block.len()));
             self.audio.receive();
-            // After the control side's events, so a pattern's notes steal
+            // After the control side's events, so scheduled plays steal
             // last.
             if let Some(range) = range {
-                for event in self.sequencer.events(range) {
-                    self.audio.handle(event);
-                }
                 self.audio.play_scheduled(range);
             } else {
-                // A pause or a stop ends the pattern's notes and the
-                // scheduled ones.
-                self.audio.stop_sequencer_voices();
+                // A pause or a stop ends the scheduled plays' voices.
                 self.audio.stop_scheduled_voices();
             }
             self.audio.render(out_block, scratch);
@@ -104,7 +95,6 @@ pub(crate) struct RendererParts {
     pub(crate) audio: Audio,
     pub(crate) recorders: Recorders,
     pub(crate) clock: Clock,
-    pub(crate) sequencer: Sequencer,
 }
 
 /// A period cut into blocks, each output block with its capture.

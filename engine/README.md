@@ -13,20 +13,22 @@ portable recorder could each sit on it.
 - **The audio thread never waits.** It does not allocate, free, lock,
   block or make system calls.
 - **Nothing is allocated after `create`.** Places for loaded audio, their
-  voices, inputs, recorders and patterns are made once, sized by one
+  voices, inputs, recorders and scheduled plays are made once, sized by one
   `Config`, and reused.
 - **The device is the caller's.** `render(capture, out)` is handed one
   duplex period, so input, playback and recording share one clock. The
   crate has no audio dependency, and the same call runs offline.
-- **Time is counted in frames.** The clock and the sequencer run on the
-  audio thread, so a sequenced step lands on its sample.
+- **Time is counted in frames.** The clock and scheduled plays run on
+  the audio thread, so a scheduled play lands on its sample.
 - **One format: 48 kHz `f32`,** in memory and on the render path, mixed
   to stereo. An `i16` build waits until hardware needs one.
 - **Shared state is atomics with one writer;** what happens is an event
   on a ring. A buffer is moved between the sides, never shared, and freed
   on the control side.
-- **A step sequencer, one pattern at a time.** Notes sit on steps, not
-  at free ticks, and patterns are switched, not layered.
+- **Sequencing is scheduled plays, not patterns.** Each is an audio
+  place, a tick and a velocity, played once or looped, in one pool for
+  every place. The control side picks its room in the pool and hands back
+  an id to cancel it by.
 - **The instrument is the caller's.** Pads, tracks and timing arithmetic
   are built by the caller over places and voices; the engine reports no
   timing.
@@ -36,8 +38,8 @@ portable recorder could each sit on it.
 Early. A renderer, driven by whatever duplex device the caller gives it,
 plays loaded audio on voices of its own, hears inputs through the main
 out, and records the main out or any input to a stream the caller
-drains. A clock and a step sequencer play patterns of loaded audio in a
-loop. There are no effects yet.
+drains. A clock plays scheduled plays of loaded audio, once or looped.
+There are no effects yet.
 
 - [docs/decisions.md](docs/decisions.md): how the engine reached its
   shape, written once as of November 2026.

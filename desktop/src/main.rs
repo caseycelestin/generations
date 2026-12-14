@@ -40,7 +40,7 @@ const TRACKS: usize = 8;
 /// a bar of 8th notes.
 const PAGE: usize = 8;
 
-/// The pages the pattern's steps fill.
+/// The pages a track's steps fill.
 const PAGES: usize = app::STEPS / PAGE;
 
 /// The window's state, drawn again on every repaint.
@@ -61,7 +61,7 @@ struct Desktop {
     mode: Mode,
     /// The page of steps the buttons show, counted from 0.
     page: usize,
-    /// Which steps of each track hold a note, kept here since the pattern
+    /// Which steps of each track hold a note, kept here since the app
     /// cannot be asked.
     notes: Box<[[bool; app::STEPS]]>,
     /// Which transport button is lit, kept here since the clock cannot be
