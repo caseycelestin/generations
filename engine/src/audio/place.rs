@@ -4,7 +4,6 @@
 mod state;
 mod voice;
 
-use std::num::NonZeroU8;
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -13,19 +12,16 @@ use self::state::AudioPlaceState;
 use self::voice::{PlaceSettings, Voices};
 use super::buffer::AudioBuffer;
 use super::events::{Event, StartedBy};
-use crate::clock::TickRange;
 use crate::format::{FrameCount, FramePos, StereoSample};
-use crate::time::{TickCount, TickPos};
 
 /// For each of `count` places, the control side's end and the audio
 /// thread's, sharing one state.
 pub(super) fn create(
     count: usize,
     voices_per_audio: usize,
-    scheduled_per_audio: usize,
 ) -> (Box<[AudioPlaceControl]>, Box<[AudioPlace]>) {
     let states: Box<[Arc<AudioPlaceState>]> = (0..count)
-        .map(|_| Arc::new(AudioPlaceState::new(scheduled_per_audio)))
+        .map(|_| Arc::new(AudioPlaceState::new()))
         .collect();
     let controls = states.iter().cloned().map(AudioPlaceControl::new).collect();
     let places = states
@@ -88,59 +84,6 @@ impl AudioPlaceControl {
         self.state.set_looping(looping);
     }
 
-    pub(super) fn scheduled_count(&self) -> usize {
-        self.state.scheduled_count()
-    }
-
-    pub(super) fn scheduled_at(&self, index: usize) -> TickPos {
-        self.state.scheduled(index).at()
-    }
-
-    pub(super) fn set_scheduled_at(&self, index: usize, at: TickPos) {
-        self.state.scheduled(index).set_at(at);
-    }
-
-    pub(super) fn scheduled_velocity(&self, index: usize) -> NonZeroU8 {
-        self.state.scheduled(index).velocity()
-    }
-
-    pub(super) fn set_scheduled_velocity(&self, index: usize, velocity: NonZeroU8) {
-        self.state.scheduled(index).set_velocity(velocity);
-    }
-
-    pub(super) fn scheduled_looping(&self, index: usize) -> bool {
-        self.state.scheduled(index).looping()
-    }
-
-    pub(super) fn set_scheduled_looping(&self, index: usize, looping: bool) {
-        self.state.scheduled(index).set_looping(looping);
-    }
-
-    pub(super) fn scheduled_loop_length(&self, index: usize) -> TickCount {
-        self.state.scheduled(index).loop_length()
-    }
-
-    /// Refused at zero.
-    pub(super) fn set_scheduled_loop_length(
-        &self,
-        index: usize,
-        length: TickCount,
-    ) -> Result<(), LoopLengthError> {
-        if length.0 == 0 {
-            return Err(LoopLengthError::Zero);
-        }
-        self.state.scheduled(index).set_loop_length(length);
-        Ok(())
-    }
-
-    pub(super) fn scheduled_active(&self, index: usize) -> bool {
-        self.state.scheduled(index).active()
-    }
-
-    pub(super) fn set_scheduled_active(&self, index: usize, active: bool) {
-        self.state.scheduled(index).set_active(active);
-    }
-
     /// Held to 0.0 through 1.0; a NaN is silence, since on the audio
     /// thread it would spread to the whole mix.
     pub(super) fn set_level(&self, level: f32) {
@@ -160,13 +103,6 @@ pub enum PointError {
     StartPastEnd,
     #[error("the end would be past the audio's last frame")]
     PastAudio,
-}
-
-/// Nothing was set; the slot's loop length is as it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum LoopLengthError {
-    #[error("a loop is at least one tick long")]
-    Zero,
 }
 
 /// The audio thread's. Used only there.
@@ -197,31 +133,6 @@ impl AudioPlace {
     /// One play or stop for this place.
     pub(super) fn handle(&mut self, event: Event) {
         self.voices.handle(event, self.state.start());
-    }
-
-    /// Starts a voice for each time an active slot's tick, or a looping
-    /// slot's repeat of it, falls in `range`, reading the shared slots
-    /// directly.
-    pub(super) fn play_scheduled(&mut self, range: TickRange) {
-        for index in 0..self.state.scheduled_count() {
-            for event in self.scheduled_events(index, range) {
-                self.voices.handle(event, self.state.start());
-            }
-        }
-    }
-
-    /// Slot `index`'s plays that fall in `range`: none, one, or more than
-    /// one for a loop shorter than the range. Holds no borrow of the place,
-    /// so its voices can be handed each.
-    fn scheduled_events(
-        &self,
-        index: usize,
-        range: TickRange,
-    ) -> impl Iterator<Item = Event> + use<> {
-        let slot = self.state.scheduled(index);
-        todo!();
-        #[allow(unreachable_code)]
-        std::iter::empty()
     }
 
     /// Adds each of its sounding voices into `out`. `scratch` is each

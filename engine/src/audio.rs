@@ -12,8 +12,8 @@ pub use self::buffer::LoadError;
 use self::events::{Event, EventReceiver, EventSender, Play, StartedBy, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
+pub use self::place::PointError;
 use self::place::{AudioPlace, AudioPlaceControl};
-pub use self::place::{LoopLengthError, PointError};
 use self::state::ScheduledSlotState;
 use crate::clock::TickRange;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
@@ -31,8 +31,6 @@ pub struct AudioConfig {
     pub event_queue_length: usize,
     /// Voices each audio place has of its own. Above zero.
     pub voices_per_audio: usize,
-    /// Scheduled-play slots each audio place has of its own.
-    pub scheduled_per_audio: usize,
     /// Scheduled plays there can be at once, for every place together.
     pub scheduled_count: usize,
 }
@@ -45,7 +43,6 @@ impl Default for AudioConfig {
             load_queue_length: 8,
             event_queue_length: 256,
             voices_per_audio: 4,
-            scheduled_per_audio: 16,
             scheduled_count: 128,
         }
     }
@@ -58,11 +55,7 @@ pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
     );
     let (load_sender, load_receiver) = loading::create(config.load_queue_length);
     let (event_sender, event_receiver) = events::create(config.event_queue_length);
-    let (controls, places) = place::create(
-        config.count,
-        config.voices_per_audio,
-        config.scheduled_per_audio,
-    );
+    let (controls, places) = place::create(config.count, config.voices_per_audio);
     let scheduled_pool: Arc<[ScheduledSlotState]> = (0..config.scheduled_count)
         .map(|_| ScheduledSlotState::default())
         .collect();
@@ -395,13 +388,20 @@ impl Audio {
         self.places[place].handle(event);
     }
 
-    /// Each place's scheduled plays that fall in `range`.
+    /// Starts a voice for each active scheduled play whose next tick falls
+    /// in `range`.
     pub(crate) fn play_scheduled(&mut self, range: TickRange) {
         for scheduled in self.scheduled_pool.iter() {
             if !scheduled.active() {
                 continue;
             }
-            let tick = next_tick(scheduled.at(), scheduled.loop_length(), range.first_tick());
+            let mut tick = scheduled.at();
+            if let Some(loop_length) = scheduled.loop_length()
+                && let Some(behind) = range.first_tick().checked_sub(tick)
+            {
+                let repeat = behind.div_ceil(loop_length);
+                tick = tick.saturating_add(loop_length.saturating_mul(repeat));
+            }
             let Some(offset) = range.frame_of(tick) else {
                 continue;
             };
@@ -437,17 +437,4 @@ impl Audio {
             place.render(out, scratch);
         }
     }
-}
-
-/// The tick of the first repeat of `at`, one every `loop_length`, at or
-/// after `from`; `at` itself when it plays once or `from` is before it.
-fn next_tick(at: TickPos, loop_length: Option<TickCount>, from: TickPos) -> TickPos {
-    let Some(loop_length) = loop_length else {
-        return at;
-    };
-    let Some(behind) = from.checked_sub(at) else {
-        return at;
-    };
-    let repeat = behind.div_ceil(loop_length);
-    at.saturating_add(loop_length.saturating_mul(repeat))
 }
