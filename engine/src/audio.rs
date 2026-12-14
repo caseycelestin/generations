@@ -326,6 +326,21 @@ impl AudioPlaceHandle<'_> {
         self.audio.slot_ids[index] = Some(id);
         Some(id)
     }
+
+    /// Does nothing once cancelled, so a stale id never cancels a newer
+    /// play.
+    pub fn cancel(&mut self, id: ScheduledId) {
+        let Some(index) = self
+            .audio
+            .slot_ids
+            .iter()
+            .position(|slot_id| *slot_id == Some(id))
+        else {
+            return;
+        };
+        self.audio.scheduled_pool[index].set_active(false);
+        self.audio.slot_ids[index] = None;
+    }
 }
 
 /// The audio thread's: what [`AudioHandle`] sends to. Used only there.
