@@ -54,16 +54,14 @@ mod control;
 mod format;
 mod inputs;
 mod math;
-mod pattern;
 mod recording;
 mod renderer;
-mod sequencer;
 mod time;
 
 pub use audio::events::VoiceError;
 pub use audio::{
     AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, PointError,
-    VoiceId,
+    ScheduledId, VoiceId,
 };
 pub use clock::{ClockHandle, MAX_BPM, MIN_BPM};
 pub use control::Control;
@@ -71,10 +69,8 @@ pub use format::{
     ChannelLayout, ChannelLayoutError, FrameCount, FramePos, OUTPUT_CHANNELS, SAMPLE_RATE,
 };
 pub use inputs::{Input, InputChannels, Inputs, InputsConfig, MAX_INPUTS};
-pub use pattern::{Cell, NoteError, Pattern, PatternId, Patterns, PatternsConfig, Track};
 pub use recording::{Chunk, Recorder, Recorders, RecordersConfig, Recordings, Tap};
 pub use renderer::Renderer;
-pub use sequencer::Sequencer;
 pub use time::{PPQN, TickCount, TickPos};
 
 use renderer::RendererParts;
@@ -85,7 +81,6 @@ pub struct Config {
     pub inputs: InputsConfig,
     pub audio: AudioConfig,
     pub recorders: RecordersConfig,
-    pub patterns: PatternsConfig,
 }
 
 /// Small sizes for tests and examples: no recorders, and a little loaded
@@ -96,7 +91,6 @@ impl Default for Config {
             inputs: InputsConfig::default(),
             audio: AudioConfig::default(),
             recorders: RecordersConfig::default(),
-            patterns: PatternsConfig::default(),
         }
     }
 }
@@ -117,37 +111,30 @@ pub struct Created {
 ///
 /// # Panics
 ///
-/// If `config.inputs.count` is above [`MAX_INPUTS`], `config.audio.voices_per_audio`
-/// is zero, or `config.patterns` has a step length or a step count not
-/// above zero, or more notes than 65,535.
+/// If `config.inputs.count` is above [`MAX_INPUTS`], or `config.audio.voices_per_audio`
+/// is zero.
 pub fn create(config: Config) -> Created {
     let Config {
         inputs,
         audio,
         recorders,
-        patterns,
     } = config;
     let (recorders_control, recorders_realtime, recordings) = recording::create(recorders);
     let (inputs_control, inputs_realtime) = inputs::create(inputs);
     let (audio_control, audio_realtime) = audio::create(audio);
     let (clock_control, clock_realtime) = clock::create();
-    let (patterns_control, patterns_realtime) = pattern::create(patterns);
-    let (sequencer_control, sequencer_realtime) = sequencer::create(patterns_realtime);
     Created {
         control: Control::new(
             inputs_control,
             audio_control,
             recorders_control,
             clock_control,
-            patterns_control,
-            sequencer_control,
         ),
         renderer: Renderer::new(RendererParts {
             inputs: inputs_realtime,
             audio: audio_realtime,
             recorders: recorders_realtime,
             clock: clock_realtime,
-            sequencer: sequencer_realtime,
         }),
         recordings,
     }
@@ -525,109 +512,95 @@ mod tests {
         assert_eq!(audio.set_start(FramePos(1)), Err(PointError::StartPastEnd));
     }
 
+    /// The frames of `out` that are not silent.
+    fn heard(out: &[f32]) -> Vec<usize> {
+        out.chunks(2)
+            .enumerate()
+            .filter(|(_, frame)| frame[0] != 0.0)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
     #[test]
-    fn a_pattern_loops_each_note_on_its_frame() {
-        // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
+    fn a_scheduled_play_loops_on_its_frame() {
+        // At the clock's 120 BPM a tick is 25 frames.
         let Created {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            patterns: PatternsConfig {
-                step_length: TickCount(4),
-                ..PatternsConfig::default()
-            },
-            ..Config::default()
-        });
+        } = create(Config::default());
         let click = load(&mut control, 0, vec![0.5]);
-        let mut pattern = control.patterns().get(0).unwrap();
-        let place = pattern.id();
-        let mut track = pattern.track(0).unwrap();
-        track.set_audio(click);
-        for step in [0, 1, 15] {
-            track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
+        let mut audio = control.audio().get(click.index()).unwrap();
+        for at in [0, 4, 60] {
+            audio
+                .schedule(TickPos(at), NonZeroU8::MAX, Some(TickCount(64)))
+                .unwrap();
         }
-        control.sequencer().queue(place);
         control.clock().start();
 
         let mut out = vec![0.0; 1700 * 2];
         renderer.render(&[], &mut out);
 
-        // The second pass starts at frame 1600, step 0 again.
-        let heard: Vec<usize> = out
-            .chunks(2)
-            .enumerate()
-            .filter(|(_, frame)| frame[0] != 0.0)
-            .map(|(index, _)| index)
-            .collect();
-        assert_eq!(heard, [0, 100, 1500, 1600]);
+        // The second pass starts at frame 1600, tick 64.
+        assert_eq!(heard(&out), [0, 100, 1500, 1600]);
     }
 
     #[test]
-    fn a_change_waits_for_the_end_of_the_pass() {
-        // At the clock's 120 BPM a tick is 25 frames, so a step is 100 and
-        // a pass 1600.
+    fn a_cancelled_play_is_heard_no_more() {
+        // At the clock's 120 BPM a tick is 25 frames, so a loop of 64 ticks
+        // is 1600.
         let Created {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            patterns: PatternsConfig {
-                step_length: TickCount(4),
-                ..PatternsConfig::default()
+        } = create(Config::default());
+        let click = load(&mut control, 0, vec![0.5]);
+        let mut audio = control.audio().get(click.index()).unwrap();
+        let id = audio
+            .schedule(TickPos(0), NonZeroU8::MAX, Some(TickCount(64)))
+            .unwrap();
+        control.clock().start();
+        let mut out = vec![0.0; 800 * 2];
+        renderer.render(&[], &mut out);
+        assert_eq!(heard(&out), [0]);
+
+        control.audio().get(click.index()).unwrap().cancel(id);
+        let mut out = vec![0.0; 2400 * 2];
+        renderer.render(&[], &mut out);
+
+        assert_eq!(heard(&out), []);
+    }
+
+    #[test]
+    fn a_full_pool_refuses_a_schedule() {
+        let Created { mut control, .. } = create(Config {
+            audio: AudioConfig {
+                scheduled_count: 1,
+                ..AudioConfig::default()
             },
             ..Config::default()
         });
-        let click = load(&mut control, 0, vec![0.5]);
-        // A clicks on step 0, B on step 8, so each is told apart by when.
-        let [a, b] = [(0, 0), (1, 8)].map(|(index, step)| {
-            let mut pattern = control.patterns().get(index).unwrap();
-            let place = pattern.id();
-            let mut track = pattern.track(0).unwrap();
-            track.set_audio(click);
-            track.cell(step, 0).unwrap().set(NonZeroU8::MAX).unwrap();
-            place
-        });
-        let mut heard = Vec::new();
-        let mut rendered = 0;
-        let mut render = |frames: usize| {
-            let mut out = vec![0.0; frames * 2];
-            renderer.render(&[], &mut out);
-            let clicks = out
-                .chunks(2)
-                .enumerate()
-                .filter(|(_, frame)| frame[0] != 0.0);
-            heard.extend(clicks.map(|(index, _)| rendered + index));
-            rendered += frames;
-        };
+        let mut audio = control.audio().get(0).unwrap();
+        let id = audio.schedule(TickPos(0), NonZeroU8::MAX, None).unwrap();
+        assert_eq!(audio.schedule(TickPos(0), NonZeroU8::MAX, None), None);
 
-        control.sequencer().queue(a);
-        control.clock().start();
-        render(800);
-        // Had B started at once, its step 8 would be heard at 800.
-        control.sequencer().queue(b);
-        render(1200);
-        // B's step 8 at 2400 is still heard; its next, at 4000, is not.
-        control.sequencer().stop_at_end();
-        render(2100);
-
-        assert_eq!(heard, [0, 2400]);
+        // Cancelled, its room is free again; a stale id cancels nothing.
+        audio.cancel(id);
+        let newer = audio.schedule(TickPos(0), NonZeroU8::MAX, None).unwrap();
+        audio.cancel(id);
+        assert_eq!(audio.schedule(TickPos(0), NonZeroU8::MAX, None), None);
+        assert_ne!(newer, id);
     }
 
-    /// Queues pattern 0 with a note on its first step that plays `place`,
-    /// and starts the clock.
+    /// Schedules `place` once at tick 0, and starts the clock.
     fn sequence(control: &mut Control, place: AudioPlaceId) {
-        let mut pattern = control.patterns().get(0).unwrap();
-        let id = pattern.id();
-        let mut track = pattern.track(0).unwrap();
-        track.set_audio(place);
-        track.cell(0, 0).unwrap().set(NonZeroU8::MAX).unwrap();
-        control.sequencer().queue(id);
+        let mut audio = control.audio().get(place.index()).unwrap();
+        audio.schedule(TickPos(0), NonZeroU8::MAX, None).unwrap();
         control.clock().start();
     }
 
     #[test]
-    fn a_pause_ends_the_patterns_notes_but_not_a_played_voice() {
+    fn a_pause_ends_the_scheduled_plays_but_not_a_played_voice() {
         let Created {
             mut control,
             mut renderer,
@@ -648,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_ends_the_patterns_notes() {
+    fn a_stop_ends_the_scheduled_plays() {
         let Created {
             mut control,
             mut renderer,
@@ -668,18 +641,11 @@ mod tests {
 
     #[test]
     fn a_cut_note_does_not_sound_again_on_the_next_start() {
-        // At the clock's 120 BPM a tick is 25 frames, so a step is 100.
         let Created {
             mut control,
             mut renderer,
             ..
-        } = create(Config {
-            patterns: PatternsConfig {
-                step_length: TickCount(4),
-                ..PatternsConfig::default()
-            },
-            ..Config::default()
-        });
+        } = create(Config::default());
         let note = load(&mut control, 0, vec![0.5; 1000]);
         sequence(&mut control, note);
         let mut out = vec![0.0; 50 * 2];
@@ -687,7 +653,7 @@ mod tests {
 
         control.clock().pause();
         renderer.render(&[], &mut out);
-        // The rest of step 0, before step 1, which holds no note.
+        // Its tick has passed, so it is not played again.
         control.clock().start();
         renderer.render(&[], &mut out);
 

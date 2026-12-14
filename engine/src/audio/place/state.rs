@@ -22,9 +22,8 @@ pub(super) struct AudioPlaceState {
     level: AtomicU32,
 }
 
-impl Default for AudioPlaceState {
-    /// Not derived: a level of zero bits would be silence.
-    fn default() -> Self {
+impl AudioPlaceState {
+    pub(super) fn new() -> Self {
         Self {
             start: AtomicUsize::new(0),
             end: AtomicUsize::new(0),
@@ -32,9 +31,7 @@ impl Default for AudioPlaceState {
             level: AtomicU32::new(1.0_f32.to_bits()),
         }
     }
-}
 
-impl AudioPlaceState {
     // Relaxed throughout: each value is a whole change on its own. Only the
     // control side stores.
 

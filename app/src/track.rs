@@ -3,7 +3,7 @@
 use std::num::NonZeroU8;
 use std::path::Path;
 
-use engine::{AudioPlaceId, ChannelLayout, Control, VoiceError};
+use engine::{AudioPlaceId, ChannelLayout, Control, ScheduledId, TickPos, VoiceError};
 use thiserror::Error;
 
 use crate::decode::{self, DecodeError};
@@ -49,11 +49,16 @@ pub enum ReadError {
 pub(crate) struct TrackEntry {
     /// The engine's audio place this track owns: nothing else loads it.
     place: AudioPlaceId,
+    /// The scheduled play on each step, if it holds a note.
+    steps: [Option<ScheduledId>; crate::STEPS],
 }
 
 impl TrackEntry {
     pub(crate) fn new(place: AudioPlaceId) -> Self {
-        Self { place }
+        Self {
+            place,
+            steps: [None; crate::STEPS],
+        }
     }
 }
 
@@ -61,12 +66,12 @@ impl TrackEntry {
 /// nothing is held or freed.
 #[derive(Debug)]
 pub struct Track<'a> {
-    entry: &'a TrackEntry,
+    entry: &'a mut TrackEntry,
     control: &'a mut Control,
 }
 
 impl<'a> Track<'a> {
-    pub(crate) fn new(entry: &'a TrackEntry, control: &'a mut Control) -> Self {
+    pub(crate) fn new(entry: &'a mut TrackEntry, control: &'a mut Control) -> Self {
         Self { entry, control }
     }
 
@@ -136,8 +141,8 @@ impl<'a> Track<'a> {
         Ok(())
     }
 
-    /// Puts a note at full velocity on `step` of this track in the
-    /// pattern, played each time the clock passes it; one already there
+    /// Puts a note at full velocity on `step` of this track, played each
+    /// time the clock passes it in the looped bar; one already there
     /// stays. Steps count from 0 to [`STEPS`](crate::STEPS); one past the
     /// last panics.
     ///
@@ -151,33 +156,33 @@ impl<'a> Track<'a> {
     /// track.clear_step(6);
     /// ```
     pub fn set_step(&mut self, step: usize) {
-        let index = self.pattern_track();
-        let mut pattern = self.control.patterns().get(0).expect("the one pattern");
-        let mut track = pattern
-            .track(index)
-            .expect("a pattern track for each track");
-        let mut cell = track.cell(step, 0).expect("a step below STEPS");
-        cell.set(NonZeroU8::MAX)
+        if self.entry.steps[step].is_some() {
+            return;
+        }
+        let at = TickPos(step as u32 * crate::STEP_LENGTH.0);
+        let mut place = self
+            .control
+            .audio()
+            .get(self.entry.place.index())
+            .expect("an id names a place that exists");
+        let id = place
+            .schedule(at, NonZeroU8::MAX, Some(crate::BAR))
             .expect("create sizes the pool to hold a note on every step");
+        self.entry.steps[step] = Some(id);
     }
 
     /// Takes the note off `step`, if one is there. Past the last step
     /// there is nothing to take.
     pub fn clear_step(&mut self, step: usize) {
-        let index = self.pattern_track();
-        let mut pattern = self.control.patterns().get(0).expect("the one pattern");
-        let mut track = pattern
-            .track(index)
-            .expect("a pattern track for each track");
-        if let Some(mut cell) = track.cell(step, 0) {
-            cell.clear();
-        }
-    }
-
-    /// `create` points the pattern track at each index at the place with
-    /// the same index.
-    fn pattern_track(&self) -> usize {
-        self.entry.place.index()
+        let Some(id) = self.entry.steps.get_mut(step).and_then(Option::take) else {
+            return;
+        };
+        let mut place = self
+            .control
+            .audio()
+            .get(self.entry.place.index())
+            .expect("an id names a place that exists");
+        place.cancel(id);
     }
 }
 

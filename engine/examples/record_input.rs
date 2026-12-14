@@ -32,7 +32,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             count: 1,
             queue_length: engine::FrameCount(SAMPLE_RATE as usize / 2),
         },
-        ..engine::Config::default()
     });
     let mut stream = device.start(move |capture, out| renderer.render(capture, out))?;
 

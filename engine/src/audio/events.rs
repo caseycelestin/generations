@@ -27,7 +27,8 @@ pub(super) fn create(queue_length: usize) -> (EventSender, EventReceiver) {
 pub(crate) enum StartedBy {
     /// A play the control side sent, by its message number.
     Control(u32),
-    Sequencer,
+    /// A scheduled play whose tick came round.
+    Scheduled,
 }
 
 /// One voice to start.
@@ -41,8 +42,8 @@ pub(crate) struct Play {
     pub(crate) velocity: NonZeroU8,
 }
 
-/// What voices are asked to do, by the control side or the sequencer, in
-/// the order asked.
+/// What voices are asked to do, by the control side or a scheduled play,
+/// in the order asked.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Event {
     Play(Play),

@@ -2,15 +2,22 @@ mod buffer;
 pub(crate) mod events;
 mod loading;
 mod place;
+mod state;
+
+use std::num::NonZeroU8;
+use std::sync::Arc;
 
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;
-use self::events::{Event, EventReceiver, EventSender, VoiceError};
+use self::events::{Event, EventReceiver, EventSender, Play, StartedBy, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
 pub use self::place::PointError;
 use self::place::{AudioPlace, AudioPlaceControl};
+use self::state::ScheduledState;
+use crate::clock::TickRange;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
+use crate::time::{TickCount, TickPos};
 
 /// Fixed for the run.
 #[derive(Debug, Clone, Copy)]
@@ -24,6 +31,8 @@ pub struct AudioConfig {
     pub event_queue_length: usize,
     /// Voices each audio place has of its own. Above zero.
     pub voices_per_audio: usize,
+    /// Scheduled plays there can be at once, for every place together.
+    pub scheduled_count: usize,
 }
 
 /// Small sizes for tests and examples: a little loaded audio.
@@ -34,6 +43,7 @@ impl Default for AudioConfig {
             load_queue_length: 8,
             event_queue_length: 256,
             voices_per_audio: 4,
+            scheduled_count: 128,
         }
     }
 }
@@ -46,8 +56,11 @@ pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
     let (load_sender, load_receiver) = loading::create(config.load_queue_length);
     let (event_sender, event_receiver) = events::create(config.event_queue_length);
     let (controls, places) = place::create(config.count, config.voices_per_audio);
-    let control = AudioHandle::new(load_sender, event_sender, controls);
-    let realtime = Audio::new(load_receiver, event_receiver, places);
+    let scheduled_pool: Arc<[ScheduledState]> = (0..config.scheduled_count)
+        .map(|_| ScheduledState::default())
+        .collect();
+    let control = AudioHandle::new(load_sender, event_sender, controls, scheduled_pool.clone());
+    let realtime = Audio::new(load_receiver, event_receiver, places, scheduled_pool);
     (control, realtime)
 }
 
@@ -59,6 +72,13 @@ pub struct AudioHandle {
     event_sender: EventSender,
     /// By index, the same on both sides.
     entries: Box<[AudioPlaceControl]>,
+    /// Scheduled plays, for every place; never resized.
+    scheduled_pool: Arc<[ScheduledState]>,
+    /// Which scheduled play each entry of the pool holds, by index; `None` when
+    /// free.
+    scheduled_ids: Box<[Option<ScheduledId>]>,
+    /// The last scheduled play's number, 0 before any.
+    scheduled: u32,
 }
 
 impl AudioHandle {
@@ -66,11 +86,15 @@ impl AudioHandle {
         load_sender: LoadSender,
         event_sender: EventSender,
         entries: Box<[AudioPlaceControl]>,
+        scheduled_pool: Arc<[ScheduledState]>,
     ) -> Self {
         Self {
             load_sender,
             event_sender,
             entries,
+            scheduled_ids: vec![None; scheduled_pool.len()].into_boxed_slice(),
+            scheduled_pool,
+            scheduled: 0,
         }
     }
 
@@ -100,6 +124,10 @@ pub struct VoiceId {
     place: usize,
     number: u32,
 }
+
+/// One scheduled play, never reused, so a stale id cancels nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ScheduledId(u32);
 
 /// The control side's handle to one place, borrowed for as long as it is
 /// used: places always exist, so nothing is held or freed.
@@ -265,6 +293,73 @@ impl AudioPlaceHandle<'_> {
     pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
         self.audio.event_sender.stop(id)
     }
+
+    /// Plays this place at `at`, and again every `loop_length` after it
+    /// if given, until cancelled; a `loop_length` of zero plays once, as
+    /// `None` does. `None` when the pool is full.
+    ///
+    /// ```no_run
+    /// use std::num::NonZeroU8;
+    ///
+    /// use engine::{ChannelLayout, PPQN, TickCount, TickPos};
+    ///
+    /// let engine::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     ..
+    /// } = engine::create(engine::Config::default());
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 4_800], ChannelLayout::Mono)?;
+    /// // On the second beat of every bar of 4/4.
+    /// let bar = TickCount(4 * PPQN as u32);
+    /// let id = audio
+    ///     .schedule(TickPos(PPQN as u32), NonZeroU8::MAX, Some(bar))
+    ///     .expect("the pool is empty");
+    ///
+    /// // Heard while the clock runs, until it is cancelled.
+    /// control.clock().start();
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// control.audio().get(0).expect("still there").cancel(id);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn schedule(
+        &mut self,
+        at: TickPos,
+        velocity: NonZeroU8,
+        loop_length: Option<TickCount>,
+    ) -> Option<ScheduledId> {
+        let index = self
+            .audio
+            .scheduled_pool
+            .iter()
+            .position(|scheduled| !scheduled.active())?;
+        let scheduled = &self.audio.scheduled_pool[index];
+        scheduled.set_audio_place(self.index);
+        scheduled.set_at(at);
+        scheduled.set_velocity(velocity);
+        scheduled.set_loop_length(loop_length);
+        scheduled.set_active(true);
+        let number = self.audio.scheduled.wrapping_add(1);
+        self.audio.scheduled = number;
+        let id = ScheduledId(number);
+        self.audio.scheduled_ids[index] = Some(id);
+        Some(id)
+    }
+
+    /// Does nothing once cancelled, so a stale id never cancels a newer
+    /// play.
+    pub fn cancel(&mut self, id: ScheduledId) {
+        let Some(index) = self
+            .audio
+            .scheduled_ids
+            .iter()
+            .position(|scheduled_id| *scheduled_id == Some(id))
+        else {
+            return;
+        };
+        self.audio.scheduled_pool[index].set_active(false);
+        self.audio.scheduled_ids[index] = None;
+    }
 }
 
 /// The audio thread's: what [`AudioHandle`] sends to. Used only there.
@@ -277,6 +372,8 @@ pub(crate) struct Audio {
     load_receiver: LoadReceiver,
     /// Plays and stops, for every place.
     event_receiver: EventReceiver,
+    /// Scheduled plays, for every place; never resized.
+    scheduled_pool: Arc<[ScheduledState]>,
 }
 
 impl Audio {
@@ -284,11 +381,13 @@ impl Audio {
         load_receiver: LoadReceiver,
         event_receiver: EventReceiver,
         places: Box<[AudioPlace]>,
+        scheduled_pool: Arc<[ScheduledState]>,
     ) -> Self {
         Self {
             places,
             load_receiver,
             event_receiver,
+            scheduled_pool,
         }
     }
 
@@ -305,19 +404,46 @@ impl Audio {
         }
     }
 
-    /// One play or stop, from the ring or the sequencer, handed to its
-    /// place.
+    /// One play or stop, from the ring, handed to its place.
     pub(crate) fn handle(&mut self, event: Event) {
-        match event {
-            Event::Play(play) => self.places[play.place].play(play),
-            Event::Stop(id) => self.places[id.place].stop(id),
+        let place = match event {
+            Event::Play(play) => play.place,
+            Event::Stop(id) => id.place,
+        };
+        self.places[place].handle(event);
+    }
+
+    /// Starts a voice for each active scheduled play whose next tick falls
+    /// in `range`.
+    pub(crate) fn play_scheduled(&mut self, range: TickRange) {
+        for scheduled in self.scheduled_pool.iter() {
+            if !scheduled.active() {
+                continue;
+            }
+            let mut tick = scheduled.at();
+            if let Some(loop_length) = scheduled.loop_length()
+                && let Some(behind) = range.first_tick().checked_sub(tick)
+            {
+                let repeat = behind.div_ceil(loop_length);
+                tick = tick.saturating_add(loop_length.saturating_mul(repeat));
+            }
+            let Some(offset) = range.frame_of(tick) else {
+                continue;
+            };
+            let place = scheduled.audio_place();
+            self.places[place].handle(Event::Play(Play {
+                place,
+                started_by: StartedBy::Scheduled,
+                offset,
+                velocity: scheduled.velocity(),
+            }));
         }
     }
 
-    /// Ends every voice the sequencer started, in every place.
-    pub(crate) fn stop_sequencer_voices(&mut self) {
+    /// Ends every voice a scheduled play started, in every place.
+    pub(crate) fn stop_scheduled_voices(&mut self) {
         for place in self.places.iter_mut() {
-            place.stop_sequencer_voices();
+            place.stop_scheduled_voices();
         }
     }
 

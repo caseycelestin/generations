@@ -1,5 +1,4 @@
-//! A two-bar pattern, low kicks in the first bar and high blips in the
-//! second, with the main out recorded from the start of the second bar,
+//! Two bars looped, low kicks in the first and high blips in the second, with the main out recorded from the start of the second bar,
 //! then played back: only the blips.
 //!
 //! Usage: `cargo run --example record_at`. Needs a duplex device.
@@ -11,7 +10,7 @@ use std::sync::mpsc;
 use std::thread::{self, sleep};
 use std::time::Duration;
 
-use engine::{ChannelLayout, PPQN, PatternsConfig, SAMPLE_RATE, Tap, TickPos};
+use engine::{ChannelLayout, PPQN, SAMPLE_RATE, Tap, TickCount, TickPos};
 
 mod device;
 use device::Device;
@@ -19,7 +18,7 @@ use device::Device;
 fn main() -> Result<(), Box<dyn Error>> {
     let device = Device::default_duplex()?;
     // Room for the kick, the blip and the recording played back; one
-    // recorder whose ring holds half a second; patterns two bars of 16ths.
+    // recorder whose ring holds half a second.
     let engine::Created {
         mut control,
         mut renderer,
@@ -32,10 +31,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         recorders: engine::RecordersConfig {
             count: 1,
             queue_length: engine::FrameCount(SAMPLE_RATE as usize / 2),
-        },
-        patterns: PatternsConfig {
-            steps: 32,
-            ..PatternsConfig::default()
         },
         ..engine::Config::default()
     });
@@ -59,29 +54,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             0.5 * (TAU * 1760.0 * t).sin() * (-40.0 * t).exp()
         })
         .collect();
-    // Loaded first: a pattern view borrows `control` until it is dropped.
-    let mut audio = control.audio().get(0).expect("3 places");
-    audio.load(kick, ChannelLayout::Mono)?;
-    let kick_place = audio.id();
-    let mut audio = control.audio().get(1).expect("3 places");
-    audio.load(blip, ChannelLayout::Mono)?;
-    let blip_place = audio.id();
-
-    let patterns = control.patterns();
-    let mut pattern = patterns.get(0).expect("4 patterns");
-    let pattern_place = pattern.id();
-    let velocity = NonZeroU8::MAX;
-    // Every 4th 16th is a beat: the first bar's on one track, the second's
-    // on another.
-    let mut track = pattern.track(0).expect("4 tracks");
-    track.set_audio(kick_place);
-    for step in [0, 4, 8, 12] {
-        track.cell(step, 0).expect("32 steps").set(velocity)?;
-    }
-    let mut track = pattern.track(1).expect("4 tracks");
-    track.set_audio(blip_place);
-    for step in [16, 20, 24, 28] {
-        track.cell(step, 0).expect("32 steps").set(velocity)?;
+    // Each beat a scheduled play, repeating every two bars: the first
+    // bar's beats the kick, the second's the blip.
+    let beat = PPQN as u32;
+    let two_bars = TickCount(8 * beat);
+    for (index, (samples, beats)) in [(kick, 0..4), (blip, 4..8)].into_iter().enumerate() {
+        let mut audio = control.audio().get(index).expect("3 places");
+        audio.load(samples, ChannelLayout::Mono)?;
+        for at in beats {
+            audio
+                .schedule(TickPos(at * beat), NonZeroU8::MAX, Some(two_bars))
+                .expect("room in the pool");
+        }
     }
 
     // Empties the ring every 10 ms, well inside the half second it holds,
@@ -114,7 +98,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         .record_at(Tap::MainOut, second_bar);
 
     println!("four kicks, then four blips, recorded from the first blip");
-    control.sequencer().queue(pattern_place);
     control.clock().start();
     // A bar at 120 BPM is two seconds; this stops a little into the loop's
     // next kick bar, so the recording runs past the second bar.

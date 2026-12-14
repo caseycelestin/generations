@@ -25,14 +25,14 @@ is a lineage of printed audio, not a stack of adjustable parameters.
 
 ## Status
 
-Early: eight tracks play loaded WAVs from one step pattern, and nothing
-prints yet. The workspace has three packages:
+Early: eight tracks play loaded WAVs on a looped bar of steps, and
+nothing prints yet. The workspace has three packages:
 
 - [engine/](engine/README.md): a real-time audio engine for music, which
   generations is built on. It is not specific to this project.
 - `app/`: what generations is, with no window: tracks that load a WAV
-  and have a level, a transport, and one pattern of a bar of 8th notes,
-  for now, that loops and plays them. Every front end is built on it.
+  and have a level, a transport, and a bar of 8th-note steps each, for
+  now, that loops and plays them. Every front end is built on it.
 - `desktop/`: the first front end, an egui window laid out as a device
   would be: a fader and a select button for each track, a screen, a
   transport and step buttons.

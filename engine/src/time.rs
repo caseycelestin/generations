@@ -21,11 +21,38 @@ impl TickPos {
     pub fn div_ceil(self, count: TickCount) -> u32 {
         self.0.div_ceil(count.0)
     }
+
+    /// The ticks from `earlier` to this; `None` if `earlier` is after it.
+    pub fn checked_sub(self, earlier: TickPos) -> Option<TickCount> {
+        self.0.checked_sub(earlier.0).map(TickCount)
+    }
+
+    /// `None` past `TickPos::MAX`.
+    pub fn checked_add(self, count: TickCount) -> Option<Self> {
+        self.0.checked_add(count.0).map(Self)
+    }
+
+    /// Stops at `TickPos::MAX`.
+    pub fn saturating_add(self, count: TickCount) -> Self {
+        Self(self.0.saturating_add(count.0))
+    }
 }
 
 /// A whole number of ticks on the grid, such as a step's length.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TickCount(pub u32);
+
+impl TickCount {
+    /// As `/`, but a part of `count` left over counts as one more.
+    pub fn div_ceil(self, count: TickCount) -> u32 {
+        self.0.div_ceil(count.0)
+    }
+
+    /// Stops at `u32::MAX` ticks.
+    pub fn saturating_mul(self, times: u32) -> Self {
+        Self(self.0.saturating_mul(times))
+    }
+}
 
 /// Past `TickPos::MAX`: as with `u32`, panics in debug builds and wraps in
 /// release.

@@ -54,14 +54,14 @@ impl ClockHandle {
         self.state.set_running(true);
     }
 
-    /// The notes the pattern started end at the renderer's next block.
+    /// The voices scheduled plays started end at the renderer's next block.
     pub fn pause(&self) {
         self.state.set_running(false);
     }
 
     /// Back to tick 0 at the renderer's next block, even if a `start`
-    /// comes before it. The notes the pattern started end there, as on a
-    /// pause.
+    /// comes before it. The voices scheduled plays started end there, as on
+    /// a pause.
     pub fn stop(&self) {
         // The pause first, so a renderer that takes the reset is paused too.
         self.state.set_running(false);
@@ -214,13 +214,6 @@ impl TickRange {
     pub(crate) fn first_tick(self) -> TickPos {
         // Not negative: the clock starts at 0 and only moves on.
         TickPos(self.start.ceil() as u32)
-    }
-
-    /// The first whole tick after the range, so the whole ticks in it are
-    /// `first_tick` up to but not including this. Its end rounded up, as
-    /// the end itself is not in the range.
-    pub(crate) fn end_tick(self) -> TickPos {
-        TickPos(self.end.ceil() as u32)
     }
 }
 
