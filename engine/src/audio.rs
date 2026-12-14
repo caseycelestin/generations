@@ -297,6 +297,31 @@ impl AudioPlaceHandle<'_> {
     /// Plays this place at `at`, and again every `loop_length` after it
     /// if given, until cancelled; a `loop_length` of zero plays once, as
     /// `None` does. `None` when the pool is full.
+    ///
+    /// ```no_run
+    /// use std::num::NonZeroU8;
+    ///
+    /// use engine::{ChannelLayout, PPQN, TickCount, TickPos};
+    ///
+    /// let engine::Created {
+    ///     mut control,
+    ///     mut renderer,
+    ///     ..
+    /// } = engine::create(engine::Config::default());
+    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
+    /// audio.load(vec![0.5; 4_800], ChannelLayout::Mono)?;
+    /// // On the second beat of every bar of 4/4.
+    /// let bar = TickCount(4 * PPQN as u32);
+    /// let id = audio
+    ///     .schedule(TickPos(PPQN as u32), NonZeroU8::MAX, Some(bar))
+    ///     .expect("the pool is empty");
+    ///
+    /// // Heard while the clock runs, until it is cancelled.
+    /// control.clock().start();
+    /// renderer.render(&[], &mut [0.0; 512 * 2]);
+    /// control.audio().get(0).expect("still there").cancel(id);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn schedule(
         &mut self,
         at: TickPos,
