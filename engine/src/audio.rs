@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;
-use self::events::{Event, EventReceiver, EventSender, VoiceError};
+use self::events::{Event, EventReceiver, EventSender, Play, StartedBy, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
 use self::place::{AudioPlace, AudioPlaceControl};
@@ -397,8 +397,21 @@ impl Audio {
 
     /// Each place's scheduled plays that fall in `range`.
     pub(crate) fn play_scheduled(&mut self, range: TickRange) {
-        for place in self.places.iter_mut() {
-            place.play_scheduled(range);
+        for scheduled in self.scheduled_pool.iter() {
+            if !scheduled.active() {
+                continue;
+            }
+            let tick = next_tick(scheduled.at(), scheduled.loop_length(), range.first_tick());
+            let Some(offset) = range.frame_of(tick) else {
+                continue;
+            };
+            let place = scheduled.audio_place();
+            self.places[place].handle(Event::Play(Play {
+                place,
+                started_by: StartedBy::Scheduled,
+                offset,
+                velocity: scheduled.velocity(),
+            }));
         }
     }
 
@@ -424,4 +437,17 @@ impl Audio {
             place.render(out, scratch);
         }
     }
+}
+
+/// The tick of the first repeat of `at`, one every `loop_length`, at or
+/// after `from`; `at` itself when it plays once or `from` is before it.
+fn next_tick(at: TickPos, loop_length: Option<TickCount>, from: TickPos) -> TickPos {
+    let Some(loop_length) = loop_length else {
+        return at;
+    };
+    let Some(behind) = from.checked_sub(at) else {
+        return at;
+    };
+    let repeat = behind.div_ceil(loop_length);
+    at.saturating_add(loop_length.saturating_mul(repeat))
 }
