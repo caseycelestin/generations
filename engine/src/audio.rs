@@ -2,8 +2,10 @@ mod buffer;
 pub(crate) mod events;
 mod loading;
 mod place;
+mod state;
 
 use std::num::NonZeroU8;
+use std::sync::Arc;
 
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;
@@ -12,6 +14,7 @@ pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
 use self::place::{AudioPlace, AudioPlaceControl};
 pub use self::place::{LoopLengthError, PointError};
+use self::state::ScheduledSlotState;
 use crate::clock::TickRange;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 use crate::time::{TickCount, TickPos};
@@ -30,6 +33,8 @@ pub struct AudioConfig {
     pub voices_per_audio: usize,
     /// Scheduled-play slots each audio place has of its own.
     pub scheduled_per_audio: usize,
+    /// Scheduled plays there can be at once, for every place together.
+    pub scheduled_count: usize,
 }
 
 /// Small sizes for tests and examples: a little loaded audio.
@@ -41,6 +46,7 @@ impl Default for AudioConfig {
             event_queue_length: 256,
             voices_per_audio: 4,
             scheduled_per_audio: 16,
+            scheduled_count: 128,
         }
     }
 }
@@ -57,8 +63,11 @@ pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
         config.voices_per_audio,
         config.scheduled_per_audio,
     );
-    let control = AudioHandle::new(load_sender, event_sender, controls);
-    let realtime = Audio::new(load_receiver, event_receiver, places);
+    let scheduled_pool: Arc<[ScheduledSlotState]> = (0..config.scheduled_count)
+        .map(|_| ScheduledSlotState::default())
+        .collect();
+    let control = AudioHandle::new(load_sender, event_sender, controls, scheduled_pool.clone());
+    let realtime = Audio::new(load_receiver, event_receiver, places, scheduled_pool);
     (control, realtime)
 }
 
@@ -70,6 +79,13 @@ pub struct AudioHandle {
     event_sender: EventSender,
     /// By index, the same on both sides.
     entries: Box<[AudioPlaceControl]>,
+    /// Scheduled-play slots, for every place; never resized.
+    scheduled_pool: Arc<[ScheduledSlotState]>,
+    /// Which scheduled play each slot holds, by slot index; `None` when
+    /// free.
+    slot_ids: Box<[Option<ScheduledId>]>,
+    /// The last scheduled play's number, 0 before any.
+    scheduled: u32,
 }
 
 impl AudioHandle {
@@ -77,11 +93,15 @@ impl AudioHandle {
         load_sender: LoadSender,
         event_sender: EventSender,
         entries: Box<[AudioPlaceControl]>,
+        scheduled_pool: Arc<[ScheduledSlotState]>,
     ) -> Self {
         Self {
             load_sender,
             event_sender,
             entries,
+            slot_ids: vec![None; scheduled_pool.len()].into_boxed_slice(),
+            scheduled_pool,
+            scheduled: 0,
         }
     }
 
@@ -111,6 +131,10 @@ pub struct VoiceId {
     place: usize,
     number: u32,
 }
+
+/// One scheduled play, never reused, so a stale id cancels nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ScheduledId(u32);
 
 /// The control side's handle to one place, borrowed for as long as it is
 /// used: places always exist, so nothing is held or freed.
@@ -277,67 +301,30 @@ impl AudioPlaceHandle<'_> {
         self.audio.event_sender.stop(id)
     }
 
-    /// `None` past the place's last slot.
-    pub fn scheduled(&self, index: usize) -> Option<ScheduledPlayHandle<'_>> {
-        let place = &self.audio.entries[self.index];
-        (index < place.scheduled_count()).then_some(ScheduledPlayHandle { place, index })
-    }
-}
-
-/// The control side's handle to one scheduled-play slot of a place,
-/// borrowed for as long as it is used: slots always exist, so nothing is
-/// held or freed.
-#[derive(Debug)]
-pub struct ScheduledPlayHandle<'a> {
-    place: &'a AudioPlaceControl,
-    index: usize,
-}
-
-impl ScheduledPlayHandle<'_> {
-    pub fn at(&self) -> TickPos {
-        self.place.scheduled_at(self.index)
-    }
-
-    /// Moving an active slot is best effort: for one block the renderer
-    /// may play the old tick or the new.
-    pub fn set_at(&self, at: TickPos) {
-        self.place.set_scheduled_at(self.index, at);
-    }
-
-    pub fn velocity(&self) -> NonZeroU8 {
-        self.place.scheduled_velocity(self.index)
-    }
-
-    pub fn set_velocity(&self, velocity: NonZeroU8) {
-        self.place.set_scheduled_velocity(self.index, velocity);
-    }
-
-    pub fn looping(&self) -> bool {
-        self.place.scheduled_looping(self.index)
-    }
-
-    /// Plays every `loop_length` ticks after its tick, rather than once.
-    pub fn set_looping(&self, looping: bool) {
-        self.place.set_scheduled_looping(self.index, looping);
-    }
-
-    pub fn loop_length(&self) -> TickCount {
-        self.place.scheduled_loop_length(self.index)
-    }
-
-    /// A bar of 4/4 until set.
-    pub fn set_loop_length(&self, length: TickCount) -> Result<(), LoopLengthError> {
-        self.place.set_scheduled_loop_length(self.index, length)
-    }
-
-    pub fn active(&self) -> bool {
-        self.place.scheduled_active(self.index)
-    }
-
-    /// Set the tick first: switched on before it moves, the slot may
-    /// play its old tick.
-    pub fn set_active(&self, active: bool) {
-        self.place.set_scheduled_active(self.index, active);
+    /// Plays this place at `at`, and again every `loop_length` after it
+    /// if given, until cancelled. `None` when every slot is taken.
+    pub fn schedule(
+        &mut self,
+        at: TickPos,
+        velocity: NonZeroU8,
+        loop_length: Option<TickCount>,
+    ) -> Option<ScheduledId> {
+        let index = self
+            .audio
+            .scheduled_pool
+            .iter()
+            .position(|slot| !slot.active())?;
+        let slot = &self.audio.scheduled_pool[index];
+        slot.set_audio_place(self.index);
+        slot.set_at(at);
+        slot.set_velocity(velocity);
+        slot.set_loop_length(loop_length);
+        slot.set_active(true);
+        let number = self.audio.scheduled.wrapping_add(1);
+        self.audio.scheduled = number;
+        let id = ScheduledId(number);
+        self.audio.slot_ids[index] = Some(id);
+        Some(id)
     }
 }
 
@@ -351,6 +338,8 @@ pub(crate) struct Audio {
     load_receiver: LoadReceiver,
     /// Plays and stops, for every place.
     event_receiver: EventReceiver,
+    /// Scheduled-play slots, for every place; never resized.
+    scheduled_pool: Arc<[ScheduledSlotState]>,
 }
 
 impl Audio {
@@ -358,11 +347,13 @@ impl Audio {
         load_receiver: LoadReceiver,
         event_receiver: EventReceiver,
         places: Box<[AudioPlace]>,
+        scheduled_pool: Arc<[ScheduledSlotState]>,
     ) -> Self {
         Self {
             places,
             load_receiver,
             event_receiver,
+            scheduled_pool,
         }
     }
 
