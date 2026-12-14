@@ -7,7 +7,7 @@ use crate::time::{TickCount, TickPos};
 
 /// One scheduled-play slot.
 #[derive(Debug)]
-pub(super) struct ScheduledSlotState {
+pub(super) struct ScheduledState {
     /// The index of the audio place it plays.
     audio_place: AtomicUsize,
     /// The tick it plays at, as a `TickPos`'s value.
@@ -20,7 +20,7 @@ pub(super) struct ScheduledSlotState {
     active: AtomicBool,
 }
 
-impl Default for ScheduledSlotState {
+impl Default for ScheduledState {
     /// The first audio place, at tick 0, full velocity, playing once, and off. Not derived: a
     /// velocity of 0 is none.
     fn default() -> Self {
@@ -34,7 +34,7 @@ impl Default for ScheduledSlotState {
     }
 }
 
-impl ScheduledSlotState {
+impl ScheduledState {
     // Only the control side stores; both sides read. `active` is Release
     // on store and Acquire on load, so the rest may be Relaxed: each is
     // stored before `set_active` and read after `active`.

@@ -14,7 +14,7 @@ pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
 pub use self::place::PointError;
 use self::place::{AudioPlace, AudioPlaceControl};
-use self::state::ScheduledSlotState;
+use self::state::ScheduledState;
 use crate::clock::TickRange;
 use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
 use crate::time::{TickCount, TickPos};
@@ -56,8 +56,8 @@ pub(crate) fn create(config: AudioConfig) -> (AudioHandle, Audio) {
     let (load_sender, load_receiver) = loading::create(config.load_queue_length);
     let (event_sender, event_receiver) = events::create(config.event_queue_length);
     let (controls, places) = place::create(config.count, config.voices_per_audio);
-    let scheduled_pool: Arc<[ScheduledSlotState]> = (0..config.scheduled_count)
-        .map(|_| ScheduledSlotState::default())
+    let scheduled_pool: Arc<[ScheduledState]> = (0..config.scheduled_count)
+        .map(|_| ScheduledState::default())
         .collect();
     let control = AudioHandle::new(load_sender, event_sender, controls, scheduled_pool.clone());
     let realtime = Audio::new(load_receiver, event_receiver, places, scheduled_pool);
@@ -73,7 +73,7 @@ pub struct AudioHandle {
     /// By index, the same on both sides.
     entries: Box<[AudioPlaceControl]>,
     /// Scheduled-play slots, for every place; never resized.
-    scheduled_pool: Arc<[ScheduledSlotState]>,
+    scheduled_pool: Arc<[ScheduledState]>,
     /// Which scheduled play each slot holds, by slot index; `None` when
     /// free.
     slot_ids: Box<[Option<ScheduledId>]>,
@@ -86,7 +86,7 @@ impl AudioHandle {
         load_sender: LoadSender,
         event_sender: EventSender,
         entries: Box<[AudioPlaceControl]>,
-        scheduled_pool: Arc<[ScheduledSlotState]>,
+        scheduled_pool: Arc<[ScheduledState]>,
     ) -> Self {
         Self {
             load_sender,
@@ -347,7 +347,7 @@ pub(crate) struct Audio {
     /// Plays and stops, for every place.
     event_receiver: EventReceiver,
     /// Scheduled-play slots, for every place; never resized.
-    scheduled_pool: Arc<[ScheduledSlotState]>,
+    scheduled_pool: Arc<[ScheduledState]>,
 }
 
 impl Audio {
@@ -355,7 +355,7 @@ impl Audio {
         load_receiver: LoadReceiver,
         event_receiver: EventReceiver,
         places: Box<[AudioPlace]>,
-        scheduled_pool: Arc<[ScheduledSlotState]>,
+        scheduled_pool: Arc<[ScheduledState]>,
     ) -> Self {
         Self {
             places,
