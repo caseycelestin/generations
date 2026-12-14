@@ -1,7 +1,6 @@
 //! One audio place as each side keeps it: the control side's record of it,
 //! and the audio thread's audio and the voices playing it.
 
-mod scheduled;
 mod state;
 mod voice;
 
@@ -10,7 +9,6 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use self::scheduled::ScheduledPlay;
 use self::state::AudioPlaceState;
 use self::voice::{PlaceSettings, Voices};
 use super::buffer::AudioBuffer;
@@ -177,20 +175,14 @@ pub(super) struct AudioPlace {
     buffer: Option<AudioBuffer>,
     state: Arc<AudioPlaceState>,
     voices: Voices,
-    /// One for each of the state's scheduled-play slots, in its order.
-    scheduled: Box<[ScheduledPlay]>,
 }
 
 impl AudioPlace {
     fn new(state: Arc<AudioPlaceState>, voice_count: usize) -> Self {
-        let scheduled = (0..state.scheduled_count())
-            .map(|_| ScheduledPlay {})
-            .collect();
         Self {
             buffer: None,
             state,
             voices: Voices::new(voice_count),
-            scheduled,
         }
     }
 
@@ -211,11 +203,25 @@ impl AudioPlace {
     /// slot's repeat of it, falls in `range`, reading the shared slots
     /// directly.
     pub(super) fn play_scheduled(&mut self, range: TickRange) {
-        for scheduled in self.scheduled.iter() {
-            for event in scheduled.events(range) {
+        for index in 0..self.state.scheduled_count() {
+            for event in self.scheduled_events(index, range) {
                 self.voices.handle(event, self.state.start());
             }
         }
+    }
+
+    /// Slot `index`'s plays that fall in `range`: none, one, or more than
+    /// one for a loop shorter than the range. Holds no borrow of the place,
+    /// so its voices can be handed each.
+    fn scheduled_events(
+        &self,
+        index: usize,
+        range: TickRange,
+    ) -> impl Iterator<Item = Event> + use<> {
+        let slot = self.state.scheduled(index);
+        todo!();
+        #[allow(unreachable_code)]
+        std::iter::empty()
     }
 
     /// Adds each of its sounding voices into `out`. `scratch` is each
