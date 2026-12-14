@@ -295,7 +295,8 @@ impl AudioPlaceHandle<'_> {
     }
 
     /// Plays this place at `at`, and again every `loop_length` after it
-    /// if given, until cancelled. `None` when the pool is full.
+    /// if given, until cancelled; a `loop_length` of zero plays once, as
+    /// `None` does. `None` when the pool is full.
     pub fn schedule(
         &mut self,
         at: TickPos,
