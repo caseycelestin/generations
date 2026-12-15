@@ -9,13 +9,16 @@ mod resample;
 mod testing;
 mod track;
 
-use engine::{Control, Renderer};
+use engine::{AudioPlaceId, Control, Renderer};
 
 pub use decode::DecodeError;
 pub use resample::ResampleError;
-pub use track::{Audio, LoadError, PlayError, ReadError, Track, read};
+pub use track::{Audio, Clip, ClipId, LoadError, PlayError, ReadError, Track, read};
 
 use track::TrackEntry;
+
+/// The tracks, each one instrument.
+pub const TRACKS: usize = 8;
 
 /// The steps of a track: one bar of 8th notes, looped.
 pub const STEPS: usize = 8;
@@ -38,15 +41,18 @@ pub struct Created {
 #[derive(Debug)]
 pub struct App {
     control: Control,
-    /// One for each of the engine's audio places.
+    /// [`TRACKS`] of them.
     tracks: Box<[TrackEntry]>,
+    /// The engine's audio places no clip holds: a load takes one, and
+    /// removing a clip gives it back.
+    free_places: Vec<AudioPlaceId>,
 }
 
 impl App {
     /// `None` past the last track.
     pub fn track(&mut self, index: usize) -> Option<Track<'_>> {
         let entry = self.tracks.get_mut(index)?;
-        Some(Track::new(entry, &mut self.control))
+        Some(Track::new(entry, &mut self.control, &mut self.free_places))
     }
 
     /// The transport: start, pause, stop and the tempo, each heard from
@@ -90,12 +96,17 @@ pub fn create() -> Created {
         ..
     } = engine::create(config);
     let audio = control.audio();
-    let places: Vec<_> = (0..config.audio.count)
-        .map(|index| audio.get(index).expect("one place for each track").id())
+    // No clip is loaded yet, so every place is free.
+    let free_places = (0..config.audio.count)
+        .map(|index| audio.get(index).expect("an index below the count").id())
         .collect();
-    let tracks = places.into_iter().map(TrackEntry::new).collect();
+    let tracks = (0..TRACKS).map(|_| TrackEntry::new()).collect();
     Created {
-        app: App { control, tracks },
+        app: App {
+            control,
+            tracks,
+            free_places,
+        },
         renderer,
     }
 }

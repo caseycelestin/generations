@@ -47,18 +47,49 @@ pub enum ReadError {
 /// What the app holds of one track.
 #[derive(Debug)]
 pub(crate) struct TrackEntry {
-    /// The engine's audio place this track owns: nothing else loads it.
-    place: AudioPlaceId,
-    /// The scheduled play on each step, if it holds a note.
-    steps: [Option<ScheduledId>; crate::STEPS],
+    /// Each holds an audio place taken from the app's stock.
+    clips: Vec<ClipEntry>,
+    /// Set on each clip's place, and on a new clip's at its load.
+    level: f32,
+    /// The loads this track has taken, ever: the last clip's id.
+    loaded: u32,
+    /// The clip each step plays and its scheduled play, if it holds a
+    /// note.
+    steps: [Option<(ClipId, ScheduledId)>; crate::STEPS],
 }
 
 impl TrackEntry {
-    pub(crate) fn new(place: AudioPlaceId) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            place,
+            clips: Vec::new(),
+            level: 1.0,
+            loaded: 0,
             steps: [None; crate::STEPS],
         }
+    }
+}
+
+/// Names a clip on its track. Never reused on that track, even when the
+/// clip's place is, so a deleted clip's id names nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClipId(u32);
+
+/// What the app holds of one clip.
+#[derive(Debug)]
+pub(crate) struct ClipEntry {
+    id: ClipId,
+    /// The engine's audio place this clip's audio is loaded into.
+    place: AudioPlaceId,
+}
+
+impl ClipEntry {
+    pub(crate) fn new(id: ClipId, place: AudioPlaceId) -> Self {
+        Self { id, place }
+    }
+
+    /// What [`Track::clip`] takes to reach this clip.
+    pub fn id(&self) -> ClipId {
+        self.id
     }
 }
 
@@ -68,15 +99,26 @@ impl TrackEntry {
 pub struct Track<'a> {
     entry: &'a mut TrackEntry,
     control: &'a mut Control,
+    /// The app's stock, which a load takes a place from.
+    free_places: &'a mut Vec<AudioPlaceId>,
 }
 
 impl<'a> Track<'a> {
-    pub(crate) fn new(entry: &'a mut TrackEntry, control: &'a mut Control) -> Self {
-        Self { entry, control }
+    pub(crate) fn new(
+        entry: &'a mut TrackEntry,
+        control: &'a mut Control,
+        free_places: &'a mut Vec<AudioPlaceId>,
+    ) -> Self {
+        Self {
+            entry,
+            control,
+            free_places,
+        }
     }
 
-    /// Makes `audio` this track's, replacing what it held, from the
-    /// renderer's next block. Returns at once: [`read`] did the slow part.
+    /// Makes `audio` a new clip on this track, in a place taken from the
+    /// app's stock, from the renderer's next block. Returns at once:
+    /// [`read`] did the slow part.
     ///
     /// ```no_run
     /// use std::path::Path;
@@ -88,17 +130,38 @@ impl<'a> Track<'a> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn load(&mut self, audio: Audio) -> Result<(), LoadError> {
+        let Some(&free) = self.free_places.last() else {
+            return Err(LoadError::NoFreePlace);
+        };
         let audio_handle = self.control.audio();
         let mut place = audio_handle
-            .get(self.entry.place.index())
+            .get(free.index())
             .expect("an id names a place that exists");
         place.load(audio.samples, audio.layout)?;
+        place.set_level(self.entry.level);
+        // Taken only once the engine has the audio, so a refused load
+        // leaves the stock as it was.
+        self.free_places.pop();
+        self.entry.loaded = self.entry.loaded.wrapping_add(1);
+        let id = ClipId(self.entry.loaded);
+        self.entry.clips.push(ClipEntry::new(id, free));
         Ok(())
     }
 
-    /// How loud this track is, sounding voices too, from the renderer's
-    /// next block: 1.0 is the file as loaded and 0.0 is silence. A value
-    /// outside that is held to the nearest end. A load leaves it as it is.
+    /// The ids of this track's clips, in the order they were loaded.
+    pub fn list_clips(&self) -> impl Iterator<Item = ClipId> {
+        self.entry.clips.iter().map(ClipEntry::id)
+    }
+
+    /// `None` if no clip on this track has `id`, as for a deleted one.
+    pub fn clip(&mut self, id: ClipId) -> Option<Clip<'_>> {
+        let entry = self.entry.clips.iter().find(|clip| clip.id == id)?;
+        Some(Clip::new(entry, self.control))
+    }
+
+    /// How loud this track's clips are, sounding voices too, from the
+    /// renderer's next block: 1.0 is the file as loaded and 0.0 is
+    /// silence. A value outside that is held to the nearest end.
     ///
     /// ```no_run
     /// use std::path::Path;
@@ -112,38 +175,19 @@ impl<'a> Track<'a> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn set_level(&mut self, level: f32) {
+        self.entry.level = level;
         let audio = self.control.audio();
-        let place = audio
-            .get(self.entry.place.index())
-            .expect("an id names a place that exists");
-        place.set_level(level);
+        for clip in &self.entry.clips {
+            let place = audio
+                .get(clip.place.index())
+                .expect("an id names a place that exists");
+            place.set_level(level);
+        }
     }
 
-    /// Starts a voice on this track's audio from the renderer's next
-    /// block, over any already sounding. Nothing holds the voice: it plays
-    /// to its end. An empty track plays nothing.
-    ///
-    /// ```no_run
-    /// use std::path::Path;
-    ///
-    /// let app::Created { mut app, .. } = app::create();
-    /// let mut track = app.track(0).expect("the first of 8 tracks");
-    /// track.load(app::read(Path::new("kick.wav"))?)?;
-    /// track.play()?;
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn play(&mut self) -> Result<(), PlayError> {
-        let audio = self.control.audio();
-        let mut place = audio
-            .get(self.entry.place.index())
-            .expect("an id names a place that exists");
-        place.play()?;
-        Ok(())
-    }
-
-    /// Puts a note at full velocity on `step` of this track, played each
-    /// time the clock passes it in the looped bar; one already there
-    /// stays. Steps count from 0 to [`STEPS`](crate::STEPS); one past the
+    /// Puts a note at full velocity on `step` of this track, playing
+    /// `clip` each time the clock passes it in the looped bar; one already
+    /// there stays, and a clip not on this track puts nothing. Steps count from 0 to [`STEPS`](crate::STEPS); one past the
     /// last panics.
     ///
     /// ```no_run
@@ -155,32 +199,41 @@ impl<'a> Track<'a> {
     /// }
     /// track.clear_step(6);
     /// ```
-    pub fn set_step(&mut self, step: usize) {
+    pub fn set_step(&mut self, step: usize, clip: ClipId) {
         if self.entry.steps[step].is_some() {
             return;
         }
+        let Some(clip) = self.entry.clips.iter().find(|entry| entry.id == clip) else {
+            return;
+        };
         let at = TickPos(step as u32 * crate::STEP_LENGTH.0);
         let mut place = self
             .control
             .audio()
-            .get(self.entry.place.index())
+            .get(clip.place.index())
             .expect("an id names a place that exists");
         let id = place
             .schedule(at, NonZeroU8::MAX, Some(crate::BAR))
             .expect("create sizes the pool to hold a note on every step");
-        self.entry.steps[step] = Some(id);
+        self.entry.steps[step] = Some((clip.id, id));
     }
 
     /// Takes the note off `step`, if one is there. Past the last step
     /// there is nothing to take.
     pub fn clear_step(&mut self, step: usize) {
-        let Some(id) = self.entry.steps.get_mut(step).and_then(Option::take) else {
+        let Some((clip, id)) = self.entry.steps.get_mut(step).and_then(Option::take) else {
             return;
         };
+        let clip = self
+            .entry
+            .clips
+            .iter()
+            .find(|entry| entry.id == clip)
+            .expect("a step's clip is on its track");
         let mut place = self
             .control
             .audio()
-            .get(self.entry.place.index())
+            .get(clip.place.index())
             .expect("an id names a place that exists");
         place.cancel(id);
     }
@@ -193,6 +246,8 @@ pub enum LoadError {
     PartFrame,
     #[error("too many loads are waiting for the renderer")]
     QueueFull,
+    #[error("every audio place holds a clip")]
+    NoFreePlace,
 }
 
 /// The engine hands the samples back in its error; they are dropped, since
@@ -203,6 +258,42 @@ impl From<engine::LoadError> for LoadError {
             engine::LoadError::PartFrame(_) => Self::PartFrame,
             engine::LoadError::QueueFull(_) => Self::QueueFull,
         }
+    }
+}
+
+/// A borrowed view of one clip on a track.
+#[derive(Debug)]
+pub struct Clip<'a> {
+    entry: &'a ClipEntry,
+    control: &'a mut Control,
+}
+
+impl<'a> Clip<'a> {
+    pub(crate) fn new(entry: &'a ClipEntry, control: &'a mut Control) -> Self {
+        Self { entry, control }
+    }
+
+    /// Starts a voice on this clip's audio from the renderer's next block,
+    /// over any already sounding. Nothing holds the voice: it plays to its
+    /// end.
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    ///
+    /// let app::Created { mut app, .. } = app::create();
+    /// let mut track = app.track(0).expect("the first of 8 tracks");
+    /// track.load(app::read(Path::new("kick.wav"))?)?;
+    /// let mut clip = track.clip(0).expect("the clip just loaded");
+    /// clip.play()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn play(&mut self) -> Result<(), PlayError> {
+        let audio = self.control.audio();
+        let mut place = audio
+            .get(self.entry.place.index())
+            .expect("an id names a place that exists");
+        place.play()?;
+        Ok(())
     }
 }
 

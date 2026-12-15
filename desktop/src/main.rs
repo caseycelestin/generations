@@ -52,6 +52,9 @@ struct Desktop {
     files: [Option<PathBuf>; TRACKS],
     /// What each track's last refused load came to.
     statuses: [String; TRACKS],
+    /// The clip each track's steps put, picked on the screen; a load picks
+    /// the clip it makes.
+    clips: [Option<app::ClipId>; TRACKS],
     /// Each fader's place, from 0 to 1: the track's level.
     levels: [f32; TRACKS],
     /// The track the screen shows, chosen by the button at the foot of its
@@ -124,6 +127,7 @@ impl Desktop {
             stream,
             files: Default::default(),
             statuses: Default::default(),
+            clips: [None; TRACKS],
             levels: [1.0; TRACKS],
             selected: 0,
             mode: Mode::Tracks,
@@ -166,6 +170,21 @@ impl Desktop {
                 ui.weak("empty");
             }
             ui.label(&self.statuses[index]);
+            let ids: Vec<_> = self
+                .app
+                .track(index)
+                .expect("the app has a track for each column")
+                .list_clips()
+                .collect();
+            ui.horizontal_wrapped(|ui| {
+                for (number, id) in ids.into_iter().enumerate() {
+                    let picked = self.clips[index] == Some(id);
+                    let label = format!("Clip {}", number + 1);
+                    if ui.add(egui::Button::new(label).selected(picked)).clicked() {
+                        self.clips[index] = Some(id);
+                    }
+                }
+            });
         });
         if ui.button("Load").clicked() {
             let ctx = ui.ctx().clone();
@@ -254,6 +273,7 @@ impl Desktop {
             Ok(()) => {
                 self.statuses[index].clear();
                 self.files[index] = Some(path);
+                self.clips[index] = track.list_clips().last();
             }
             Err(e) => self.statuses[index] = format!("not loaded: {e}"),
         }
@@ -314,7 +334,8 @@ impl Desktop {
         }
     }
 
-    /// Sets the selected track's `step` if it is empty, or clears it.
+    /// Sets the selected track's `step` to its picked clip if it is empty,
+    /// or clears it. With no clip picked, an empty step stays empty.
     fn toggle_step(&mut self, step: usize) {
         let index = self.selected;
         let mut track = self
@@ -325,7 +346,10 @@ impl Desktop {
         if *note {
             track.clear_step(step);
         } else {
-            track.set_step(step);
+            let Some(clip) = self.clips[index] else {
+                return;
+            };
+            track.set_step(step, clip);
         }
         *note = !*note;
     }
