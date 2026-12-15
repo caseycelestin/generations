@@ -116,11 +116,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn there_is_a_track_for_each_of_the_engines_places() {
+    fn there_are_tracks_up_to_the_count() {
         let Created { mut app, .. } = create();
-        let places = engine::Config::default().audio.count;
-        assert!(app.track(places - 1).is_some());
-        assert!(app.track(places).is_none());
+        assert!(app.track(TRACKS - 1).is_some());
+        assert!(app.track(TRACKS).is_none());
     }
 
     /// A one-frame file on track 0 with a note on steps 0 and 1, at 120
@@ -131,8 +130,9 @@ mod tests {
         let Created { mut app, renderer } = create();
         let mut track = app.track(0).unwrap();
         track.load(read(&path).unwrap()).unwrap();
-        track.set_step(0);
-        track.set_step(1);
+        let clip = track.list_clips().last().unwrap();
+        track.set_step(0, clip);
+        track.set_step(1, clip);
         app.clock().set_tempo(120.0);
         (app, renderer, dir)
     }
