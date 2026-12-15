@@ -13,7 +13,7 @@ use engine::{AudioPlaceId, Control, Renderer};
 
 pub use decode::DecodeError;
 pub use resample::ResampleError;
-pub use track::{Audio, Clip, ClipId, LoadError, PlayError, ReadError, Track, read};
+pub use track::{Audio, Clip, ClipId, DeleteError, LoadError, PlayError, ReadError, Track, read};
 
 use track::TrackEntry;
 

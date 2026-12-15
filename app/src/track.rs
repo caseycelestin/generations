@@ -159,6 +159,30 @@ impl<'a> Track<'a> {
         Some(Clip::new(entry, self.control))
     }
 
+    /// Takes the clip off this track, emptying its place from the
+    /// renderer's next block. An id not on this track, as for a clip
+    /// already deleted, deletes nothing.
+    pub fn delete_clip(&mut self, id: ClipId) -> Result<(), DeleteError> {
+        let Some(index) = self.entry.clips.iter().position(|clip| clip.id == id) else {
+            return Ok(());
+        };
+        let clip = &self.entry.clips[index];
+        let audio = self.control.audio();
+        let mut place = audio
+            .get(clip.place.index())
+            .expect("an id names a place that exists");
+        place.clear()?;
+        for step in &mut self.entry.steps {
+            let Some((_, scheduled)) = step.take_if(|(clip, _)| *clip == id) else {
+                continue;
+            };
+            place.cancel(scheduled);
+        }
+        self.free_places.push(clip.place);
+        self.entry.clips.remove(index);
+        Ok(())
+    }
+
     /// How loud this track's clips are, sounding voices too, from the
     /// renderer's next block: 1.0 is the file as loaded and 0.0 is
     /// silence. A value outside that is held to the nearest end.
@@ -183,6 +207,13 @@ impl<'a> Track<'a> {
                 .expect("an id names a place that exists");
             place.set_level(level);
         }
+    }
+
+    /// The clip `step` of this track plays, if it holds a note; `None` too
+    /// past the last step.
+    pub fn step(&self, step: usize) -> Option<ClipId> {
+        let (clip, _) = self.entry.steps.get(step).copied().flatten()?;
+        Some(clip)
     }
 
     /// Puts a note at full velocity on `step` of this track, playing
@@ -257,6 +288,21 @@ impl From<engine::LoadError> for LoadError {
         match e {
             engine::LoadError::PartFrame(_) => Self::PartFrame,
             engine::LoadError::QueueFull(_) => Self::QueueFull,
+        }
+    }
+}
+
+/// Nothing was deleted; the track is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum DeleteError {
+    #[error("too many loads and clears are waiting for the renderer")]
+    QueueFull,
+}
+
+impl From<engine::ClearError> for DeleteError {
+    fn from(e: engine::ClearError) -> Self {
+        match e {
+            engine::ClearError::QueueFull => Self::QueueFull,
         }
     }
 }
