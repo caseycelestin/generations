@@ -56,6 +56,8 @@ pub(crate) struct TrackEntry {
     /// The clip each step plays and its scheduled play, if it holds a
     /// note.
     steps: [Option<(ClipId, ScheduledId)>; crate::STEPS],
+    /// The clips laid on this track's timeline.
+    placements: Vec<Placement>,
 }
 
 impl TrackEntry {
@@ -65,6 +67,7 @@ impl TrackEntry {
             level: 1.0,
             loaded: 0,
             steps: [None; crate::STEPS],
+            placements: Vec::new(),
         }
     }
 }
@@ -91,6 +94,15 @@ impl ClipEntry {
     pub fn id(&self) -> ClipId {
         self.id
     }
+}
+
+/// One clip placed on its track's timeline.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Placement {
+    clip: ClipId,
+    at: TickPos,
+    /// The play scheduled for it, which removing it cancels.
+    scheduled: ScheduledId,
 }
 
 /// A borrowed view of one track, not a handle: tracks always exist, so
@@ -177,7 +189,8 @@ impl<'a> Track<'a> {
     /// Takes the clip off this track, emptying its place from the
     /// renderer's next block. An id not on this track, as for a clip
     /// already deleted, deletes nothing. The steps that played it are
-    /// cleared, and its place goes back for the next load.
+    /// cleared, its placements taken off the timeline, and its place goes
+    /// back for the next load.
     ///
     /// ```no_run
     /// use std::path::Path;
@@ -205,6 +218,13 @@ impl<'a> Track<'a> {
                 continue;
             };
             place.cancel(scheduled);
+        }
+        for placement in self
+            .entry
+            .placements
+            .extract_if(.., |placement| placement.clip == id)
+        {
+            place.cancel(placement.scheduled);
         }
         self.free_places.push(clip.place);
         self.entry.clips.remove(index);
@@ -315,6 +335,86 @@ impl<'a> Track<'a> {
             .expect("an id names a place that exists");
         place.cancel(id);
     }
+
+    /// Lays `clip` on this track's timeline at `at`: it plays once, from
+    /// its start, when the clock reaches `at`. One placement starts at a
+    /// tick, since a track plays one clip at a time.
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    ///
+    /// let app::Created { mut app, .. } = app::create();
+    /// let mut track = app.track(0).expect("the first of 8 tracks");
+    /// track.load(app::read(Path::new("kick.wav"))?)?;
+    /// let kick = track.list_clips().last().expect("the clip just loaded");
+    /// // On the downbeat of the second bar.
+    /// track.place(kick, engine::TickPos(4 * engine::PPQN as u32))?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn place(&mut self, clip: ClipId, at: TickPos) -> Result<(), PlaceError> {
+        if self
+            .entry
+            .placements
+            .iter()
+            .any(|placement| placement.at == at)
+        {
+            return Err(PlaceError::Taken);
+        }
+        let Some(entry) = self.entry.clips.iter().find(|entry| entry.id == clip) else {
+            return Err(PlaceError::NoClip);
+        };
+        let mut place = self
+            .control
+            .audio()
+            .get(entry.place.index())
+            .expect("an id names a place that exists");
+        let scheduled = place
+            .schedule(at, NonZeroU8::MAX, None)
+            .ok_or(PlaceError::Full)?;
+        self.entry.placements.push(Placement {
+            clip,
+            at,
+            scheduled,
+        });
+        Ok(())
+    }
+
+    /// Takes the placement starting at `at` off the timeline, if one is
+    /// there.
+    pub fn remove_placement(&mut self, at: TickPos) {
+        let Some(index) = self
+            .entry
+            .placements
+            .iter()
+            .position(|placement| placement.at == at)
+        else {
+            return;
+        };
+        let placement = self.entry.placements.remove(index);
+        let clip = self
+            .entry
+            .clips
+            .iter()
+            .find(|entry| entry.id == placement.clip)
+            .expect("a placement's clip is on its track");
+        let mut place = self
+            .control
+            .audio()
+            .get(clip.place.index())
+            .expect("an id names a place that exists");
+        place.cancel(placement.scheduled);
+    }
+}
+
+/// Nothing was placed; the track is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PlaceError {
+    #[error("no clip on this track has that id")]
+    NoClip,
+    #[error("a placement already starts at that tick")]
+    Taken,
+    #[error("every scheduled play is taken")]
+    Full,
 }
 
 /// Nothing was loaded; the track is as it was.
