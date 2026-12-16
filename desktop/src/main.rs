@@ -427,10 +427,6 @@ impl Desktop {
             match self.mode {
                 Mode::Track => {
                     line(&mut ui, &format!("CLIPS   {}", ids.len()));
-                    line(
-                        &mut ui,
-                        &format!("PICKED  {}", picked.as_ref().map_or("-", name)),
-                    );
                 }
                 Mode::Arrange => {
                     line(&mut ui, &format!("PAGE    {}/{PAGES}", self.page + 1));
