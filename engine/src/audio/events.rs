@@ -42,12 +42,10 @@ pub(crate) struct Play {
     pub(crate) velocity: NonZeroU8,
 }
 
-/// The voices to end: those of `place` that `started_by` started.
+/// The voices to end: those `started_by` started, in any place.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Stop {
-    /// The place they play.
-    pub(crate) place: usize,
-    /// What each voice's own is matched against.
+    /// What each voice's own is matched against; unique across places.
     pub(crate) started_by: StartedBy,
     /// From the block's first frame.
     pub(crate) offset: FramePos,
@@ -89,11 +87,10 @@ impl EventSender {
         Ok(VoiceId { place, number })
     }
 
-    /// Asks for the voices of `place` that `started_by` started to end.
-    pub(super) fn stop(&mut self, place: usize, started_by: StartedBy) -> Result<(), VoiceError> {
+    /// Asks for the voices `started_by` started to end.
+    pub(super) fn stop(&mut self, started_by: StartedBy) -> Result<(), VoiceError> {
         // Stopped now: at the block's first frame.
         let event = Event::Stop(Stop {
-            place,
             started_by,
             offset: FramePos(0),
         });

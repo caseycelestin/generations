@@ -280,9 +280,7 @@ impl AudioPlaceHandle<'_> {
     /// Does nothing once the voice has ended or been stolen, so a stale id
     /// never stops a newer voice.
     pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
-        self.audio
-            .event_sender
-            .stop(id.place, StartedBy::Control(id.number))
+        self.audio.event_sender.stop(StartedBy::Control(id.number))
     }
 
     /// Starts a play of this place at `at`, set up on the returned
@@ -367,26 +365,16 @@ impl Audio {
         }
     }
 
-    /// One play or stop, from the ring, handed to its place.
+    /// One play or stop, from the ring.
     pub(crate) fn handle(&mut self, event: Event) {
-        let place = match event {
-            Event::Play(play) => play.place,
-            Event::Stop(id) => id.place,
-        };
-        self.places[place].handle(event);
+        route(&mut self.places, event);
     }
 
     /// Starts a voice for each active scheduled play whose next tick falls
     /// in `range`.
     pub(crate) fn play_scheduled(&mut self, range: TickRange) {
         let places = &mut self.places;
-        self.scheduled.due(range, |event| {
-            let place = match event {
-                Event::Play(play) => play.place,
-                Event::Stop(id) => id.place,
-            };
-            places[place].handle(event);
-        });
+        self.scheduled.due(range, |event| route(places, event));
     }
 
     /// Ends every voice a scheduled play started, in every place.
@@ -402,6 +390,18 @@ impl Audio {
     pub(crate) fn render(&mut self, out: &mut [StereoSample], scratch: &mut [StereoSample]) {
         for place in self.places.iter_mut() {
             place.render(out, scratch);
+        }
+    }
+}
+
+/// A play to its place, a stop to every place, as its voices may be in any.
+fn route(places: &mut [AudioPlace], event: Event) {
+    match event {
+        Event::Play(play) => places[play.place].handle(event),
+        Event::Stop(_) => {
+            for place in places.iter_mut() {
+                place.handle(event);
+            }
         }
     }
 }

@@ -150,11 +150,7 @@ impl ScheduledPlays {
             let end = next_end(entry, range);
             // The stop first, so a play on the same frame is not stopped.
             if let Some(offset) = end.and_then(|end| range.frame_of(end)) {
-                handle(Event::Stop(Stop {
-                    place,
-                    started_by,
-                    offset,
-                }));
+                handle(Event::Stop(Stop { started_by, offset }));
             }
             if let Some(offset) = range.frame_of(start) {
                 handle(Event::Play(Play {
