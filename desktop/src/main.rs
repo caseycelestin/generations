@@ -39,12 +39,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// The columns the window shows, one for each of the app's tracks.
 const TRACKS: usize = 8;
 
-/// The steps one page shows, one to each button at the foot of a column:
-/// a bar of 8th notes.
+/// What one button at the foot of a column stands for in ARRANGE mode: a
+/// bar.
+const STEP_LENGTH: engine::TickCount = engine::TickCount(4 * engine::PPQN as u32);
+
+/// The steps one page shows, one to each button at the foot of a column.
 const PAGE: usize = 8;
 
-/// The pages a track's steps fill.
-const PAGES: usize = app::STEPS / PAGE;
+/// The pages the timeline fills: 64 bars.
+const PAGES: usize = 8;
 
 /// The screen's height; it never grows with what it shows.
 const SCREEN_HEIGHT: f32 = 220.0;
@@ -63,7 +66,8 @@ struct Desktop {
     /// What the last refused load came to, shown at the foot of the screen
     /// until the next press.
     message: Option<String>,
-    /// The clip under each track's cursor in CLIP view, which steps put;
+    /// The clip under each track's cursor in CLIP view, which ARRANGE
+    /// places;
     /// `None` is the ADD CLIP line at the list's end. A load moves it to
     /// the clip it makes.
     clips: [Option<app::ClipId>; TRACKS],
@@ -74,7 +78,7 @@ struct Desktop {
     selected: usize,
     /// What the buttons at the foot of the columns do.
     mode: Mode,
-    /// The page of steps the buttons show, counted from 0.
+    /// The page of the timeline the buttons show, counted from 0.
     page: usize,
     /// Which transport button is lit, kept here since the clock cannot be
     /// asked.
@@ -97,8 +101,8 @@ struct Desktop {
 enum Mode {
     /// Each selects its column's track for the screen.
     Track,
-    /// Each is a step of the selected track.
-    Step,
+    /// Each is a step of the selected track's timeline.
+    Arrange,
     /// Each plays a clip of the selected track, in load order, moving the
     /// screen's cursor to it.
     Clip,
@@ -211,7 +215,7 @@ impl Desktop {
             let size = egui::vec2((ui.available_width() - 2.0 * gap) / 3.0, 32.0);
             for (mode, legend) in [
                 (Mode::Track, "TRACK"),
-                (Mode::Step, "STEP"),
+                (Mode::Arrange, "ARRANGE"),
                 (Mode::Clip, "CLIP"),
             ] {
                 let button = ui.add(egui::Button::new(legend).min_size(size));
@@ -225,7 +229,7 @@ impl Desktop {
                 }
             }
         });
-        let steps = self.mode == Mode::Step;
+        let steps = self.mode == Mode::Arrange;
         // Bottom up, so the buttons sit at the foot, the tempo above them and
         // the arrows above that.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -273,7 +277,7 @@ impl Desktop {
             // hardware: with the file list or clip menu open, Up and Down move
             // its cursor, Left goes back and Right takes; else Up and Down move
             // the clip cursor, Right opens the file list on ADD CLIP or the
-            // menu on a clip, Left and Right turn the bar in step edit, and
+            // menu on a clip, Left and Right turn the page in ARRANGE, and
             // they choose the track in TRACK mode.
             let browsing = self.browser.is_some();
             let in_menu = self.menu.is_some();
@@ -392,7 +396,7 @@ impl Desktop {
             _ if self.browser.is_some() => "LOAD",
             _ if self.menu.is_some() => "MENU",
             Mode::Track => "TRACK",
-            Mode::Step => "STEP",
+            Mode::Arrange => "ARRANGE",
             Mode::Clip => "CLIP",
         };
         ui.horizontal(|ui| {
@@ -428,8 +432,8 @@ impl Desktop {
                         &format!("PICKED  {}", picked.as_ref().map_or("-", name)),
                     );
                 }
-                Mode::Step => {
-                    line(&mut ui, &format!("BAR     {}/{PAGES}", self.page + 1));
+                Mode::Arrange => {
+                    line(&mut ui, &format!("PAGE    {}/{PAGES}", self.page + 1));
                     line(
                         &mut ui,
                         &format!("PLACES  {}", picked.as_ref().map_or("- (no clip)", name)),
@@ -632,22 +636,26 @@ impl Desktop {
         }
     }
 
-    /// Sets the selected track's `step` to its picked clip if it is empty,
-    /// or clears it. With no clip picked, an empty step stays empty.
+    /// Places the selected track's picked clip at the start of `step` if
+    /// no placement starts there, or removes the one that does. With no
+    /// clip picked, an empty step stays empty.
     fn toggle_step(&mut self, step: usize) {
         let index = self.selected;
+        let at = step_start(step);
         let mut track = self
             .app
             .track(index)
             .expect("the app has a track for each column");
-        if track.step(step).is_some() {
-            track.clear_step(step);
+        if track.placement(at).is_some() {
+            track.remove_placement(at);
             return;
         }
         let Some(clip) = self.clips[index] else {
             return;
         };
-        track.set_step(step, clip);
+        if let Err(e) = track.place(clip, at) {
+            self.message = Some(format!("NOT PLACED: {e}"));
+        }
     }
 
     fn set_level(&mut self, index: usize) {
@@ -780,29 +788,34 @@ impl eframe::App for Desktop {
             ui.ctx().request_repaint();
         }
         // Held while paused; none while stopped.
-        let playing_step = (self.transport != Transport::Stopped).then(|| self.app.playing_step());
+        let playing_step = (self.transport != Transport::Stopped)
+            .then(|| (self.app.clock().position() / STEP_LENGTH) as usize);
         let track = self
             .app
             .track(self.selected)
             .expect("the app has a track for each column");
         // For CLIP mode: the column buttons stand for these.
         let clip_ids: Vec<_> = track.list_clips().collect();
-        // For STEP mode: which steps hold a note, read before the buttons
-        // change any.
-        let held: Vec<_> = (0..app::STEPS)
-            .map(|step| track.step(step).is_some())
+        // For ARRANGE mode: which of the page's steps a placement starts on,
+        // read before the buttons change any.
+        let held: Vec<_> = (0..PAGE)
+            .map(|index| {
+                track
+                    .placement(step_start(self.page * PAGE + index))
+                    .is_some()
+            })
             .collect();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.columns(TRACKS, |columns| {
                 for (index, ui) in columns.iter_mut().enumerate() {
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                         let side = ui.available_width();
-                        // Lit for the selected track, a step holding a note, or the
+                        // Lit for the selected track, a step a placement starts on, or the
                         // clip under the cursor, by mode.
                         let step = self.page * PAGE + index;
                         let lit = match self.mode {
                             Mode::Track => self.selected == index,
-                            Mode::Step => held[step],
+                            Mode::Arrange => held[index],
                             Mode::Clip => clip_ids
                                 .get(index)
                                 .is_some_and(|&id| self.clips[self.selected] == Some(id)),
@@ -811,8 +824,8 @@ impl eframe::App for Desktop {
                             .selected(lit)
                             .min_size(egui::vec2(side, side));
                         let button = ui.add(button);
-                        // A ring, so it shows over a button lit for a note.
-                        if self.mode == Mode::Step && playing_step == Some(step) {
+                        // A ring, so it shows over a button lit for a placement.
+                        if self.mode == Mode::Arrange && playing_step == Some(step) {
                             let corner = ui.visuals().widgets.inactive.corner_radius;
                             let ring = egui::Stroke::new(3.0, egui::Color32::from_rgb(255, 170, 0));
                             ui.painter().rect_stroke(
@@ -829,7 +842,7 @@ impl eframe::App for Desktop {
                             self.message = None;
                             match self.mode {
                                 Mode::Track => self.selected = index,
-                                Mode::Step => self.toggle_step(step),
+                                Mode::Arrange => self.toggle_step(step),
                                 // Moves the screen's cursor to the pad's clip and
                                 // plays it; a pad past the last clip does nothing.
                                 Mode::Clip => {
@@ -864,4 +877,9 @@ impl eframe::App for Desktop {
             });
         });
     }
+}
+
+/// The tick `step` of the timeline starts on.
+fn step_start(step: usize) -> engine::TickPos {
+    engine::TickPos(step as u32 * STEP_LENGTH.0)
 }

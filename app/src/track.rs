@@ -53,9 +53,6 @@ pub(crate) struct TrackEntry {
     level: f32,
     /// The loads this track has taken, ever: the last clip's id.
     loaded: u32,
-    /// The clip each step plays and its scheduled play, if it holds a
-    /// note.
-    steps: [Option<(ClipId, ScheduledId)>; crate::STEPS],
     /// The clips laid on this track's timeline.
     placements: Vec<Placement>,
 }
@@ -66,7 +63,6 @@ impl TrackEntry {
             clips: Vec::new(),
             level: 1.0,
             loaded: 0,
-            steps: [None; crate::STEPS],
             placements: Vec::new(),
         }
     }
@@ -188,9 +184,8 @@ impl<'a> Track<'a> {
 
     /// Takes the clip off this track, emptying its place from the
     /// renderer's next block. An id not on this track, as for a clip
-    /// already deleted, deletes nothing. The steps that played it are
-    /// cleared, its placements taken off the timeline, and its place goes
-    /// back for the next load.
+    /// already deleted, deletes nothing. Its placements are taken off the
+    /// timeline, and its place goes back for the next load.
     ///
     /// ```no_run
     /// use std::path::Path;
@@ -213,12 +208,6 @@ impl<'a> Track<'a> {
             .get(clip.place.index())
             .expect("an id names a place that exists");
         place.clear()?;
-        for step in &mut self.entry.steps {
-            let Some((_, scheduled)) = step.take_if(|(clip, _)| *clip == id) else {
-                continue;
-            };
-            place.cancel(scheduled);
-        }
         for placement in self
             .entry
             .placements
@@ -258,8 +247,7 @@ impl<'a> Track<'a> {
         }
     }
 
-    /// The clip `step` of this track plays, if it holds a note; `None` too
-    /// past the last step.
+    /// The clip whose placement starts at `at`, if one does.
     ///
     /// ```no_run
     /// use std::path::Path;
@@ -268,72 +256,17 @@ impl<'a> Track<'a> {
     /// let mut track = app.track(0).expect("the first of 8 tracks");
     /// track.load(app::read(Path::new("kick.wav"))?)?;
     /// let kick = track.list_clips().last().expect("the clip just loaded");
-    /// track.set_step(0, kick);
-    /// assert_eq!(track.step(0), Some(kick));
-    /// assert_eq!(track.step(1), None);
+    /// track.place(kick, engine::TickPos(0))?;
+    /// assert_eq!(track.placement(engine::TickPos(0)), Some(kick));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn step(&self, step: usize) -> Option<ClipId> {
-        let (clip, _) = self.entry.steps.get(step).copied().flatten()?;
-        Some(clip)
-    }
-
-    /// Puts a note at full velocity on `step` of this track, playing
-    /// `clip` each time the clock passes it in the looped bar; one already
-    /// there stays, and a clip not on this track puts nothing. Steps count
-    /// from 0 to [`STEPS`](crate::STEPS); one past the last panics.
-    ///
-    /// ```no_run
-    /// use std::path::Path;
-    ///
-    /// let app::Created { mut app, .. } = app::create();
-    /// let mut track = app.track(0).expect("the first of 8 tracks");
-    /// track.load(app::read(Path::new("kick.wav"))?)?;
-    /// let kick = track.list_clips().last().expect("the clip just loaded");
-    /// // A kick on every beat of the bar.
-    /// for step in [0, 2, 4, 6] {
-    ///     track.set_step(step, kick);
-    /// }
-    /// track.clear_step(6);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn set_step(&mut self, step: usize, clip: ClipId) {
-        if self.entry.steps[step].is_some() {
-            return;
-        }
-        let Some(clip) = self.entry.clips.iter().find(|entry| entry.id == clip) else {
-            return;
-        };
-        let at = TickPos(step as u32 * crate::STEP_LENGTH.0);
-        let mut place = self
-            .control
-            .audio()
-            .get(clip.place.index())
-            .expect("an id names a place that exists");
-        let id = place
-            .schedule(at, NonZeroU8::MAX, Some(crate::BAR))
-            .expect("create sizes the pool to hold a note on every step");
-        self.entry.steps[step] = Some((clip.id, id));
-    }
-
-    /// Takes the note off `step`, if one is there. Past the last step
-    /// there is nothing to take.
-    pub fn clear_step(&mut self, step: usize) {
-        let Some((clip, id)) = self.entry.steps.get_mut(step).and_then(Option::take) else {
-            return;
-        };
-        let clip = self
+    pub fn placement(&self, at: TickPos) -> Option<ClipId> {
+        let placement = self
             .entry
-            .clips
+            .placements
             .iter()
-            .find(|entry| entry.id == clip)
-            .expect("a step's clip is on its track");
-        let mut place = self
-            .control
-            .audio()
-            .get(clip.place.index())
-            .expect("an id names a place that exists");
-        place.cancel(id);
+            .find(|placement| placement.at == at)?;
+        Some(placement.clip)
     }
 
     /// Lays `clip` on this track's timeline at `at`: it plays once, from
@@ -728,7 +661,7 @@ mod tests {
     }
 
     /// The frames of `out` that sound, from a clock started at 120 BPM:
-    /// an 8th-note step is 12,000 frames.
+    /// an 8th note is 12,000 frames.
     fn played(app: &mut crate::App, renderer: &mut engine::Renderer, frames: usize) -> Vec<usize> {
         app.clock().set_tempo(120.0);
         app.clock().start();
@@ -739,170 +672,5 @@ mod tests {
             .filter(|(_, frame)| frame[0] != 0.0)
             .map(|(index, _)| index)
             .collect()
-    }
-
-    #[test]
-    fn a_set_step_plays_its_clip_on_that_step() {
-        let dir = tempdir().unwrap();
-        let path = float_wav(&dir, 48_000, 1, &[0.5]);
-        let Created {
-            mut app,
-            mut renderer,
-        } = create();
-        let mut track = app.track(0).unwrap();
-        track.load(read(&path).unwrap()).unwrap();
-        let clip = last_clip(&track);
-        track.set_step(2, clip);
-        assert_eq!(track.step(2), Some(clip));
-
-        assert_eq!(played(&mut app, &mut renderer, 24_001), vec![24_000]);
-    }
-
-    #[test]
-    fn steps_play_the_clip_each_was_set_with() {
-        let dir = tempdir().unwrap();
-        let Created {
-            mut app,
-            mut renderer,
-        } = create();
-        let mut track = app.track(0).unwrap();
-        track
-            .load(read(&float_wav(&dir, 48_000, 1, &[0.5])).unwrap())
-            .unwrap();
-        track
-            .load(read(&float_wav(&dir, 48_000, 1, &[-0.25])).unwrap())
-            .unwrap();
-        let clips: Vec<_> = track.list_clips().collect();
-        track.set_step(0, clips[1]);
-        track.set_step(1, clips[0]);
-
-        app.clock().set_tempo(120.0);
-        app.clock().start();
-        let mut out = vec![0.0; 12_001 * 2];
-        renderer.render(&[], &mut out);
-        assert_eq!(out[0], -0.25);
-        assert_eq!(out[12_000 * 2], 0.5);
-    }
-
-    #[test]
-    fn a_step_set_with_a_clip_not_on_the_track_holds_nothing() {
-        let dir = tempdir().unwrap();
-        let path = float_wav(&dir, 48_000, 1, &[0.5]);
-        let Created { mut app, .. } = create();
-        let mut other = app.track(1).unwrap();
-        other.load(read(&path).unwrap()).unwrap();
-        let elsewhere = last_clip(&other);
-        let mut track = app.track(0).unwrap();
-        track.set_step(0, elsewhere);
-        assert_eq!(track.step(0), None);
-    }
-
-    #[test]
-    fn a_cleared_step_plays_nothing() {
-        let dir = tempdir().unwrap();
-        let path = float_wav(&dir, 48_000, 1, &[0.5]);
-        let Created {
-            mut app,
-            mut renderer,
-        } = create();
-        let mut track = app.track(0).unwrap();
-        track.load(read(&path).unwrap()).unwrap();
-        let clip = last_clip(&track);
-        track.set_step(0, clip);
-        track.set_step(1, clip);
-        track.clear_step(0);
-        assert_eq!(track.step(0), None);
-
-        assert_eq!(played(&mut app, &mut renderer, 12_001), vec![12_000]);
-    }
-
-    #[test]
-    fn a_deleted_clips_steps_are_cleared() {
-        let dir = tempdir().unwrap();
-        let Created {
-            mut app,
-            mut renderer,
-        } = create();
-        let mut track = app.track(0).unwrap();
-        track
-            .load(read(&float_wav(&dir, 48_000, 1, &[0.5])).unwrap())
-            .unwrap();
-        track
-            .load(read(&float_wav(&dir, 48_000, 1, &[-0.25])).unwrap())
-            .unwrap();
-        let clips: Vec<_> = track.list_clips().collect();
-        track.set_step(0, clips[0]);
-        track.set_step(1, clips[1]);
-        track.delete_clip(clips[0]).unwrap();
-        assert_eq!(track.step(0), None);
-        assert_eq!(track.step(1), Some(clips[1]));
-
-        assert_eq!(played(&mut app, &mut renderer, 12_001), vec![12_000]);
-    }
-
-    #[test]
-    fn a_step_set_twice_plays_once() {
-        let dir = tempdir().unwrap();
-        let path = float_wav(&dir, 48_000, 1, &[0.5]);
-        let Created {
-            mut app,
-            mut renderer,
-        } = create();
-        let mut track = app.track(0).unwrap();
-        track.load(read(&path).unwrap()).unwrap();
-        let clip = last_clip(&track);
-        track.set_step(0, clip);
-        track.set_step(0, clip);
-
-        let mut out = vec![0.0; 2];
-        app.clock().start();
-        renderer.render(&[], &mut out);
-        // Full velocity, so a second note would double it.
-        assert_eq!(out, vec![0.5, 0.5]);
-    }
-
-    #[test]
-    fn each_tracks_steps_play_its_own_clips() {
-        let dir = tempdir().unwrap();
-        let Created {
-            mut app,
-            mut renderer,
-        } = create();
-        let first = float_wav(&dir, 48_000, 1, &[0.5]);
-        app.track(0).unwrap().load(read(&first).unwrap()).unwrap();
-        let second = float_wav(&dir, 48_000, 1, &[-0.25]);
-        let mut track = app.track(1).unwrap();
-        track.load(read(&second).unwrap()).unwrap();
-        let clip = last_clip(&track);
-        track.set_step(0, clip);
-
-        let mut out = vec![0.0; 2];
-        app.clock().start();
-        renderer.render(&[], &mut out);
-        assert_eq!(out, vec![-0.25, -0.25]);
-    }
-
-    #[test]
-    fn clearing_a_step_past_the_last_does_nothing() {
-        let Created { mut app, .. } = create();
-        app.track(0).unwrap().clear_step(crate::STEPS);
-    }
-
-    #[test]
-    fn reading_a_step_past_the_last_finds_nothing() {
-        let Created { mut app, .. } = create();
-        assert_eq!(app.track(0).unwrap().step(crate::STEPS), None);
-    }
-
-    #[test]
-    #[should_panic]
-    fn setting_a_step_past_the_last_panics() {
-        let dir = tempdir().unwrap();
-        let path = float_wav(&dir, 48_000, 1, &[0.5]);
-        let Created { mut app, .. } = create();
-        let mut track = app.track(0).unwrap();
-        track.load(read(&path).unwrap()).unwrap();
-        let clip = last_clip(&track);
-        track.set_step(crate::STEPS, clip);
     }
 }
