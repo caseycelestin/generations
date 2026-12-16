@@ -314,6 +314,19 @@ impl<'a> Track<'a> {
 
     /// Takes the placement starting at `at` off the timeline, if one is
     /// there.
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    ///
+    /// let app::Created { mut app, .. } = app::create();
+    /// let mut track = app.track(0).expect("the first of 8 tracks");
+    /// track.load(app::read(Path::new("kick.wav"))?)?;
+    /// let kick = track.list_clips().last().expect("the clip just loaded");
+    /// track.place(kick, engine::TickPos(0))?;
+    /// track.remove_placement(engine::TickPos(0));
+    /// assert_eq!(track.placement(engine::TickPos(0)), None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn remove_placement(&mut self, at: TickPos) {
         let Some(index) = self
             .entry
@@ -672,5 +685,112 @@ mod tests {
             .filter(|(_, frame)| frame[0] != 0.0)
             .map(|(index, _)| index)
             .collect()
+    }
+
+    /// A quarter note: 24,000 frames at the 120 BPM [`played`] sets.
+    const BEAT: TickPos = TickPos(engine::PPQN as u32);
+
+    /// App and renderer with a one-frame clip loaded on track 0.
+    fn one_clip(dir: &tempfile::TempDir) -> (crate::App, engine::Renderer, ClipId) {
+        let path = float_wav(dir, 48_000, 1, &[0.5]);
+        let Created { mut app, renderer } = create();
+        let mut track = app.track(0).unwrap();
+        track.load(read(&path).unwrap()).unwrap();
+        let clip = last_clip(&track);
+        (app, renderer, clip)
+    }
+
+    #[test]
+    fn a_placed_clip_plays_once_at_its_tick() {
+        let dir = tempdir().unwrap();
+        let (mut app, mut renderer, clip) = one_clip(&dir);
+        app.track(0).unwrap().place(clip, BEAT).unwrap();
+
+        assert_eq!(played(&mut app, &mut renderer, 96_000), vec![24_000]);
+    }
+
+    #[test]
+    fn a_placement_is_read_at_its_tick_only() {
+        let dir = tempdir().unwrap();
+        let (mut app, _renderer, clip) = one_clip(&dir);
+        let mut track = app.track(0).unwrap();
+        track.place(clip, BEAT).unwrap();
+        assert_eq!(track.placement(BEAT), Some(clip));
+        assert_eq!(track.placement(TickPos(0)), None);
+    }
+
+    #[test]
+    fn a_taken_tick_is_refused() {
+        let dir = tempdir().unwrap();
+        let (mut app, mut renderer, clip) = one_clip(&dir);
+        let mut track = app.track(0).unwrap();
+        track.place(clip, BEAT).unwrap();
+        assert_eq!(track.place(clip, BEAT), Err(PlaceError::Taken));
+
+        assert_eq!(played(&mut app, &mut renderer, 48_000), vec![24_000]);
+    }
+
+    #[test]
+    fn a_clip_not_on_the_track_is_not_placed() {
+        let dir = tempdir().unwrap();
+        let (mut app, _renderer, clip) = one_clip(&dir);
+        let mut track = app.track(0).unwrap();
+        track.delete_clip(clip).unwrap();
+        assert_eq!(track.place(clip, BEAT), Err(PlaceError::NoClip));
+        assert_eq!(track.placement(BEAT), None);
+    }
+
+    #[test]
+    fn a_placement_past_the_scheduled_plays_is_refused() {
+        let dir = tempdir().unwrap();
+        let (mut app, _renderer, clip) = one_clip(&dir);
+        let mut track = app.track(0).unwrap();
+        // The engine's default pool.
+        for beat in 0..128 {
+            track.place(clip, TickPos(beat * BEAT.0)).unwrap();
+        }
+        let past = TickPos(128 * BEAT.0);
+        assert_eq!(track.place(clip, past), Err(PlaceError::Full));
+        assert_eq!(track.placement(past), None);
+    }
+
+    #[test]
+    fn a_removed_placement_plays_nothing() {
+        let dir = tempdir().unwrap();
+        let (mut app, mut renderer, clip) = one_clip(&dir);
+        let mut track = app.track(0).unwrap();
+        track.place(clip, BEAT).unwrap();
+        track.remove_placement(BEAT);
+        assert_eq!(track.placement(BEAT), None);
+
+        assert!(played(&mut app, &mut renderer, 48_000).is_empty());
+    }
+
+    #[test]
+    fn removing_where_no_placement_starts_does_nothing() {
+        let dir = tempdir().unwrap();
+        let (mut app, mut renderer, clip) = one_clip(&dir);
+        let mut track = app.track(0).unwrap();
+        track.place(clip, BEAT).unwrap();
+        track.remove_placement(TickPos(0));
+        assert_eq!(track.placement(BEAT), Some(clip));
+
+        assert_eq!(played(&mut app, &mut renderer, 48_000), vec![24_000]);
+    }
+
+    #[test]
+    fn a_deleted_clips_placements_are_removed() {
+        let dir = tempdir().unwrap();
+        let (mut app, mut renderer, clip) = one_clip(&dir);
+        let mut track = app.track(0).unwrap();
+        track.place(clip, BEAT).unwrap();
+        track.delete_clip(clip).unwrap();
+        assert_eq!(track.placement(BEAT), None);
+        // The next load takes the freed place; nothing of the old
+        // placement plays it.
+        let path = float_wav(&dir, 48_000, 1, &[0.5]);
+        track.load(read(&path).unwrap()).unwrap();
+
+        assert!(played(&mut app, &mut renderer, 48_000).is_empty());
     }
 }
