@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use self::state::ScheduledState;
 use super::ScheduledId;
-use super::events::{Event, Play, StartedBy};
+use super::events::{Event, Play, StartedBy, Stop};
 use crate::clock::TickRange;
 use crate::time::{TickCount, TickPos};
 
@@ -140,29 +140,56 @@ pub(super) struct ScheduledPlays {
 }
 
 impl ScheduledPlays {
-    /// Calls `handle` with a play for each active play whose next tick
-    /// falls in `range`.
+    /// Calls `handle` with a stop for each active play with a length whose
+    /// end falls in `range`, and a play for each whose next tick does.
     pub(super) fn due(&self, range: TickRange, mut handle: impl FnMut(Event)) {
-        for entry in self.pool.iter() {
-            if !entry.active() {
-                continue;
+        for entry in self.pool.iter().filter(|entry| entry.active()) {
+            let place = entry.audio_place();
+            let started_by = StartedBy::Scheduled(entry.id());
+            let start = next_start(entry, range);
+            let end = next_end(entry, range);
+            // The stop first, so a play on the same frame is not stopped.
+            if let Some(offset) = end.and_then(|end| range.frame_of(end)) {
+                handle(Event::Stop(Stop {
+                    place,
+                    started_by,
+                    offset,
+                }));
             }
-            let mut tick = entry.at();
-            if let Some(loop_length) = entry.loop_length()
-                && let Some(behind) = range.first_tick().checked_sub(tick)
-            {
-                let repeat = behind.div_ceil(loop_length);
-                tick = tick.saturating_add(loop_length.saturating_mul(repeat));
+            if let Some(offset) = range.frame_of(start) {
+                handle(Event::Play(Play {
+                    place,
+                    started_by,
+                    offset,
+                    velocity: entry.velocity(),
+                }));
             }
-            let Some(offset) = range.frame_of(tick) else {
-                continue;
-            };
-            handle(Event::Play(Play {
-                place: entry.audio_place(),
-                started_by: StartedBy::Scheduled(entry.id()),
-                offset,
-                velocity: entry.velocity(),
-            }));
         }
     }
+}
+
+/// `entry`'s tick, or with a loop the first repeat of it at or after
+/// `range`'s first tick.
+fn next_start(entry: &ScheduledState, range: TickRange) -> TickPos {
+    first_repeat(entry.at(), entry.loop_length(), range)
+}
+
+/// `entry`'s tick plus its length, or with a loop the first repeat of that
+/// at or after `range`'s first tick; `None` without a length.
+fn next_end(entry: &ScheduledState, range: TickRange) -> Option<TickPos> {
+    let end = entry.at().saturating_add(entry.length()?);
+    Some(first_repeat(end, entry.loop_length(), range))
+}
+
+/// `tick`, or with a loop its first repeat at or after `range`'s first
+/// tick.
+fn first_repeat(tick: TickPos, loop_length: Option<TickCount>, range: TickRange) -> TickPos {
+    let Some(loop_length) = loop_length else {
+        return tick;
+    };
+    let Some(behind) = range.first_tick().checked_sub(tick) else {
+        return tick;
+    };
+    let repeat = behind.div_ceil(loop_length);
+    tick.saturating_add(loop_length.saturating_mul(repeat))
 }
