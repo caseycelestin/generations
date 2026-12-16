@@ -16,19 +16,22 @@ pub(super) struct ScheduledState {
     velocity: AtomicU8,
     /// In ticks, as a `TickCount`'s value; 0 plays once.
     loop_length: AtomicU32,
+    /// In ticks, as a `TickCount`'s value; 0 plays to the end point.
+    length: AtomicU32,
     /// Whether it plays.
     active: AtomicBool,
 }
 
 impl Default for ScheduledState {
-    /// The first audio place, at tick 0, full velocity, playing once, and off. Not derived: a
-    /// velocity of 0 is none.
+    /// The first audio place, at tick 0, full velocity, playing once to
+    /// the end point, and off. Not derived: a velocity of 0 is none.
     fn default() -> Self {
         Self {
             audio_place: AtomicUsize::new(0),
             at: AtomicU32::new(0),
             velocity: AtomicU8::new(u8::MAX),
             loop_length: AtomicU32::new(0),
+            length: AtomicU32::new(0),
             active: AtomicBool::new(false),
         }
     }
@@ -72,6 +75,17 @@ impl ScheduledState {
     pub(super) fn set_loop_length(&self, length: Option<TickCount>) {
         let length = length.map_or(0, |length| length.0);
         self.loop_length.store(length, Ordering::Relaxed);
+    }
+
+    /// `None` when it plays to the end point.
+    pub(super) fn length(&self) -> Option<TickCount> {
+        let length = self.length.load(Ordering::Relaxed);
+        (length > 0).then_some(TickCount(length))
+    }
+
+    pub(super) fn set_length(&self, length: Option<TickCount>) {
+        let length = length.map_or(0, |length| length.0);
+        self.length.store(length, Ordering::Relaxed);
     }
 
     pub(super) fn active(&self) -> bool {

@@ -66,8 +66,13 @@ impl<'a> Schedule<'a> {
 
     /// Puts the play in the pool; `None` when the pool is full.
     pub fn schedule(&mut self) -> Option<ScheduledId> {
-        self.control
-            .schedule(self.place, self.at, self.velocity, self.loop_length)
+        self.control.schedule(
+            self.place,
+            self.at,
+            self.velocity,
+            self.loop_length,
+            self.length,
+        )
     }
 }
 
@@ -99,6 +104,7 @@ impl ScheduledControl {
         at: TickPos,
         velocity: NonZeroU8,
         loop_length: Option<TickCount>,
+        length: Option<TickCount>,
     ) -> Option<ScheduledId> {
         let index = self.pool.iter().position(|entry| !entry.active())?;
         let entry = &self.pool[index];
@@ -106,6 +112,7 @@ impl ScheduledControl {
         entry.set_at(at);
         entry.set_velocity(velocity);
         entry.set_loop_length(loop_length);
+        entry.set_length(length);
         entry.set_active(true);
         self.last = self.last.wrapping_add(1);
         let id = ScheduledId(self.last);
