@@ -26,18 +26,18 @@ is a lineage of printed audio, not a stack of adjustable parameters.
 ## Status
 
 Early: eight tracks hold clips loaded from WAVs and play them from pads
-and a looped bar of steps, and nothing prints yet. The workspace has
+or from places on a timeline, and nothing prints yet. The workspace has
 three packages:
 
 - [engine/](engine/README.md): a real-time audio engine for music, which
   generations is built on. It is not specific to this project.
 - `app/`: what generations is, with no window: tracks that each hold
   clips, loaded and deleted, with a level per track, a transport, and a
-  bar of 8th-note steps each, for now, that loops and plays the clip
-  each step holds. Every front end is built on it.
+  timeline each, on which clips are placed at ticks to play once from
+  their start. Every front end is built on it.
 - `desktop/`: the first front end, an egui window laid out as a device
-  would be: a fader and a pad for each track, a screen, TRACK, STEP and
-  CLIP mode buttons, arrows and a transport. F12, or a file at
+  would be: a fader and a pad for each track, a screen, TRACK, ARRANGE
+  and CLIP mode buttons, arrows and a transport. F12, or a file at
   `target/screenshot.request`, saves the window to
   `target/screenshot.png`.
 - [docs/goals.md](docs/goals.md): what generations is meant to do beyond
