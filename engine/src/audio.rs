@@ -6,7 +6,7 @@ mod scheduled;
 
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;
-use self::events::{Event, EventReceiver, EventSender, Play, StartedBy, VoiceError};
+use self::events::{Event, EventReceiver, EventSender, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
 pub use self::place::PointError;
@@ -377,13 +377,13 @@ impl Audio {
     /// Starts a voice for each active scheduled play whose next tick falls
     /// in `range`.
     pub(crate) fn play_scheduled(&mut self, range: TickRange) {
-        self.scheduled.due(range, |place, offset, velocity| {
-            self.places[place].handle(Event::Play(Play {
-                place,
-                started_by: StartedBy::Scheduled,
-                offset,
-                velocity,
-            }));
+        let places = &mut self.places;
+        self.scheduled.due(range, |event| {
+            let place = match event {
+                Event::Play(play) => play.place,
+                Event::Stop(id) => id.place,
+            };
+            places[place].handle(event);
         });
     }
 

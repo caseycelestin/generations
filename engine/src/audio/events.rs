@@ -5,7 +5,7 @@ use std::num::NonZeroU8;
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
-use super::VoiceId;
+use super::{ScheduledId, VoiceId};
 use crate::format::FramePos;
 
 /// The ring holds `queue_length` plays and stops, the most that can wait
@@ -28,7 +28,7 @@ pub(crate) enum StartedBy {
     /// A play the control side sent, by its message number.
     Control(u32),
     /// A scheduled play whose tick came round.
-    Scheduled,
+    Scheduled(ScheduledId),
 }
 
 /// One voice to start.

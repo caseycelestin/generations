@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use self::state::ScheduledState;
 use super::ScheduledId;
+use super::events::{Event, Play, StartedBy};
 use crate::clock::TickRange;
-use crate::format::FramePos;
 use crate::time::{TickCount, TickPos};
 
 /// Both ends of a pool of `count`, sharing its entries.
@@ -107,15 +107,16 @@ impl ScheduledControl {
         length: Option<TickCount>,
     ) -> Option<ScheduledId> {
         let index = self.pool.iter().position(|entry| !entry.active())?;
+        self.last = self.last.wrapping_add(1);
+        let id = ScheduledId(self.last);
         let entry = &self.pool[index];
+        entry.set_id(id);
         entry.set_audio_place(place);
         entry.set_at(at);
         entry.set_velocity(velocity);
         entry.set_loop_length(loop_length);
         entry.set_length(length);
         entry.set_active(true);
-        self.last = self.last.wrapping_add(1);
-        let id = ScheduledId(self.last);
         self.ids[index] = Some(id);
         Some(id)
     }
@@ -139,9 +140,9 @@ pub(super) struct ScheduledPlays {
 }
 
 impl ScheduledPlays {
-    /// Calls `play` with the place, frame and velocity of each active play
-    /// whose next tick falls in `range`.
-    pub(super) fn due(&self, range: TickRange, mut play: impl FnMut(usize, FramePos, NonZeroU8)) {
+    /// Calls `handle` with a play for each active play whose next tick
+    /// falls in `range`.
+    pub(super) fn due(&self, range: TickRange, mut handle: impl FnMut(Event)) {
         for entry in self.pool.iter() {
             if !entry.active() {
                 continue;
@@ -156,7 +157,12 @@ impl ScheduledPlays {
             let Some(offset) = range.frame_of(tick) else {
                 continue;
             };
-            play(entry.audio_place(), offset, entry.velocity());
+            handle(Event::Play(Play {
+                place: entry.audio_place(),
+                started_by: StartedBy::Scheduled(entry.id()),
+                offset,
+                velocity: entry.velocity(),
+            }));
         }
     }
 }
