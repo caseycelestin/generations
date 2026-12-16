@@ -38,7 +38,7 @@ impl Voices {
     }
 
     /// A play starts a voice at `start`, the place's start as it is now;
-    /// a stop ends the voice it names, nothing once that has ended or
+    /// a stop ends every voice it names, nothing once those have ended or
     /// been stolen.
     pub(super) fn handle(&mut self, event: Event, start: FramePos) {
         match event {
@@ -59,12 +59,11 @@ impl Voices {
                 ));
                 self.started += 1;
             }
-            Event::Stop(id) => {
-                let playing = self.slots.iter_mut().find(|slot| {
-                    slot.is_some_and(|voice| voice.started_by == StartedBy::Control(id.number))
-                });
-                if let Some(slot) = playing {
-                    *slot = None;
+            Event::Stop(stop) => {
+                for voice in self.slots.iter_mut().flatten() {
+                    if voice.started_by == stop.started_by {
+                        voice.stop = Some(stop.offset - FramePos(0));
+                    }
                 }
             }
         }
@@ -83,6 +82,8 @@ pub(super) struct Voice {
     /// Frames of the next block to stay silent for before it sounds; 0
     /// once it has.
     wait: FrameCount,
+    /// Frames into the next block where it ends; `None` plays on.
+    stop: Option<FrameCount>,
     velocity: NonZeroU8,
 }
 
@@ -101,14 +102,15 @@ impl Voice {
             started,
             playhead: Playhead::new(start),
             wait: offset - FramePos(0),
+            stop: None,
             velocity,
         }
     }
 
-    /// Adds this block of it into `out`, up to the settings' end or the
-    /// buffer's end if that is sooner, going back to their loop start
-    /// from there if there is one, scaled by their level; false once it
-    /// has ended. `scratch` is its working space, as long as `out` at
+    /// Adds this block of it into `out`, up to its stop, the settings' end
+    /// or the buffer's end, whichever is soonest, going back to their loop
+    /// start from the end if there is one, scaled by their level; false
+    /// once it has ended. `scratch` is its working space, as long as `out` at
     /// least.
     pub(super) fn render(
         &mut self,
@@ -120,7 +122,11 @@ impl Voice {
         // An offset is inside its block; clamped anyway, so a bad one
         // never panics here.
         let wait = self.wait.0.min(out.len());
-        let out = &mut out[wait..];
+        // A stop before the wait sounds nothing.
+        let stop = self
+            .stop
+            .map_or(out.len(), |stop| stop.0.clamp(wait, out.len()));
+        let out = &mut out[wait..stop];
         self.wait = FrameCount(0);
         let count = self.playhead.render(
             &mut scratch[..out.len()],
@@ -135,7 +141,7 @@ impl Voice {
             *sample *= gain;
         }
         add(out, block);
-        // Short of the block, its audio ran out.
-        count.0 == out.len()
+        // Short of the block, its audio ran out; a stop ends it either way.
+        self.stop.is_none() && count.0 == out.len()
     }
 }

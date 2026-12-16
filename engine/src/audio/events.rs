@@ -42,12 +42,23 @@ pub(crate) struct Play {
     pub(crate) velocity: NonZeroU8,
 }
 
+/// The voices to end: those of `place` that `started_by` started.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stop {
+    /// The place they play.
+    pub(crate) place: usize,
+    /// What each voice's own is matched against.
+    pub(crate) started_by: StartedBy,
+    /// From the block's first frame.
+    pub(crate) offset: FramePos,
+}
+
 /// What voices are asked to do, by the control side or a scheduled play,
 /// in the order asked.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Event {
     Play(Play),
-    Stop(VoiceId),
+    Stop(Stop),
 }
 
 /// The control side's end: sends a play or a stop for any place, and
@@ -80,9 +91,13 @@ impl EventSender {
 
     /// Asks for the voice `id` names to end.
     pub(super) fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
-        self.events
-            .push(Event::Stop(id))
-            .map_err(|_| VoiceError::QueueFull)
+        // Stopped now: at the block's first frame.
+        let event = Event::Stop(Stop {
+            place: id.place,
+            started_by: StartedBy::Control(id.number),
+            offset: FramePos(0),
+        });
+        self.events.push(event).map_err(|_| VoiceError::QueueFull)
     }
 }
 
