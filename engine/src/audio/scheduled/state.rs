@@ -1,4 +1,4 @@
-//! What both sides of audio hold, in atomics.
+//! What both sides hold of each scheduled play, in atomics.
 
 use std::num::NonZeroU8;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};

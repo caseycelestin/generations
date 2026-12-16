@@ -61,7 +61,7 @@ mod time;
 pub use audio::events::VoiceError;
 pub use audio::{
     AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, PointError,
-    ScheduledId, VoiceId,
+    Schedule, ScheduledId, VoiceId,
 };
 pub use clock::{ClockHandle, MAX_BPM, MIN_BPM};
 pub use control::Control;
