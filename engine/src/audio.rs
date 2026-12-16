@@ -6,7 +6,7 @@ mod scheduled;
 
 use self::buffer::AudioBuffer;
 pub use self::buffer::LoadError;
-use self::events::{Event, EventReceiver, EventSender, VoiceError};
+use self::events::{Event, EventReceiver, EventSender, StartedBy, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
 pub use self::place::PointError;
@@ -280,7 +280,9 @@ impl AudioPlaceHandle<'_> {
     /// Does nothing once the voice has ended or been stolen, so a stale id
     /// never stops a newer voice.
     pub fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
-        self.audio.event_sender.stop(id)
+        self.audio
+            .event_sender
+            .stop(id.place, StartedBy::Control(id.number))
     }
 
     /// Starts a play of this place at `at`, set up on the returned

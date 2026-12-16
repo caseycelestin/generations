@@ -89,12 +89,12 @@ impl EventSender {
         Ok(VoiceId { place, number })
     }
 
-    /// Asks for the voice `id` names to end.
-    pub(super) fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
+    /// Asks for the voices of `place` that `started_by` started to end.
+    pub(super) fn stop(&mut self, place: usize, started_by: StartedBy) -> Result<(), VoiceError> {
         // Stopped now: at the block's first frame.
         let event = Event::Stop(Stop {
-            place: id.place,
-            started_by: StartedBy::Control(id.number),
+            place,
+            started_by,
             offset: FramePos(0),
         });
         self.events.push(event).map_err(|_| VoiceError::QueueFull)
