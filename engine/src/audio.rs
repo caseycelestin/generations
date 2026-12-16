@@ -316,10 +316,13 @@ impl AudioPlaceHandle<'_> {
         Schedule::new(&mut self.audio.scheduled, self.index, at)
     }
 
+    /// Also ends the voices it started, from the renderer's next block.
     /// Does nothing once cancelled, so a stale id never cancels a newer
     /// play.
     pub fn cancel(&mut self, id: ScheduledId) {
         self.audio.scheduled.cancel(id);
+        // Best effort: with the ring full, a sounding voice plays on.
+        let _ = self.audio.event_sender.stop(StartedBy::Scheduled(id));
     }
 }
 
