@@ -436,7 +436,7 @@ impl Desktop {
                     line(&mut ui, &format!("PAGE    {}/{PAGES}", self.page + 1));
                     line(
                         &mut ui,
-                        &format!("PLACES  {}", picked.as_ref().map_or("- (no clip)", name)),
+                        &format!("CLIP    {}", picked.as_ref().map_or("-", name)),
                     );
                 }
                 Mode::Clip => {
