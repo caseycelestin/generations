@@ -5,8 +5,12 @@ use std::num::NonZeroU8;
 use self::playhead::Playhead;
 use crate::audio::buffer::AudioBuffer;
 use crate::audio::events::{Event, StartedBy};
-use crate::format::{FrameCount, FramePos, StereoSample};
+use crate::format::{FrameCount, FramePos, SAMPLE_RATE, StereoSample};
 use crate::math::add;
+
+/// How long a stopped voice ramps down to silence, so it ends without a
+/// click: 5 ms, short enough not to be heard as a fade.
+const DECLICK: FrameCount = FrameCount(SAMPLE_RATE as usize / 200);
 
 /// A place's settings as its place read them for one block, the same for
 /// every voice of it.
@@ -61,7 +65,9 @@ impl Voices {
             }
             Event::Stop(stop) => {
                 for voice in self.slots.iter_mut().flatten() {
-                    if voice.started_by == stop.started_by {
+                    // One already fading keeps its ramp, so it never comes
+                    // back up.
+                    if voice.started_by == stop.started_by && voice.fade.is_none() {
                         voice.stop = Some(stop.offset - FramePos(0));
                     }
                 }
@@ -82,8 +88,12 @@ pub(super) struct Voice {
     /// Frames of the next block to stay silent for before it sounds; 0
     /// once it has.
     wait: FrameCount,
-    /// Frames into the next block where it ends; `None` plays on.
+    /// Frames into the next block where its declick ramp starts; `None`
+    /// plays on.
     stop: Option<FrameCount>,
+    /// Frames of the declick ramp still to play once past its stop; `None`
+    /// before the stop.
+    fade: Option<FrameCount>,
     velocity: NonZeroU8,
 }
 
@@ -103,6 +113,7 @@ impl Voice {
             playhead: Playhead::new(start),
             wait: offset - FramePos(0),
             stop: None,
+            fade: None,
             velocity,
         }
     }
@@ -122,11 +133,15 @@ impl Voice {
         // An offset is inside its block; clamped anyway, so a bad one
         // never panics here.
         let wait = self.wait.0.min(out.len());
-        // A stop before the wait sounds nothing.
-        let stop = self
-            .stop
-            .map_or(out.len(), |stop| stop.0.clamp(wait, out.len()));
-        let out = &mut out[wait..stop];
+        let stop = self.stop.map_or(out.len(), |stop| stop.0.min(out.len()));
+        // Past its stop it plays on through what is left of its ramp; a
+        // stop before the wait sounds nothing.
+        let left = match self.stop {
+            Some(_) if stop >= wait => self.fade.unwrap_or(DECLICK).0,
+            _ => 0,
+        };
+        let end = (stop + left).min(out.len()).max(wait);
+        let out = &mut out[wait..end];
         self.wait = FrameCount(0);
         let count = self.playhead.render(
             &mut scratch[..out.len()],
@@ -140,8 +155,21 @@ impl Voice {
         for sample in block.as_flattened_mut() {
             *sample *= gain;
         }
+        let ramp = block.iter_mut().skip(stop.saturating_sub(wait));
+        for (played, frame) in ramp.enumerate() {
+            let ramp = (left - played) as f32 / DECLICK.0 as f32;
+            for sample in frame {
+                *sample *= ramp;
+            }
+        }
         add(out, block);
-        // Short of the block, its audio ran out; a stop ends it either way.
-        self.stop.is_none() && count.0 == out.len()
+        if self.stop.is_some() {
+            // The ramp goes on from the next block's first frame.
+            self.fade = Some(FrameCount(left - end.saturating_sub(stop.max(wait))));
+            self.stop = Some(FrameCount(0));
+        }
+        // Short of the block, its audio ran out; a stop ends it once its
+        // ramp has.
+        count.0 == out.len() && self.fade != Some(FrameCount(0))
     }
 }
