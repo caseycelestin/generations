@@ -94,6 +94,9 @@ pub(super) struct Voice {
     /// Frames of the declick ramp still to play once past its stop; `None`
     /// before the stop.
     fade: Option<FrameCount>,
+    /// Whether it has written a frame yet; one stopped before it has needs
+    /// no ramp.
+    sounded: bool,
     velocity: NonZeroU8,
 }
 
@@ -114,6 +117,7 @@ impl Voice {
             wait: offset - FramePos(0),
             stop: None,
             fade: None,
+            sounded: false,
             velocity,
         }
     }
@@ -134,10 +138,10 @@ impl Voice {
         // never panics here.
         let wait = self.wait.0.min(out.len());
         let stop = self.stop.map_or(out.len(), |stop| stop.0.min(out.len()));
-        // Past its stop it plays on through what is left of its ramp; a
-        // stop before the wait sounds nothing.
+        // Past its stop it plays on through what is left of its ramp; one
+        // stopped before it has sounded has no click to ramp and ends silent.
         let left = match self.stop {
-            Some(_) if stop >= wait => self.fade.unwrap_or(DECLICK).0,
+            Some(_) if self.sounded || stop > wait => self.fade.unwrap_or(DECLICK).0,
             _ => 0,
         };
         let end = (stop + left).min(out.len()).max(wait);
@@ -163,6 +167,7 @@ impl Voice {
             }
         }
         add(out, block);
+        self.sounded |= count.0 > 0;
         if self.stop.is_some() {
             // The ramp goes on from the next block's first frame.
             self.fade = Some(FrameCount(left - end.saturating_sub(stop.max(wait))));
