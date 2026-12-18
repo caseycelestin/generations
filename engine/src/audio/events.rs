@@ -6,7 +6,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
 use super::{ScheduledId, VoiceId};
-use crate::format::FramePos;
+use crate::format::{FrameCount, FramePos};
 
 /// The ring holds `queue_length` plays and stops, the most that can wait
 /// between two blocks.
@@ -40,6 +40,8 @@ pub(crate) struct Play {
     /// From the block's first frame.
     pub(crate) offset: FramePos,
     pub(crate) velocity: NonZeroU8,
+    /// How far past the place's start its voice begins, in frames.
+    pub(crate) start: FrameCount,
 }
 
 /// The voices to end: those `started_by` started, in any place.
@@ -74,12 +76,14 @@ impl EventSender {
     /// names it.
     pub(super) fn play(&mut self, place: usize) -> Result<VoiceId, VoiceError> {
         let number = self.played.wrapping_add(1);
-        // Played now: from the block's first frame, at full velocity.
+        // Played now: from the block's first frame, at full velocity,
+        // from the start.
         let event = Event::Play(Play {
             place,
             started_by: StartedBy::Control(number),
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
+            start: FrameCount(0),
         });
         self.events.push(event).map_err(|_| VoiceError::QueueFull)?;
         // Counted only once sent, so a refused play uses no number.

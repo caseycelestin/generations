@@ -62,11 +62,19 @@ impl Renderer {
         for (out_block, capture_block) in blocks(out, capture, capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
-            let range = self.clock.advance(FrameCount(out_block.len()));
+            let (range, started) = match self.clock.advance(FrameCount(out_block.len())) {
+                Some((range, started)) => (Some(range), started),
+                None => (None, false),
+            };
             self.audio.receive();
             // After the control side's events, so scheduled plays steal
             // last.
             if let Some(range) = range {
+                // Before `play_scheduled`, so a play's stop in this block
+                // finds its voice.
+                if started {
+                    self.audio.play_scheduled_start(range);
+                }
                 self.audio.play_scheduled(range);
             } else {
                 // A pause or a stop ends the scheduled plays' voices.

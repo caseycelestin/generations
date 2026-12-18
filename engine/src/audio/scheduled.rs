@@ -10,6 +10,7 @@ use self::state::ScheduledState;
 use super::ScheduledId;
 use super::events::{Event, Play, StartedBy, Stop};
 use crate::clock::TickRange;
+use crate::format::{FrameCount, FramePos};
 use crate::time::{TickCount, TickPos};
 
 /// Both ends of a pool of `count`, sharing its entries.
@@ -140,6 +141,38 @@ pub(super) struct ScheduledPlays {
 }
 
 impl ScheduledPlays {
+    /// Calls `handle` with a play for each active play already under way
+    /// at `range`'s first tick, started at the part gone by; for
+    /// the block the clock starts on, before [`due`](Self::due).
+    pub(super) fn due_start(&self, range: TickRange, mut handle: impl FnMut(Play)) {
+        let now = range.first_tick();
+        for entry in self.pool.iter().filter(|entry| entry.active()) {
+            let Some(repeat) = current_repeat(entry.at(), entry.loop_length(), range) else {
+                continue;
+            };
+            // One on the first tick is `due`'s, played on its own frame.
+            if repeat == now {
+                continue;
+            }
+            let ended = entry
+                .length()
+                .is_some_and(|length| repeat.saturating_add(length) <= now);
+            if ended {
+                continue;
+            }
+            let Some(start) = range.frames_since(repeat) else {
+                continue;
+            };
+            handle(Play {
+                place: entry.audio_place(),
+                started_by: StartedBy::Scheduled(entry.id()),
+                offset: FramePos(0),
+                velocity: entry.velocity(),
+                start,
+            });
+        }
+    }
+
     /// Calls `handle` with a stop for each active play with a length whose
     /// end falls in `range`, and a play for each whose next tick does.
     pub(super) fn due(&self, range: TickRange, mut handle: impl FnMut(Event)) {
@@ -158,6 +191,8 @@ impl ScheduledPlays {
                     started_by,
                     offset,
                     velocity: entry.velocity(),
+                    // On its tick, so from the start.
+                    start: FrameCount(0),
                 }));
             }
         }
@@ -167,19 +202,19 @@ impl ScheduledPlays {
 /// `entry`'s tick, or with a loop the first repeat of it at or after
 /// `range`'s first tick.
 fn next_start(entry: &ScheduledState, range: TickRange) -> TickPos {
-    first_repeat(entry.at(), entry.loop_length(), range)
+    next_repeat(entry.at(), entry.loop_length(), range)
 }
 
 /// `entry`'s tick plus its length, or with a loop the first repeat of that
 /// at or after `range`'s first tick; `None` without a length.
 fn next_end(entry: &ScheduledState, range: TickRange) -> Option<TickPos> {
     let end = entry.at().saturating_add(entry.length()?);
-    Some(first_repeat(end, entry.loop_length(), range))
+    Some(next_repeat(end, entry.loop_length(), range))
 }
 
 /// `tick`, or with a loop its first repeat at or after `range`'s first
 /// tick.
-fn first_repeat(tick: TickPos, loop_length: Option<TickCount>, range: TickRange) -> TickPos {
+fn next_repeat(tick: TickPos, loop_length: Option<TickCount>, range: TickRange) -> TickPos {
     let Some(loop_length) = loop_length else {
         return tick;
     };
@@ -188,4 +223,19 @@ fn first_repeat(tick: TickPos, loop_length: Option<TickCount>, range: TickRange)
     };
     let repeat = behind.div_ceil(loop_length);
     tick.saturating_add(loop_length.saturating_mul(repeat))
+}
+
+/// `tick`, or with a loop its last repeat at or before `range`'s first
+/// tick; `None` when `tick` is after it, so none has begun.
+fn current_repeat(
+    tick: TickPos,
+    loop_length: Option<TickCount>,
+    range: TickRange,
+) -> Option<TickPos> {
+    let behind = range.first_tick().checked_sub(tick)?;
+    let Some(loop_length) = loop_length else {
+        return Some(tick);
+    };
+    let repeat = behind.0 / loop_length.0;
+    Some(tick.saturating_add(loop_length.saturating_mul(repeat)))
 }

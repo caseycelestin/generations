@@ -15,42 +15,22 @@ impl Playhead {
         Self { position }
     }
 
-    /// Writes `buffer` from where it is over the front of `out`, up to
-    /// `end` or the buffer's end if that is sooner, going back to
-    /// `loop_start` from there if there is one. Returns how many frames it
-    /// wrote; the rest of `out` is untouched.
-    pub(super) fn render(
-        &mut self,
-        out: &mut [StereoSample],
-        buffer: &AudioBuffer,
-        loop_start: Option<FramePos>,
-        end: FramePos,
-    ) -> FrameCount {
+    /// Writes `buffer` from where it is over the front of `out`, up to the
+    /// buffer's end. Returns how many frames it wrote; the rest of `out` is
+    /// untouched.
+    pub(super) fn render(&mut self, out: &mut [StereoSample], buffer: &AudioBuffer) -> FrameCount {
         let channels = buffer.layout.count();
-        let frames = buffer.frames().0.min(end.0);
-        // Nothing to go around, and no frame to make progress on.
-        if loop_start.is_some_and(|start| start.0 >= frames) {
+        // None left from a position past the end.
+        let left = buffer.frames().0.saturating_sub(self.position.0);
+        if left == 0 {
             return FrameCount(0);
         }
-        let mut written = 0;
-        // More than once a block when the region is shorter than one.
-        while written < out.len() {
-            // Also a position past the end: the points can be a block
-            // ahead of the buffer.
-            if self.position.0 >= frames {
-                let Some(start) = loop_start else {
-                    break;
-                };
-                self.position = start;
-            }
-            let count = (out.len() - written).min(frames - self.position.0);
-            let first = self.position.0 * channels;
-            let samples = &buffer.samples[first..first + count * channels];
-            write(&mut out[written..written + count], samples, buffer.layout);
-            written += count;
-            self.position = FramePos(self.position.0 + count);
-        }
-        FrameCount(written)
+        let count = out.len().min(left);
+        let first = self.position.0 * channels;
+        let samples = &buffer.samples[first..first + count * channels];
+        write(&mut out[..count], samples, buffer.layout);
+        self.position = FramePos(self.position.0 + count);
+        FrameCount(count)
     }
 }
 

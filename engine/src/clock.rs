@@ -115,6 +115,9 @@ pub(crate) struct Clock {
     /// Beats per minute, compared with the state's each block so a change
     /// is noticed.
     bpm: f64,
+    /// Whether the last block ran, so a running block can tell it follows
+    /// one that did not.
+    was_running: bool,
 }
 
 impl Clock {
@@ -126,11 +129,14 @@ impl Clock {
             tempo_start: 0.0,
             frames_at_tempo: FrameCount(0),
             bpm,
+            // No block yet, so the first running one has started.
+            was_running: false,
         }
     }
 
-    /// The ticks the next `length` covers; `None` unless running.
-    pub(crate) fn advance(&mut self, length: FrameCount) -> Option<TickRange> {
+    /// The ticks the next `length` covers, and whether the clock started
+    /// there after a block that did not run; `None` unless running.
+    pub(crate) fn advance(&mut self, length: FrameCount) -> Option<(TickRange, bool)> {
         // The reset before the running check, so a stop and a start
         // inside one block still go back to 0.
         if self.state.take_reset() {
@@ -139,7 +145,11 @@ impl Clock {
             // Stored here, as a stopped clock returns before the store below.
             self.state.set_position(TickPos(0));
         }
-        if !self.state.running() {
+        // Read once, so the comparison and the store agree.
+        let running = self.state.running();
+        let started = running && !self.was_running;
+        self.was_running = running;
+        if !running {
             return None;
         }
         let bpm = self.state.tempo();
@@ -161,7 +171,7 @@ impl Clock {
         // The first tick, not the end: the block is heard after the
         // device's latency, so its start is nearer what is sounding.
         self.state.set_position(range.first_tick());
-        Some(range)
+        Some((range, started))
     }
 
     fn position(&self) -> f64 {
@@ -207,6 +217,18 @@ impl TickRange {
         let frames_after_start = FrameCount(frames as usize);
         let last_frame = self.frames.saturating_sub(FrameCount(1));
         Some(FramePos(0) + frames_after_start.min(last_frame))
+    }
+
+    /// The frames from `tick` to the range's first frame, at the range's
+    /// tempo; `None` when `tick` is after it.
+    pub(crate) fn frames_since(self, tick: TickPos) -> Option<FrameCount> {
+        let tick = f64::from(tick.0);
+        if tick > self.start {
+            return None;
+        }
+        let ticks_before_start = self.start - tick;
+        let frames = (ticks_before_start / ticks_per_frame(self.bpm)).round();
+        Some(FrameCount(frames as usize))
     }
 
     /// The first whole tick in the range: its start rounded up, so a start

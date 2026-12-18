@@ -9,12 +9,11 @@ pub use self::buffer::LoadError;
 use self::events::{Event, EventReceiver, EventSender, StartedBy, VoiceError};
 pub use self::loading::ClearError;
 use self::loading::{LoadReceiver, LoadSender};
-pub use self::place::PointError;
 use self::place::{AudioPlace, AudioPlaceControl};
 pub use self::scheduled::Schedule;
 use self::scheduled::{ScheduledControl, ScheduledPlays};
 use crate::clock::TickRange;
-use crate::format::{ChannelLayout, FrameCount, FramePos, StereoSample};
+use crate::format::{ChannelLayout, StereoSample};
 use crate::time::TickPos;
 
 /// Fixed for the run.
@@ -158,92 +157,17 @@ impl AudioPlaceHandle<'_> {
     /// ```
     pub fn load(&mut self, samples: Vec<f32>, layout: ChannelLayout) -> Result<(), LoadError> {
         let buffer = AudioBuffer::new(samples, layout)?;
-        let frames = buffer.frames();
         self.audio
             .load_sender
             .load(self.index, buffer)
             .map_err(|buffer| LoadError::QueueFull(buffer.samples))?;
-        self.audio.entries[self.index].reset(frames);
         Ok(())
     }
 
     /// Empties the place from the renderer's next block.
     pub fn clear(&mut self) -> Result<(), ClearError> {
         self.audio.load_sender.clear(self.index)?;
-        self.audio.entries[self.index].reset(FrameCount(0));
         Ok(())
-    }
-
-    /// The frame voices started from now on play from; at most the end.
-    ///
-    /// ```no_run
-    /// use engine::{ChannelLayout, FramePos};
-    ///
-    /// let engine::Created {
-    ///     mut control,
-    ///     mut renderer,
-    ///     ..
-    /// } = engine::create(engine::Config::default());
-    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
-    /// audio.load(vec![0.5; 48_000], ChannelLayout::Mono)?;
-    ///
-    /// // The middle half. The end first: the start may not pass it.
-    /// audio.set_end(FramePos(36_000))?;
-    /// audio.set_start(FramePos(12_000))?;
-    /// audio.play()?;
-    /// renderer.render(&[], &mut [0.0; 512 * 2]);
-    ///
-    /// // Heard on the voice already sounding, which stops there.
-    /// control
-    ///     .audio()
-    ///     .get(0)
-    ///     .expect("still there")
-    ///     .set_end(FramePos(24_000))?;
-    /// renderer.render(&[], &mut [0.0; 512 * 2]);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn set_start(&self, start: FramePos) -> Result<(), PointError> {
-        self.audio.entries[self.index].set_start(start)
-    }
-
-    /// One past the last frame played, from the renderer's next block, by
-    /// sounding voices too; from the start to the audio's length.
-    pub fn set_end(&self, end: FramePos) -> Result<(), PointError> {
-        self.audio.entries[self.index].set_end(end)
-    }
-
-    /// Whether a voice at the end goes back to the start instead of
-    /// ending, from the renderer's next block. Turned off, sounding voices
-    /// play out to the end.
-    ///
-    /// ```no_run
-    /// use engine::ChannelLayout;
-    ///
-    /// let engine::Created {
-    ///     mut control,
-    ///     mut renderer,
-    ///     ..
-    /// } = engine::create(engine::Config::default());
-    /// let mut audio = control.audio().get(0).expect("the default has 8 places");
-    /// audio.load(vec![0.5; 300], ChannelLayout::Mono)?;
-    ///
-    /// // After the load, which turns it off.
-    /// audio.set_looping(true);
-    /// audio.play()?;
-    /// // One play, round and round: the whole period is filled.
-    /// renderer.render(&[], &mut [0.0; 512 * 2]);
-    ///
-    /// // This time round is the voice's last. To cut it short, stop it.
-    /// control
-    ///     .audio()
-    ///     .get(0)
-    ///     .expect("still there")
-    ///     .set_looping(false);
-    /// renderer.render(&[], &mut [0.0; 512 * 2]);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn set_looping(&self, looping: bool) {
-        self.audio.entries[self.index].set_looping(looping);
     }
 
     /// A gain on every voice of the place, sounding ones too, from the
@@ -378,6 +302,15 @@ impl Audio {
     pub(crate) fn play_scheduled(&mut self, range: TickRange) {
         let places = &mut self.places;
         self.scheduled.due(range, |event| route(places, event));
+    }
+
+    /// Starts a voice partway for each active scheduled play already under
+    /// way at `range`'s first tick; for the block the clock starts on,
+    /// before `play_scheduled`.
+    pub(crate) fn play_scheduled_start(&mut self, range: TickRange) {
+        let places = &mut self.places;
+        self.scheduled
+            .due_start(range, |play| route(places, Event::Play(play)));
     }
 
     /// Ends every voice a scheduled play started, in every place.
