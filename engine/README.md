@@ -26,9 +26,11 @@ portable recorder could each sit on it.
   on a ring. A buffer is moved between the sides, never shared, and freed
   on the control side.
 - **Sequencing is scheduled plays, not patterns.** Each is an audio
-  place, a tick and a velocity, played once or looped, in one pool for
-  every place. The control side picks its room in the pool and hands back
-  an id to cancel it by.
+  place, a tick and a velocity, played once or looped, for a length or to
+  its end, in one pool for every place. The control side picks its room in
+  the pool and hands back an id to cancel it by.
+- **A stop never clicks.** A stopped voice ramps to silence over a fixed
+  5 ms. There is no attack or release envelope.
 - **The instrument is the caller's.** Pads, tracks and timing arithmetic
   are built by the caller over places and voices; the engine reports no
   timing.

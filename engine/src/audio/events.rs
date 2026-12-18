@@ -5,7 +5,7 @@ use std::num::NonZeroU8;
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
-use super::VoiceId;
+use super::{ScheduledId, VoiceId};
 use crate::format::FramePos;
 
 /// The ring holds `queue_length` plays and stops, the most that can wait
@@ -28,7 +28,7 @@ pub(crate) enum StartedBy {
     /// A play the control side sent, by its message number.
     Control(u32),
     /// A scheduled play whose tick came round.
-    Scheduled,
+    Scheduled(ScheduledId),
 }
 
 /// One voice to start.
@@ -42,12 +42,21 @@ pub(crate) struct Play {
     pub(crate) velocity: NonZeroU8,
 }
 
+/// The voices to end: those `started_by` started, in any place.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stop {
+    /// What each voice's own is matched against; unique across places.
+    pub(crate) started_by: StartedBy,
+    /// From the block's first frame.
+    pub(crate) offset: FramePos,
+}
+
 /// What voices are asked to do, by the control side or a scheduled play,
 /// in the order asked.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Event {
     Play(Play),
-    Stop(VoiceId),
+    Stop(Stop),
 }
 
 /// The control side's end: sends a play or a stop for any place, and
@@ -78,11 +87,14 @@ impl EventSender {
         Ok(VoiceId { place, number })
     }
 
-    /// Asks for the voice `id` names to end.
-    pub(super) fn stop(&mut self, id: VoiceId) -> Result<(), VoiceError> {
-        self.events
-            .push(Event::Stop(id))
-            .map_err(|_| VoiceError::QueueFull)
+    /// Asks for the voices `started_by` started to end.
+    pub(super) fn stop(&mut self, started_by: StartedBy) -> Result<(), VoiceError> {
+        // Stopped now: at the block's first frame.
+        let event = Event::Stop(Stop {
+            started_by,
+            offset: FramePos(0),
+        });
+        self.events.push(event).map_err(|_| VoiceError::QueueFull)
     }
 }
 

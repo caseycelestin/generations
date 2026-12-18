@@ -5,8 +5,12 @@ use std::num::NonZeroU8;
 use self::playhead::Playhead;
 use crate::audio::buffer::AudioBuffer;
 use crate::audio::events::{Event, StartedBy};
-use crate::format::{FrameCount, FramePos, StereoSample};
+use crate::format::{FrameCount, FramePos, SAMPLE_RATE, StereoSample};
 use crate::math::add;
+
+/// How long a stopped voice ramps down to silence, so it ends without a
+/// click: 5 ms, short enough not to be heard as a fade.
+const DECLICK: FrameCount = FrameCount(SAMPLE_RATE as usize / 200);
 
 /// A place's settings as its place read them for one block, the same for
 /// every voice of it.
@@ -38,7 +42,7 @@ impl Voices {
     }
 
     /// A play starts a voice at `start`, the place's start as it is now;
-    /// a stop ends the voice it names, nothing once that has ended or
+    /// a stop ends every voice it names, nothing once those have ended or
     /// been stolen.
     pub(super) fn handle(&mut self, event: Event, start: FramePos) {
         match event {
@@ -59,12 +63,13 @@ impl Voices {
                 ));
                 self.started += 1;
             }
-            Event::Stop(id) => {
-                let playing = self.slots.iter_mut().find(|slot| {
-                    slot.is_some_and(|voice| voice.started_by == StartedBy::Control(id.number))
-                });
-                if let Some(slot) = playing {
-                    *slot = None;
+            Event::Stop(stop) => {
+                for voice in self.slots.iter_mut().flatten() {
+                    // One already fading keeps its ramp, so it never comes
+                    // back up.
+                    if voice.started_by == stop.started_by && voice.fade.is_none() {
+                        voice.stop = Some(stop.offset - FramePos(0));
+                    }
                 }
             }
         }
@@ -83,6 +88,15 @@ pub(super) struct Voice {
     /// Frames of the next block to stay silent for before it sounds; 0
     /// once it has.
     wait: FrameCount,
+    /// Frames into the next block where its declick ramp starts; `None`
+    /// plays on.
+    stop: Option<FrameCount>,
+    /// Frames of the declick ramp still to play once past its stop; `None`
+    /// before the stop.
+    fade: Option<FrameCount>,
+    /// Whether it has written a frame yet; one stopped before it has needs
+    /// no ramp.
+    sounded: bool,
     velocity: NonZeroU8,
 }
 
@@ -101,14 +115,17 @@ impl Voice {
             started,
             playhead: Playhead::new(start),
             wait: offset - FramePos(0),
+            stop: None,
+            fade: None,
+            sounded: false,
             velocity,
         }
     }
 
-    /// Adds this block of it into `out`, up to the settings' end or the
-    /// buffer's end if that is sooner, going back to their loop start
-    /// from there if there is one, scaled by their level; false once it
-    /// has ended. `scratch` is its working space, as long as `out` at
+    /// Adds this block of it into `out`, up to its stop, the settings' end
+    /// or the buffer's end, whichever is soonest, going back to their loop
+    /// start from the end if there is one, scaled by their level; false
+    /// once it has ended. `scratch` is its working space, as long as `out` at
     /// least.
     pub(super) fn render(
         &mut self,
@@ -120,7 +137,15 @@ impl Voice {
         // An offset is inside its block; clamped anyway, so a bad one
         // never panics here.
         let wait = self.wait.0.min(out.len());
-        let out = &mut out[wait..];
+        let stop = self.stop.map_or(out.len(), |stop| stop.0.min(out.len()));
+        // Past its stop it plays on through what is left of its ramp; one
+        // stopped before it has sounded has no click to ramp and ends silent.
+        let left = match self.stop {
+            Some(_) if self.sounded || stop > wait => self.fade.unwrap_or(DECLICK).0,
+            _ => 0,
+        };
+        let end = (stop + left).min(out.len()).max(wait);
+        let out = &mut out[wait..end];
         self.wait = FrameCount(0);
         let count = self.playhead.render(
             &mut scratch[..out.len()],
@@ -134,8 +159,22 @@ impl Voice {
         for sample in block.as_flattened_mut() {
             *sample *= gain;
         }
+        let ramp = block.iter_mut().skip(stop.saturating_sub(wait));
+        for (played, frame) in ramp.enumerate() {
+            let ramp = (left - played) as f32 / DECLICK.0 as f32;
+            for sample in frame {
+                *sample *= ramp;
+            }
+        }
         add(out, block);
-        // Short of the block, its audio ran out.
-        count.0 == out.len()
+        self.sounded |= count.0 > 0;
+        if self.stop.is_some() {
+            // The ramp goes on from the next block's first frame.
+            self.fade = Some(FrameCount(left - end.saturating_sub(stop.max(wait))));
+            self.stop = Some(FrameCount(0));
+        }
+        // Short of the block, its audio ran out; a stop ends it once its
+        // ramp has.
+        count.0 == out.len() && self.fade != Some(FrameCount(0))
     }
 }

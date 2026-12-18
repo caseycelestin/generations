@@ -1,6 +1,5 @@
 //! A track: one instrument's clips, and what the engine does for them.
 
-use std::num::NonZeroU8;
 use std::path::Path;
 
 use engine::{AudioPlaceId, ChannelLayout, Control, ScheduledId, TickPos, VoiceError};
@@ -270,8 +269,9 @@ impl<'a> Track<'a> {
     }
 
     /// Lays `clip` on this track's timeline at `at`: it plays once, from
-    /// its start, when the clock reaches `at`. One placement starts at a
-    /// tick, since a track plays one clip at a time.
+    /// its start, when the clock reaches `at`, until the next placement
+    /// after it starts. One placement starts at a tick, since a track
+    /// plays one clip at a time.
     ///
     /// ```no_run
     /// use std::path::Path;
@@ -301,9 +301,18 @@ impl<'a> Track<'a> {
             .audio()
             .get(entry.place.index())
             .expect("an id names a place that exists");
-        let scheduled = place
-            .schedule(at, NonZeroU8::MAX, None)
-            .ok_or(PlaceError::Full)?;
+        // Ticks to the next placement; none after it plays to its end.
+        let until_next = self
+            .entry
+            .placements
+            .iter()
+            .filter_map(|placement| placement.at.checked_sub(at))
+            .min();
+        let mut play = place.play_at(at);
+        if let Some(until_next) = until_next {
+            play.length(until_next);
+        }
+        let scheduled = play.schedule().ok_or(PlaceError::Full)?;
         self.entry.placements.push(Placement {
             clip,
             at,
