@@ -5,7 +5,6 @@
 
 use std::error::Error;
 use std::f32::consts::TAU;
-use std::num::NonZeroU8;
 use std::sync::mpsc;
 use std::thread::{self, sleep};
 use std::time::Duration;
@@ -63,7 +62,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         audio.load(samples, ChannelLayout::Mono)?;
         for at in beats {
             audio
-                .schedule(TickPos(at * beat), NonZeroU8::MAX, Some(two_bars))
+                .play_at(TickPos(at * beat))
+                .loop_every(two_bars)
+                .schedule()
                 .expect("room in the pool");
         }
     }

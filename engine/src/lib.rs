@@ -142,10 +142,8 @@ pub fn create(config: Config) -> Created {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU8;
-
     use super::*;
-    use crate::format::ChannelLayout;
+    use crate::format::{ChannelLayout, SAMPLE_RATE};
 
     fn mono(channel: u32) -> InputChannels {
         InputChannels {
@@ -207,15 +205,17 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let place = load(&mut control, 0, vec![0.5; 64]);
+        let place = load(&mut control, 0, vec![0.5; SAMPLE_RATE as usize]);
         let voice = play(&mut control, place);
         renderer.render(&[], &mut [0.0; 4 * 2]);
 
         stop(&mut control, place, voice);
-        let mut out = vec![0.5; 4 * 2];
+        // 10 ms, twice its declick ramp.
+        let mut out = vec![0.5; SAMPLE_RATE as usize / 100 * 2];
         renderer.render(&[], &mut out);
 
-        assert_eq!(out, vec![0.0; 4 * 2]);
+        assert!(out[0] > 0.0);
+        assert_eq!(out[out.len() - 4 * 2..], [0.0; 4 * 2]);
     }
 
     #[test]
@@ -533,7 +533,9 @@ mod tests {
         let mut audio = control.audio().get(click.index()).unwrap();
         for at in [0, 4, 60] {
             audio
-                .schedule(TickPos(at), NonZeroU8::MAX, Some(TickCount(64)))
+                .play_at(TickPos(at))
+                .loop_every(TickCount(64))
+                .schedule()
                 .unwrap();
         }
         control.clock().start();
@@ -557,7 +559,9 @@ mod tests {
         let click = load(&mut control, 0, vec![0.5]);
         let mut audio = control.audio().get(click.index()).unwrap();
         let id = audio
-            .schedule(TickPos(0), NonZeroU8::MAX, Some(TickCount(64)))
+            .play_at(TickPos(0))
+            .loop_every(TickCount(64))
+            .schedule()
             .unwrap();
         control.clock().start();
         let mut out = vec![0.0; 800 * 2];
@@ -581,21 +585,21 @@ mod tests {
             ..Config::default()
         });
         let mut audio = control.audio().get(0).unwrap();
-        let id = audio.schedule(TickPos(0), NonZeroU8::MAX, None).unwrap();
-        assert_eq!(audio.schedule(TickPos(0), NonZeroU8::MAX, None), None);
+        let id = audio.play_at(TickPos(0)).schedule().unwrap();
+        assert_eq!(audio.play_at(TickPos(0)).schedule(), None);
 
         // Cancelled, its room is free again; a stale id cancels nothing.
         audio.cancel(id);
-        let newer = audio.schedule(TickPos(0), NonZeroU8::MAX, None).unwrap();
+        let newer = audio.play_at(TickPos(0)).schedule().unwrap();
         audio.cancel(id);
-        assert_eq!(audio.schedule(TickPos(0), NonZeroU8::MAX, None), None);
+        assert_eq!(audio.play_at(TickPos(0)).schedule(), None);
         assert_ne!(newer, id);
     }
 
     /// Schedules `place` once at tick 0, and starts the clock.
     fn sequence(control: &mut Control, place: AudioPlaceId) {
         let mut audio = control.audio().get(place.index()).unwrap();
-        audio.schedule(TickPos(0), NonZeroU8::MAX, None).unwrap();
+        audio.play_at(TickPos(0)).schedule().unwrap();
         control.clock().start();
     }
 

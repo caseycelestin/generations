@@ -6,7 +6,6 @@
 use std::error::Error;
 use std::f32::consts::TAU;
 use std::io::stdin;
-use std::num::NonZeroU8;
 
 use engine::ChannelLayout;
 use engine::SAMPLE_RATE;
@@ -57,7 +56,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         for step in steps {
             let at = TickPos(step * sixteenth);
             audio
-                .schedule(at, NonZeroU8::MAX, Some(bar))
+                .play_at(at)
+                .loop_every(bar)
+                .schedule()
                 .expect("room in the pool");
         }
     }

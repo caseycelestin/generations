@@ -118,7 +118,7 @@ fn blocks<'a>(
 mod tests {
     use super::*;
     use crate::audio::{AudioConfig, AudioPlaceId, VoiceId};
-    use crate::format::{ChannelLayout, FramePos};
+    use crate::format::{ChannelLayout, FramePos, SAMPLE_RATE};
     use crate::{Config, Control, Created, create};
 
     /// A renderer with room for `places` loaded audio of one voice each,
@@ -200,13 +200,15 @@ mod tests {
     #[test]
     fn a_stopped_voice_falls_silent() {
         let (mut control, mut renderer) = renderer(1);
-        let (_place, voice) = play(&mut control, 0, &[0.5; 64]);
-        let mut out = vec![0.0; 4 * 2];
-        renderer.render(&[], &mut out);
+        let (_place, voice) = play(&mut control, 0, &[0.5; SAMPLE_RATE as usize]);
+        renderer.render(&[], &mut [0.0; 4 * 2]);
         let mut place = control.audio().get(0).unwrap();
         place.stop(voice).unwrap();
+        // 10 ms, twice its declick ramp.
+        let mut out = vec![0.0; SAMPLE_RATE as usize / 100 * 2];
         renderer.render(&[], &mut out);
-        assert_eq!(out, vec![0.0; 4 * 2]);
+        assert!(out[0] > 0.0);
+        assert_eq!(out[out.len() - 4 * 2..], [0.0; 4 * 2]);
     }
 
     #[test]
@@ -303,12 +305,14 @@ mod tests {
     fn a_stopped_looping_voice_falls_silent() {
         let (mut control, mut renderer) = renderer(1);
         let voice = play_looping(&mut control, &[0.5; 4]);
-        let mut out = vec![0.0; 6 * 2];
-        renderer.render(&[], &mut out);
+        renderer.render(&[], &mut [0.0; 6 * 2]);
         let mut place = control.audio().get(0).unwrap();
         place.stop(voice).unwrap();
+        // 10 ms, twice its declick ramp.
+        let mut out = vec![0.0; SAMPLE_RATE as usize / 100 * 2];
         renderer.render(&[], &mut out);
-        assert_eq!(out, vec![0.0; 6 * 2]);
+        assert!(out[0] > 0.0);
+        assert_eq!(out[out.len() - 4 * 2..], [0.0; 4 * 2]);
     }
 
     #[test]
