@@ -40,7 +40,8 @@ pub(crate) struct Play {
     /// From the block's first frame.
     pub(crate) offset: FramePos,
     pub(crate) velocity: NonZeroU8,
-    /// How far past the place's start its voice begins, in frames.
+    /// Where in the audio the voice begins; past 0 only for a play the clock
+    /// starts partway through.
     pub(crate) start: FrameCount,
 }
 

@@ -260,18 +260,59 @@ mod tests {
     fn a_started_clock_begins_at_zero_and_its_ranges_meet() {
         let (control, mut clock) = create();
         control.start();
-        let first = clock.advance(FrameCount(64)).unwrap();
-        let second = clock.advance(FrameCount(64)).unwrap();
+        let first = clock.advance(FrameCount(64)).unwrap().0;
+        let second = clock.advance(FrameCount(64)).unwrap().0;
         assert_eq!(first.start, 0.0);
         assert_eq!(first.end, second.start);
         assert_eq!(second.frames, FrameCount(64));
     }
 
     #[test]
+    fn the_first_running_block_has_started_and_the_next_has_not() {
+        let (control, mut clock) = create();
+        control.start();
+        let (_, first) = clock.advance(FrameCount(64)).unwrap();
+        let (_, second) = clock.advance(FrameCount(64)).unwrap();
+        assert!(first);
+        assert!(!second);
+    }
+
+    #[test]
+    fn a_start_after_a_pause_or_a_stop_has_started() {
+        let (control, mut clock) = create();
+        control.start();
+        clock.advance(FrameCount(64)).unwrap();
+        control.pause();
+        assert!(clock.advance(FrameCount(64)).is_none());
+        control.start();
+        let (_, after_pause) = clock.advance(FrameCount(64)).unwrap();
+        control.stop();
+        assert!(clock.advance(FrameCount(64)).is_none());
+        control.start();
+        let (_, after_stop) = clock.advance(FrameCount(64)).unwrap();
+        assert!(after_pause);
+        assert!(after_stop);
+    }
+
+    #[test]
+    fn a_tick_before_the_range_is_its_frames_back_from_the_first() {
+        // At 120 BPM a frame is 0.04 ticks, so a tick is 25 frames.
+        let range = TickRange {
+            start: 10.0,
+            end: 14.0,
+            frames: FrameCount(100),
+            bpm: 120.0,
+        };
+        assert_eq!(range.frames_since(TickPos(10)), Some(FrameCount(0)));
+        assert_eq!(range.frames_since(TickPos(6)), Some(FrameCount(100)));
+        assert_eq!(range.frames_since(TickPos(11)), None);
+    }
+
+    #[test]
     fn a_second_at_120_bpm_covers_two_beats() {
         let (control, mut clock) = create();
         control.start();
-        let range = clock.advance(SECOND).unwrap();
+        let range = clock.advance(SECOND).unwrap().0;
         assert_near(range.end, 2.0 * 960.0);
     }
 
@@ -279,11 +320,11 @@ mod tests {
     fn a_pause_keeps_the_position_for_the_next_start() {
         let (control, mut clock) = create();
         control.start();
-        let before = clock.advance(FrameCount(64)).unwrap();
+        let before = clock.advance(FrameCount(64)).unwrap().0;
         control.pause();
         assert!(clock.advance(FrameCount(64)).is_none());
         control.start();
-        let after = clock.advance(FrameCount(64)).unwrap();
+        let after = clock.advance(FrameCount(64)).unwrap().0;
         assert_eq!(after.start, before.end);
     }
 
@@ -291,11 +332,11 @@ mod tests {
     fn a_stop_goes_back_to_zero_for_the_next_start() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(64)).unwrap();
+        clock.advance(FrameCount(64)).unwrap().0;
         control.stop();
         assert!(clock.advance(FrameCount(64)).is_none());
         control.start();
-        let after = clock.advance(FrameCount(64)).unwrap();
+        let after = clock.advance(FrameCount(64)).unwrap().0;
         assert_eq!(after.start, 0.0);
     }
 
@@ -303,11 +344,11 @@ mod tests {
     fn a_stop_and_a_start_inside_one_block_still_go_back_to_zero() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(64)).unwrap();
+        clock.advance(FrameCount(64)).unwrap().0;
         // No block between them, so the renderer never sees the clock stopped.
         control.stop();
         control.start();
-        let after = clock.advance(FrameCount(64)).unwrap();
+        let after = clock.advance(FrameCount(64)).unwrap().0;
         assert_eq!(after.start, 0.0);
     }
 
@@ -315,11 +356,11 @@ mod tests {
     fn a_stop_resets_once_and_the_clock_then_runs_on() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(64)).unwrap();
+        clock.advance(FrameCount(64)).unwrap().0;
         control.stop();
         control.start();
-        let first = clock.advance(FrameCount(64)).unwrap();
-        let second = clock.advance(FrameCount(64)).unwrap();
+        let first = clock.advance(FrameCount(64)).unwrap().0;
+        let second = clock.advance(FrameCount(64)).unwrap().0;
         assert_eq!(second.start, first.end);
     }
 
@@ -327,9 +368,9 @@ mod tests {
     fn a_tempo_change_keeps_the_position_and_changes_the_rate() {
         let (control, mut clock) = create();
         control.start();
-        let at_120 = clock.advance(SECOND).unwrap();
+        let at_120 = clock.advance(SECOND).unwrap().0;
         control.set_tempo(60.0);
-        let at_60 = clock.advance(SECOND).unwrap();
+        let at_60 = clock.advance(SECOND).unwrap().0;
         assert_eq!(at_60.start, at_120.end);
         assert_near(at_60.end, 3.0 * 960.0);
     }
@@ -339,7 +380,7 @@ mod tests {
         let (control, mut clock) = create();
         control.set_tempo(60.0);
         control.start();
-        let range = clock.advance(SECOND).unwrap();
+        let range = clock.advance(SECOND).unwrap().0;
         assert_near(range.end, 960.0);
     }
 
@@ -400,9 +441,9 @@ mod tests {
         let (control, mut clock) = create();
         assert_eq!(control.position(), TickPos(0));
         control.start();
-        let first = clock.advance(FrameCount(512)).unwrap();
+        let first = clock.advance(FrameCount(512)).unwrap().0;
         assert_eq!(control.position(), first.first_tick());
-        let second = clock.advance(FrameCount(512)).unwrap();
+        let second = clock.advance(FrameCount(512)).unwrap().0;
         assert_eq!(control.position(), second.first_tick());
         assert!(second.first_tick() > first.first_tick());
     }
@@ -411,8 +452,8 @@ mod tests {
     fn a_pause_holds_the_position() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(512)).unwrap();
-        let last = clock.advance(FrameCount(512)).unwrap();
+        clock.advance(FrameCount(512)).unwrap().0;
+        let last = clock.advance(FrameCount(512)).unwrap().0;
         control.pause();
         assert!(clock.advance(FrameCount(512)).is_none());
         assert_eq!(control.position(), last.first_tick());
@@ -422,8 +463,8 @@ mod tests {
     fn a_stop_puts_the_position_back_to_zero_without_a_start() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(512)).unwrap();
-        clock.advance(FrameCount(512)).unwrap();
+        clock.advance(FrameCount(512)).unwrap().0;
+        clock.advance(FrameCount(512)).unwrap().0;
         assert_ne!(control.position(), TickPos(0));
         control.stop();
         assert!(clock.advance(FrameCount(512)).is_none());

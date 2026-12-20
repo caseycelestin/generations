@@ -70,7 +70,7 @@ mod tests {
         let buffer = mono(&[0.1, 0.2]);
         let mut playhead = Playhead::new(FramePos(0));
         let mut out = [[0.0; 2]; 2];
-        let count = playhead.render(&mut out, &buffer, None, FramePos(2));
+        let count = playhead.render(&mut out, &buffer);
         assert_eq!(count, FrameCount(2));
         assert_eq!(out, [[0.1, 0.1], [0.2, 0.2]]);
     }
@@ -80,7 +80,7 @@ mod tests {
         let buffer = AudioBuffer::new(vec![0.1, 0.2, 0.3, 0.4], ChannelLayout::Stereo).unwrap();
         let mut playhead = Playhead::new(FramePos(0));
         let mut out = [[0.0; 2]; 2];
-        let count = playhead.render(&mut out, &buffer, None, FramePos(2));
+        let count = playhead.render(&mut out, &buffer);
         assert_eq!(count, FrameCount(2));
         assert_eq!(out, [[0.1, 0.2], [0.3, 0.4]]);
     }
@@ -90,7 +90,7 @@ mod tests {
         let buffer = mono(&[0.1, 0.2, 0.3, 0.4]);
         let mut playhead = Playhead::new(FramePos(2));
         let mut out = [[0.0; 2]; 2];
-        playhead.render(&mut out, &buffer, None, FramePos(4));
+        playhead.render(&mut out, &buffer);
         assert_eq!(left(&out), [0.3, 0.4]);
     }
 
@@ -99,28 +99,19 @@ mod tests {
         let buffer = mono(&[0.1, 0.2, 0.3, 0.4]);
         let mut playhead = Playhead::new(FramePos(0));
         let mut out = [[0.0; 2]; 2];
-        playhead.render(&mut out, &buffer, None, FramePos(4));
-        playhead.render(&mut out, &buffer, None, FramePos(4));
+        playhead.render(&mut out, &buffer);
+        playhead.render(&mut out, &buffer);
         assert_eq!(left(&out), [0.3, 0.4]);
     }
 
     #[test]
     fn it_stops_at_the_end_and_leaves_the_rest_untouched() {
-        let buffer = mono(&[0.1, 0.2, 0.3, 0.4]);
-        let mut playhead = Playhead::new(FramePos(0));
-        let mut out = [[9.0; 2]; 4];
-        let count = playhead.render(&mut out, &buffer, None, FramePos(2));
-        assert_eq!(count, FrameCount(2));
-        assert_eq!(left(&out), [0.1, 0.2, 9.0, 9.0]);
-    }
-
-    #[test]
-    fn an_end_past_the_buffer_stops_at_the_buffers_end() {
         let buffer = mono(&[0.1, 0.2]);
         let mut playhead = Playhead::new(FramePos(0));
-        let mut out = [[0.0; 2]; 4];
-        let count = playhead.render(&mut out, &buffer, None, FramePos(8));
+        let mut out = [[9.0; 2]; 4];
+        let count = playhead.render(&mut out, &buffer);
         assert_eq!(count, FrameCount(2));
+        assert_eq!(left(&out), [0.1, 0.2, 9.0, 9.0]);
     }
 
     #[test]
@@ -128,77 +119,19 @@ mod tests {
         let buffer = mono(&[0.1, 0.2]);
         let mut playhead = Playhead::new(FramePos(0));
         let mut out = [[0.0; 2]; 2];
-        playhead.render(&mut out, &buffer, None, FramePos(2));
-        let count = playhead.render(&mut out, &buffer, None, FramePos(2));
+        playhead.render(&mut out, &buffer);
+        let count = playhead.render(&mut out, &buffer);
         assert_eq!(count, FrameCount(0));
     }
 
     #[test]
-    fn with_a_loop_start_it_goes_back_there_at_the_end() {
-        let buffer = mono(&[0.1, 0.2, 0.3, 0.4]);
-        let mut playhead = Playhead::new(FramePos(0));
-        let mut out = [[0.0; 2]; 6];
-        let count = playhead.render(&mut out, &buffer, Some(FramePos(1)), FramePos(3));
-        assert_eq!(count, FrameCount(6));
-        assert_eq!(left(&out), [0.1, 0.2, 0.3, 0.2, 0.3, 0.2]);
-    }
-
-    #[test]
-    fn going_back_carries_over_to_the_next_render() {
-        let buffer = mono(&[0.1, 0.2, 0.3]);
-        let mut playhead = Playhead::new(FramePos(0));
-        let mut out = [[0.0; 2]; 2];
-        playhead.render(&mut out, &buffer, Some(FramePos(0)), FramePos(3));
-        playhead.render(&mut out, &buffer, Some(FramePos(0)), FramePos(3));
-        assert_eq!(left(&out), [0.3, 0.1]);
-    }
-
-    #[test]
-    fn a_loop_start_taken_away_lets_it_play_out_to_the_end() {
-        let buffer = mono(&[0.1, 0.2, 0.3]);
-        let mut playhead = Playhead::new(FramePos(0));
-        let mut out = [[0.0; 2]; 4];
-        playhead.render(&mut out, &buffer, Some(FramePos(0)), FramePos(3));
-        let count = playhead.render(&mut out, &buffer, None, FramePos(3));
-        assert_eq!(count, FrameCount(2));
-        assert_eq!(left(&out[..2]), [0.2, 0.3]);
-    }
-
-    #[test]
-    fn a_moved_loop_start_is_where_it_goes_back_to_next() {
-        let buffer = mono(&[0.1, 0.2, 0.3]);
-        let mut playhead = Playhead::new(FramePos(0));
-        let mut out = [[0.0; 2]; 2];
-        playhead.render(&mut out, &buffer, Some(FramePos(0)), FramePos(3));
-        playhead.render(&mut out, &buffer, Some(FramePos(1)), FramePos(3));
-        assert_eq!(left(&out), [0.3, 0.2]);
-    }
-
-    #[test]
-    fn past_a_moved_end_it_writes_nothing_without_a_loop_start() {
-        let buffer = mono(&[0.1, 0.2, 0.3, 0.4]);
-        let mut playhead = Playhead::new(FramePos(3));
-        let mut out = [[0.0; 2]; 2];
-        let count = playhead.render(&mut out, &buffer, None, FramePos(2));
+    fn past_the_end_it_writes_nothing() {
+        // As a voice caught up past its audio's end starts.
+        let buffer = mono(&[0.1, 0.2]);
+        let mut playhead = Playhead::new(FramePos(5));
+        let mut out = [[9.0; 2]; 2];
+        let count = playhead.render(&mut out, &buffer);
         assert_eq!(count, FrameCount(0));
-    }
-
-    #[test]
-    fn past_a_moved_end_it_goes_back_to_the_loop_start() {
-        let buffer = mono(&[0.1, 0.2, 0.3, 0.4]);
-        let mut playhead = Playhead::new(FramePos(3));
-        let mut out = [[0.0; 2]; 3];
-        let count = playhead.render(&mut out, &buffer, Some(FramePos(0)), FramePos(2));
-        assert_eq!(count, FrameCount(3));
-        assert_eq!(left(&out), [0.1, 0.2, 0.1]);
-    }
-
-    #[test]
-    fn a_loop_start_at_the_end_writes_nothing() {
-        let buffer = mono(&[0.1, 0.2, 0.3, 0.4]);
-        let mut playhead = Playhead::new(FramePos(2));
-        let mut out = [[0.0; 2]; 2];
-        let count = playhead.render(&mut out, &buffer, Some(FramePos(2)), FramePos(2));
-        assert_eq!(count, FrameCount(0));
+        assert_eq!(left(&out), [9.0, 9.0]);
     }
 }

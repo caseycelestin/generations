@@ -28,9 +28,13 @@ portable recorder could each sit on it.
 - **Sequencing is scheduled plays, not patterns.** Each is an audio
   place, a tick and a velocity, played once or looped, for a length or to
   its end, in one pool for every place. The control side picks its room in
-  the pool and hands back an id to cancel it by.
-- **A stop never clicks.** A stopped voice ramps to silence over a fixed
-  5 ms. There is no attack or release envelope.
+  the pool and hands back an id to cancel it by. When the clock starts,
+  a play already under way sounds from where it would be.
+- **A place holds only what sounding voices hear live,** its level. What
+  is fixed when a voice starts, such as its length, belongs to the play.
+- **A voice never clicks.** A stopped voice ramps to silence, and one
+  starting partway through its audio ramps up, each over a fixed 5 ms.
+  There is no attack or release envelope.
 - **The instrument is the caller's.** Pads, tracks and timing arithmetic
   are built by the caller over places and voices; the engine reports no
   timing.
