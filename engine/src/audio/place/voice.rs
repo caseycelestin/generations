@@ -53,7 +53,7 @@ impl Voices {
                 *slot = Some(Voice::new(
                     play.started_by,
                     self.started,
-                    FramePos(0) + play.start,
+                    play.start,
                     play.offset,
                     play.velocity,
                 ));

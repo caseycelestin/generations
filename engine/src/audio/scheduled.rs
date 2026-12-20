@@ -10,7 +10,7 @@ use self::state::ScheduledState;
 use super::ScheduledId;
 use super::events::{Event, Play, StartedBy, Stop};
 use crate::clock::TickRange;
-use crate::format::{FrameCount, FramePos};
+use crate::format::FramePos;
 use crate::time::{TickCount, TickPos};
 
 /// Both ends of a pool of `count`, sharing its entries.
@@ -160,7 +160,7 @@ impl ScheduledPlays {
             if ended {
                 continue;
             }
-            let Some(start) = range.frames_since(repeat) else {
+            let Some(since) = range.frames_since(repeat) else {
                 continue;
             };
             handle(Play {
@@ -168,7 +168,7 @@ impl ScheduledPlays {
                 started_by: StartedBy::Scheduled(entry.id()),
                 offset: FramePos(0),
                 velocity: entry.velocity(),
-                start,
+                start: FramePos(0) + since,
             });
         }
     }
@@ -192,7 +192,7 @@ impl ScheduledPlays {
                     offset,
                     velocity: entry.velocity(),
                     // On its tick, so from the start.
-                    start: FrameCount(0),
+                    start: FramePos(0),
                 }));
             }
         }
