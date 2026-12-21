@@ -332,7 +332,7 @@ mod tests {
     fn a_stop_goes_back_to_zero_for_the_next_start() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(64)).unwrap().0;
+        clock.advance(FrameCount(64)).unwrap();
         control.stop();
         assert!(clock.advance(FrameCount(64)).is_none());
         control.start();
@@ -344,7 +344,7 @@ mod tests {
     fn a_stop_and_a_start_inside_one_block_still_go_back_to_zero() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(64)).unwrap().0;
+        clock.advance(FrameCount(64)).unwrap();
         // No block between them, so the renderer never sees the clock stopped.
         control.stop();
         control.start();
@@ -356,7 +356,7 @@ mod tests {
     fn a_stop_resets_once_and_the_clock_then_runs_on() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(64)).unwrap().0;
+        clock.advance(FrameCount(64)).unwrap();
         control.stop();
         control.start();
         let first = clock.advance(FrameCount(64)).unwrap().0;
@@ -452,7 +452,7 @@ mod tests {
     fn a_pause_holds_the_position() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(512)).unwrap().0;
+        clock.advance(FrameCount(512)).unwrap();
         let last = clock.advance(FrameCount(512)).unwrap().0;
         control.pause();
         assert!(clock.advance(FrameCount(512)).is_none());
@@ -463,8 +463,8 @@ mod tests {
     fn a_stop_puts_the_position_back_to_zero_without_a_start() {
         let (control, mut clock) = create();
         control.start();
-        clock.advance(FrameCount(512)).unwrap().0;
-        clock.advance(FrameCount(512)).unwrap().0;
+        clock.advance(FrameCount(512)).unwrap();
+        clock.advance(FrameCount(512)).unwrap();
         assert_ne!(control.position(), TickPos(0));
         control.stop();
         assert!(clock.advance(FrameCount(512)).is_none());
