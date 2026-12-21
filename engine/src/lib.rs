@@ -60,8 +60,8 @@ mod time;
 
 pub use audio::events::VoiceError;
 pub use audio::{
-    AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, PointError,
-    Schedule, ScheduledId, VoiceId,
+    AudioConfig, AudioHandle, AudioPlaceHandle, AudioPlaceId, ClearError, LoadError, Schedule,
+    ScheduledId, VoiceId,
 };
 pub use clock::{ClockHandle, MAX_BPM, MIN_BPM};
 pub use control::Control;
@@ -350,168 +350,6 @@ mod tests {
         assert_eq!(out, vec![0.25; 4 * 2]);
     }
 
-    #[test]
-    fn a_voice_plays_from_its_places_start_to_its_end() {
-        let Created {
-            mut control,
-            mut renderer,
-            ..
-        } = create(Config::default());
-        let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4]);
-        let audio = control.audio().get(0).unwrap();
-        audio.set_end(FramePos(3)).unwrap();
-        audio.set_start(FramePos(1)).unwrap();
-
-        play(&mut control, place);
-        let mut out = vec![0.0; 4 * 2];
-        renderer.render(&[], &mut out);
-
-        assert_eq!(out, vec![0.2, 0.2, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn a_start_at_the_end_plays_nothing() {
-        let Created {
-            mut control,
-            mut renderer,
-            ..
-        } = create(Config::default());
-        let place = load(&mut control, 0, vec![0.5; 4]);
-        control
-            .audio()
-            .get(0)
-            .unwrap()
-            .set_start(FramePos(4))
-            .unwrap();
-
-        play(&mut control, place);
-        let mut out = vec![0.5; 4 * 2];
-        renderer.render(&[], &mut out);
-
-        assert_eq!(out, vec![0.0; 4 * 2]);
-    }
-
-    #[test]
-    fn a_moved_end_is_heard_on_a_sounding_voice() {
-        let Created {
-            mut control,
-            mut renderer,
-            ..
-        } = create(Config::default());
-        let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
-        play(&mut control, place);
-        renderer.render(&[], &mut [0.0; 2 * 2]);
-
-        control
-            .audio()
-            .get(0)
-            .unwrap()
-            .set_end(FramePos(3))
-            .unwrap();
-        let mut out = vec![0.0; 3 * 2];
-        renderer.render(&[], &mut out);
-
-        assert_eq!(out, vec![0.3, 0.3, 0.0, 0.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn a_moved_start_waits_for_the_next_play() {
-        let Created {
-            mut control,
-            mut renderer,
-            ..
-        } = create(voices_each(1));
-        let place = load(&mut control, 0, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
-        play(&mut control, place);
-        renderer.render(&[], &mut [0.0; 2]);
-
-        control
-            .audio()
-            .get(0)
-            .unwrap()
-            .set_start(FramePos(4))
-            .unwrap();
-        let mut sounding = vec![0.0; 2];
-        renderer.render(&[], &mut sounding);
-        // The only voice is cut for the next play, which starts at the new
-        // start.
-        play(&mut control, place);
-        let mut next = vec![0.0; 2];
-        renderer.render(&[], &mut next);
-
-        assert_eq!(sounding, vec![0.2, 0.2]);
-        assert_eq!(next, vec![0.5, 0.5]);
-    }
-
-    #[test]
-    fn a_load_sets_the_points_back_to_the_whole_audio() {
-        let Created {
-            mut control,
-            mut renderer,
-            ..
-        } = create(Config::default());
-        load(&mut control, 0, vec![0.5; 4]);
-        let audio = control.audio().get(0).unwrap();
-        audio.set_end(FramePos(2)).unwrap();
-        audio.set_start(FramePos(1)).unwrap();
-
-        let place = load(&mut control, 0, vec![0.25; 4]);
-        play(&mut control, place);
-        let mut out = vec![0.0; 4 * 2];
-        renderer.render(&[], &mut out);
-
-        assert_eq!(out, vec![0.25; 4 * 2]);
-    }
-
-    #[test]
-    fn a_start_past_the_end_is_refused_from_either_side() {
-        let Created {
-            mut control,
-            renderer: _renderer,
-            ..
-        } = create(Config::default());
-        load(&mut control, 0, vec![0.5; 4]);
-        let audio = control.audio().get(0).unwrap();
-        audio.set_end(FramePos(3)).unwrap();
-        audio.set_start(FramePos(2)).unwrap();
-
-        assert_eq!(audio.set_start(FramePos(4)), Err(PointError::StartPastEnd));
-        assert_eq!(audio.set_end(FramePos(1)), Err(PointError::StartPastEnd));
-    }
-
-    #[test]
-    fn an_end_past_the_audio_is_refused() {
-        let Created {
-            mut control,
-            renderer: _renderer,
-            ..
-        } = create(Config::default());
-        load(&mut control, 0, vec![0.5; 4]);
-        let audio = control.audio().get(0).unwrap();
-
-        assert_eq!(audio.set_end(FramePos(5)), Err(PointError::PastAudio));
-        assert_eq!(audio.set_end(FramePos(4)), Ok(()));
-    }
-
-    #[test]
-    fn an_empty_place_takes_no_points() {
-        let Created {
-            mut control,
-            renderer: _renderer,
-            ..
-        } = create(Config::default());
-        let audio = control.audio().get(0).unwrap();
-        assert_eq!(audio.set_end(FramePos(1)), Err(PointError::PastAudio));
-        assert_eq!(audio.set_start(FramePos(1)), Err(PointError::StartPastEnd));
-
-        // The same once it is emptied.
-        load(&mut control, 0, vec![0.5; 4]);
-        let mut audio = control.audio().get(0).unwrap();
-        audio.clear().unwrap();
-        assert_eq!(audio.set_end(FramePos(1)), Err(PointError::PastAudio));
-        assert_eq!(audio.set_start(FramePos(1)), Err(PointError::StartPastEnd));
-    }
-
     /// The frames of `out` that are not silent.
     fn heard(out: &[f32]) -> Vec<usize> {
         out.chunks(2)
@@ -610,8 +448,8 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let note = load(&mut control, 0, vec![0.5; 64]);
-        let pad = load(&mut control, 1, vec![0.25; 64]);
+        let note = load(&mut control, 0, vec![0.5; SAMPLE_RATE as usize]);
+        let pad = load(&mut control, 1, vec![0.25; SAMPLE_RATE as usize]);
         sequence(&mut control, note);
         play(&mut control, pad);
         let mut out = vec![0.0; 4 * 2];
@@ -619,9 +457,13 @@ mod tests {
         assert_eq!(out, vec![0.75; 4 * 2]);
 
         control.clock().pause();
+        // 10 ms, twice the declick ramp.
+        let mut out = vec![0.0; SAMPLE_RATE as usize / 100 * 2];
         renderer.render(&[], &mut out);
 
-        assert_eq!(out, vec![0.25; 4 * 2]);
+        // Ramped down from both, to the played voice alone.
+        assert!(out[0] > 0.25);
+        assert_eq!(out[out.len() - 4 * 2..], [0.25; 4 * 2]);
     }
 
     #[test]
@@ -631,37 +473,87 @@ mod tests {
             mut renderer,
             ..
         } = create(Config::default());
-        let note = load(&mut control, 0, vec![0.5; 64]);
+        let note = load(&mut control, 0, vec![0.5; SAMPLE_RATE as usize]);
         sequence(&mut control, note);
         let mut out = vec![0.0; 4 * 2];
         renderer.render(&[], &mut out);
         assert_eq!(out, vec![0.5; 4 * 2]);
 
         control.clock().stop();
+        // 10 ms, twice the declick ramp.
+        let mut out = vec![0.0; SAMPLE_RATE as usize / 100 * 2];
         renderer.render(&[], &mut out);
 
-        assert_eq!(out, vec![0.0; 4 * 2]);
+        assert!(out[0] > 0.0);
+        assert_eq!(out[out.len() - 4 * 2..], [0.0; 4 * 2]);
     }
 
-    #[test]
-    fn a_cut_note_does_not_sound_again_on_the_next_start() {
+    /// Plays `samples` from tick 0 for `length` ticks, runs the clock for
+    /// `before` frames, pauses it for 10 ms and starts it again; the first
+    /// `after` frames from the start, left side only.
+    fn resumed(samples: Vec<f32>, length: TickCount, before: usize, after: usize) -> Vec<f32> {
         let Created {
             mut control,
             mut renderer,
             ..
         } = create(Config::default());
-        let note = load(&mut control, 0, vec![0.5; 1000]);
-        sequence(&mut control, note);
-        let mut out = vec![0.0; 50 * 2];
-        renderer.render(&[], &mut out);
-
-        control.clock().pause();
-        renderer.render(&[], &mut out);
-        // Its tick has passed, so it is not played again.
+        let note = load(&mut control, 0, samples);
+        let mut audio = control.audio().get(note.index()).unwrap();
+        audio.play_at(TickPos(0)).length(length).schedule().unwrap();
         control.clock().start();
+        renderer.render(&[], &mut vec![0.0; before * 2]);
+        control.clock().pause();
+        renderer.render(&[], &mut vec![0.0; SAMPLE_RATE as usize / 100 * 2]);
+        control.clock().start();
+        let mut out = vec![0.0; after * 2];
         renderer.render(&[], &mut out);
+        out.chunks(2).map(|frame| frame[0]).collect()
+    }
 
-        assert_eq!(out, vec![0.0; 50 * 2]);
+    /// A rising ramp, so a frame's value says where in it a voice is.
+    fn ramp(frames: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|frame| frame as f32 / frames as f32)
+            .collect()
+    }
+
+    #[test]
+    fn a_play_under_way_carries_on_from_where_the_clock_starts() {
+        let samples = ramp(SAMPLE_RATE as usize);
+        // A tick is 25 frames at 120 BPM: 40 ticks in, well inside its length.
+        let out = resumed(samples.clone(), TickCount(960), 1000, 400);
+        // From silence, ramped up over 5 ms, then the audio from frame 1000.
+        assert_eq!(out[0], 0.0);
+        for frame in 240..400 {
+            assert!((out[frame] - samples[1000 + frame]).abs() < 1e-6, "{frame}");
+        }
+    }
+
+    #[test]
+    fn a_play_whose_length_has_ended_stays_silent_on_the_next_start() {
+        let out = resumed(vec![0.5; SAMPLE_RATE as usize], TickCount(4), 1000, 400);
+        assert_eq!(out, vec![0.0; 400]);
+    }
+
+    #[test]
+    fn a_play_past_its_audios_end_stays_silent_on_the_next_start() {
+        let out = resumed(vec![0.5; 100], TickCount(960), 1000, 400);
+        assert_eq!(out, vec![0.0; 400]);
+    }
+
+    #[test]
+    fn a_play_on_the_starting_tick_is_played_once_from_its_first_frame() {
+        let Created {
+            mut control,
+            mut renderer,
+            ..
+        } = create(Config::default());
+        let note = load(&mut control, 0, vec![0.5; 64]);
+        sequence(&mut control, note);
+        let mut out = vec![0.0; 4 * 2];
+        renderer.render(&[], &mut out);
+        // Once, at full level: no catch-up besides it, and no ramp up.
+        assert_eq!(out, vec![0.5; 4 * 2]);
     }
 
     #[test]

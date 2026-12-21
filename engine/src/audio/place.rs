@@ -6,13 +6,11 @@ mod voice;
 
 use std::sync::Arc;
 
-use thiserror::Error;
-
 use self::state::AudioPlaceState;
 use self::voice::{PlaceSettings, Voices};
 use super::buffer::AudioBuffer;
-use super::events::{Event, StartedBy};
-use crate::format::{FrameCount, FramePos, StereoSample};
+use super::events::Event;
+use crate::format::StereoSample;
 
 /// For each of `count` places, the control side's end and the audio
 /// thread's, sharing one state.
@@ -31,57 +29,15 @@ pub(super) fn create(
     (controls, places)
 }
 
-/// The control side's: what it holds of one place, and the checks on its
-/// points.
+/// The control side's: what it holds of one place.
 #[derive(Debug)]
 pub(super) struct AudioPlaceControl {
     state: Arc<AudioPlaceState>,
-    /// Its audio in frames, 0 while empty, to check its points against.
-    /// Not shared: the renderer goes by the buffer it holds.
-    length: FrameCount,
 }
 
 impl AudioPlaceControl {
     fn new(state: Arc<AudioPlaceState>) -> Self {
-        Self {
-            state,
-            length: FrameCount(0),
-        }
-    }
-
-    /// For audio of `frames` newly held, or none: its length, and its
-    /// settings back to playing it whole and once. The renderer sees the
-    /// settings a block before the audio at most.
-    pub(super) fn reset(&mut self, frames: FrameCount) {
-        self.length = frames;
-        self.state.set_start(FramePos(0));
-        self.state.set_end(FramePos(0) + frames);
-        self.state.set_looping(false);
-    }
-
-    /// Refused past the end.
-    pub(super) fn set_start(&self, start: FramePos) -> Result<(), PointError> {
-        if start > self.state.end() {
-            return Err(PointError::StartPastEnd);
-        }
-        self.state.set_start(start);
-        Ok(())
-    }
-
-    /// Refused before the start, or past the audio's last frame.
-    pub(super) fn set_end(&self, end: FramePos) -> Result<(), PointError> {
-        if end < self.state.start() {
-            return Err(PointError::StartPastEnd);
-        }
-        if end.0 > self.length.0 {
-            return Err(PointError::PastAudio);
-        }
-        self.state.set_end(end);
-        Ok(())
-    }
-
-    pub(super) fn set_looping(&self, looping: bool) {
-        self.state.set_looping(looping);
+        Self { state }
     }
 
     /// Held to 0.0 through 1.0; a NaN is silence, since on the audio
@@ -94,15 +50,6 @@ impl AudioPlaceControl {
         };
         self.state.set_level(level);
     }
-}
-
-/// Nothing was set; the place's points are as they were.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum PointError {
-    #[error("the start would be past the end")]
-    StartPastEnd,
-    #[error("the end would be past the audio's last frame")]
-    PastAudio,
 }
 
 /// The audio thread's. Used only there.
@@ -132,7 +79,7 @@ impl AudioPlace {
 
     /// One play or stop for this place.
     pub(super) fn handle(&mut self, event: Event) {
-        self.voices.handle(event, self.state.start());
+        self.voices.handle(event);
     }
 
     /// Adds each of its sounding voices into `out`. `scratch` is each
@@ -143,11 +90,8 @@ impl AudioPlace {
             self.voices.slots.fill(None);
             return;
         };
-        // Once a block, so every voice of the place stops or goes back
-        // at the same frame.
+        // Once a block, so every voice of the place has the same.
         let settings = PlaceSettings {
-            loop_start: self.state.looping().then(|| self.state.start()),
-            end: self.state.end(),
             level: self.state.level(),
         };
         for slot in self.voices.slots.iter_mut() {
@@ -159,12 +103,9 @@ impl AudioPlace {
         }
     }
 
-    /// Ends every voice a scheduled play started.
+    /// Ends every voice a scheduled play started, through its declick
+    /// ramp.
     pub(super) fn stop_scheduled_voices(&mut self) {
-        for slot in self.voices.slots.iter_mut() {
-            if slot.is_some_and(|voice| matches!(voice.started_by, StartedBy::Scheduled(_))) {
-                *slot = None;
-            }
-        }
+        self.voices.stop_scheduled();
     }
 }

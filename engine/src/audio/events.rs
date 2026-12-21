@@ -40,6 +40,9 @@ pub(crate) struct Play {
     /// From the block's first frame.
     pub(crate) offset: FramePos,
     pub(crate) velocity: NonZeroU8,
+    /// Where in the audio the voice begins; past 0 only for a play the clock
+    /// starts partway through.
+    pub(crate) start: FramePos,
 }
 
 /// The voices to end: those `started_by` started, in any place.
@@ -74,12 +77,14 @@ impl EventSender {
     /// names it.
     pub(super) fn play(&mut self, place: usize) -> Result<VoiceId, VoiceError> {
         let number = self.played.wrapping_add(1);
-        // Played now: from the block's first frame, at full velocity.
+        // Played now: from the block's first frame, at full velocity,
+        // from the start.
         let event = Event::Play(Play {
             place,
             started_by: StartedBy::Control(number),
             offset: FramePos(0),
             velocity: NonZeroU8::MAX,
+            start: FramePos(0),
         });
         self.events.push(event).map_err(|_| VoiceError::QueueFull)?;
         // Counted only once sent, so a refused play uses no number.

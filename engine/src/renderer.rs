@@ -62,11 +62,19 @@ impl Renderer {
         for (out_block, capture_block) in blocks(out, capture, capture_channels) {
             out_block.fill([0.0; OUTPUT_CHANNELS]);
             let scratch = &mut self.scratch[..out_block.len()];
-            let range = self.clock.advance(FrameCount(out_block.len()));
+            let (range, started) = match self.clock.advance(FrameCount(out_block.len())) {
+                Some((range, started)) => (Some(range), started),
+                None => (None, false),
+            };
             self.audio.receive();
             // After the control side's events, so scheduled plays steal
             // last.
             if let Some(range) = range {
+                // Before `play_scheduled`, so a play's stop in this block
+                // finds its voice.
+                if started {
+                    self.audio.play_scheduled_start(range);
+                }
                 self.audio.play_scheduled(range);
             } else {
                 // A pause or a stop ends the scheduled plays' voices.
@@ -118,7 +126,7 @@ fn blocks<'a>(
 mod tests {
     use super::*;
     use crate::audio::{AudioConfig, AudioPlaceId, VoiceId};
-    use crate::format::{ChannelLayout, FramePos, SAMPLE_RATE};
+    use crate::format::{ChannelLayout, SAMPLE_RATE};
     use crate::{Config, Control, Created, create};
 
     /// A renderer with room for `places` loaded audio of one voice each,
@@ -223,106 +231,6 @@ mod tests {
         renderer.render(&[], &mut out);
 
         assert_eq!(out, vec![0.1, 0.1, 0.2, 0.2]);
-    }
-
-    /// Loads mono `samples` into place 0 and sets it looping, then plays
-    /// them. After the load, which turns looping off.
-    fn play_looping(control: &mut Control, samples: &[f32]) -> VoiceId {
-        let mut place = control.audio().get(0).unwrap();
-        place.load(samples.to_vec(), ChannelLayout::Mono).unwrap();
-        place.set_looping(true);
-        place.play().unwrap()
-    }
-
-    /// The left side of each frame.
-    fn left(out: &[f32]) -> Vec<f32> {
-        out.chunks(2).map(|frame| frame[0]).collect()
-    }
-
-    #[test]
-    fn a_voice_of_a_looping_place_goes_round() {
-        let (mut control, mut renderer) = renderer(1);
-        let _voice = play_looping(&mut control, &[0.1, 0.2, 0.3]);
-        let mut out = vec![0.0; 8 * 2];
-        renderer.render(&[], &mut out);
-        assert_eq!(left(&out), [0.1, 0.2, 0.3, 0.1, 0.2, 0.3, 0.1, 0.2]);
-    }
-
-    #[test]
-    fn a_looping_voice_goes_round_across_blocks_without_a_gap() {
-        let length = BLOCK_LENGTH.0 + 7;
-        let ramp: Vec<f32> = (0..length).map(|i| i as f32 / 1000.0).collect();
-        let (mut control, mut renderer) = renderer(1);
-        let _voice = play_looping(&mut control, &ramp);
-        let mut out = vec![0.0; length * 3 * 2];
-        renderer.render(&[], &mut out);
-        assert_eq!(left(&out), ramp.repeat(3));
-    }
-
-    #[test]
-    fn a_looping_voice_goes_round_between_the_start_and_the_end() {
-        let (mut control, mut renderer) = renderer(1);
-        let mut place = control.audio().get(0).unwrap();
-        place
-            .load(vec![0.1, 0.2, 0.3, 0.4], ChannelLayout::Mono)
-            .unwrap();
-        place.set_end(FramePos(3)).unwrap();
-        place.set_start(FramePos(1)).unwrap();
-        place.set_looping(true);
-        place.play().unwrap();
-        let mut out = vec![0.0; 5 * 2];
-        renderer.render(&[], &mut out);
-        assert_eq!(left(&out), [0.2, 0.3, 0.2, 0.3, 0.2]);
-    }
-
-    #[test]
-    fn looping_turned_off_lets_the_voice_play_out_to_the_end() {
-        let (mut control, mut renderer) = renderer(1);
-        let _voice = play_looping(&mut control, &[0.1, 0.2, 0.3]);
-        let mut out = vec![0.0; 4 * 2];
-        renderer.render(&[], &mut out);
-
-        control.audio().get(0).unwrap().set_looping(false);
-        renderer.render(&[], &mut out);
-
-        assert_eq!(left(&out), [0.2, 0.3, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn looping_turned_on_keeps_a_sounding_voice_going() {
-        let (mut control, mut renderer) = renderer(1);
-        let _voice = play(&mut control, 0, &[0.1, 0.2, 0.3]);
-        let mut out = vec![0.0; 2 * 2];
-        renderer.render(&[], &mut out);
-
-        control.audio().get(0).unwrap().set_looping(true);
-        renderer.render(&[], &mut out);
-
-        assert_eq!(left(&out), [0.3, 0.1]);
-    }
-
-    #[test]
-    fn a_stopped_looping_voice_falls_silent() {
-        let (mut control, mut renderer) = renderer(1);
-        let voice = play_looping(&mut control, &[0.5; 4]);
-        renderer.render(&[], &mut [0.0; 6 * 2]);
-        let mut place = control.audio().get(0).unwrap();
-        place.stop(voice).unwrap();
-        // 10 ms, twice its declick ramp.
-        let mut out = vec![0.0; SAMPLE_RATE as usize / 100 * 2];
-        renderer.render(&[], &mut out);
-        assert!(out[0] > 0.0);
-        assert_eq!(out[out.len() - 4 * 2..], [0.0; 4 * 2]);
-    }
-
-    #[test]
-    fn a_load_turns_looping_off() {
-        let (mut control, mut renderer) = renderer(1);
-        let _old = play_looping(&mut control, &[0.5; 2]);
-        let _new = play(&mut control, 0, &[0.1, 0.2]);
-        let mut out = vec![0.0; 4 * 2];
-        renderer.render(&[], &mut out);
-        assert_eq!(left(&out), [0.1, 0.2, 0.0, 0.0]);
     }
 
     #[test]
